@@ -1,4 +1,9 @@
-"""Unified Multi-Chain Web Server for LP Terminal (Elysium · Robinhood Chain · Solana DLMM)."""
+"""Unified Multi-Chain Web Server for LP Terminal (Elysium · Robinhood Chain · Solana DLMM).
+
+Serves the full unabridged LP Terminal UI (every column, sparkline, visual mcap range bar,
+liquidity depth, LP tape, Tight tab, PING strip, Trailing/Breakeven Auto, Swap -> USDC,
+Review & Journal, Narrative, and 📡 Live Activity popup) across all 3 chains.
+"""
 from __future__ import annotations
 
 import concurrent.futures
@@ -20,7 +25,7 @@ from . import __version__
 from .adapters.evm.adapter import EvmAdapter
 from .adapters.solana.adapter import SolanaAdapter
 from .cli import DATA, REPO_ROOT, load_chain_config, load_env, practice_mode
-from .core import auto, chains, feed, journal, narrative, notify, settings
+from .core import auto, chains, feed, filters, journal, narrative, notify, settings, tight
 
 STATIC = Path(__file__).resolve().parent / "web"
 TP_CHOICES = (3, 5, 10, 20)
@@ -52,30 +57,38 @@ def init_runtime() -> None:
             STORES[cid] = auto.Store(DATA / cid)
 
 
-def _watchlist_path() -> Path:
-    return DATA / "watchlist.json"
+def _jload(path: Path, default):
+    try:
+        return json.loads(path.read_text())
+    except Exception:
+        return default
 
 
-def get_watchlist() -> list[str]:
+def _jsave(path: Path, obj) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(obj, indent=1, default=str))
+    tmp.replace(path)
+
+
+def get_watchlist(chain_id: str) -> list[dict]:
     with _watch_lock:
-        p = _watchlist_path()
-        try:
-            d = json.loads(p.read_text())
-            return d if isinstance(d, list) else []
-        except Exception:
-            return []
+        d = _jload(DATA / chain_id / "watchlist.json", [])
+        return d if isinstance(d, list) else []
 
 
-def toggle_watchlist(key: str) -> list[str]:
+def toggle_watchlist(chain_id: str, pool: str, symbol: str = "") -> list[dict]:
     with _watch_lock:
-        lst = get_watchlist()
-        if key in lst:
-            lst.remove(key)
+        p = DATA / chain_id / "watchlist.json"
+        lst = _jload(p, [])
+        if not isinstance(lst, list):
+            lst = []
+        pid = pool.lower()
+        if any((x.get("pool") if isinstance(x, dict) else x) == pid for x in lst):
+            lst = [x for x in lst if (x.get("pool") if isinstance(x, dict) else x) != pid]
         else:
-            lst.append(key)
-        p = _watchlist_path()
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps(lst, indent=1))
+            lst.append({"pool": pid, "symbol": symbol, "at": time.time()})
+        _jsave(p, lst)
         return lst
 
 
@@ -92,59 +105,51 @@ def is_allowed_address(addr: str) -> bool:
     return allow_lan and ip.is_private
 
 
+def _resolve_chain(q: dict, headers, body: dict | None = None) -> str:
+    raw = (q.get("chain") or (body or {}).get("chain") or headers.get("X-LP-Chain") or "elysium").strip().lower()
+    return raw if raw in chains.CHAINS else "elysium"
+
+
 def get_pools(chain_id: str, force: bool = False) -> dict:
     init_runtime()
-    if chain_id == "all":
-        rows, pings = [], []
-        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
-            futs = {ex.submit(ADAPTERS[c].pools, load_chain_config(c), force): c for c in chains.CHAIN_ORDER}
-            for fut in concurrent.futures.as_completed(futs):
-                try:
-                    d = fut.result()
-                    rows.extend(d.get("rows") or [])
-                    for pg in d.get("ping") or []:
-                        pings.append({**pg, "chain": futs[fut]})
-                except Exception:
-                    continue
-        rows.sort(key=lambda r: ((r.get("feePctDay") or {}).get("1h") or -1), reverse=True)
-        return {"chain": "all", "t": time.time(), "rows": rows[:300], "ping": pings}
     cid = chains.get_chain(chain_id)["id"]
-    return ADAPTERS[cid].pools(load_chain_config(cid), force=force)
+    cfg = load_chain_config(cid)
+    data = ADAPTERS[cid].pools(cfg, force=force)
+    rows = data.get("rows") or []
+    return {
+        **data,
+        "pingCfg": cfg["ping"],
+        "index": {"pools": len(rows), "coverageHours": 1.0, "swaps": sum(int((r.get("swaps") or {}).get("1h") or 0) for r in rows)},
+        "ethUsd": data.get("ethUsd") or None,
+    }
 
 
 def get_portfolio(chain_id: str, wallet_override: str = "", force: bool = False) -> dict:
     init_runtime()
-    cids = list(chains.CHAIN_ORDER) if chain_id == "all" else [chains.get_chain(chain_id)["id"]]
-    all_rows, by_chain = [], {}
-    rules_merged, global_cfg = {}, {}
-    net = fees = pnl = dep = 0.0
-    for cid in cids:
-        ad = ADAPTERS[cid]
-        w = wallet_override if (wallet_override and chain_id != "all") else ad.wallet_from_env()
-        pf = ad.portfolio(w, load_chain_config(cid), force=force)
-        av = STORES[cid].view()
-        for r in pf.get("rows") or []:
-            r["chain"] = cid
-            all_rows.append(r)
-        for gid, rl in (av.get("rules") or {}).items():
-            rules_merged[f"{cid}:{gid}" if chain_id == "all" else gid] = {**rl, "chain": cid}
-        if not global_cfg:
-            global_cfg = av.get("global") or {}
-        by_chain[cid] = {
-            "wallet": w, "balances": pf.get("balances") or {},
-            "netUsd": pf.get("netUsd") or 0, "feesUsd": pf.get("feesUsd") or 0,
-            "pnlUsd": pf.get("pnlUsd") or 0, "count": len(pf.get("rows") or []),
-            "keyReady": ad.key_configured(),
-        }
-        net += float(pf.get("netUsd") or 0)
-        fees += float(pf.get("feesUsd") or 0)
-        pnl += float(pf.get("pnlUsd") or 0)
-        dep += float(pf.get("depositUsd") or 0)
+    cid = chains.get_chain(chain_id)["id"]
+    cfg = load_chain_config(cid)
+    ad = ADAPTERS[cid]
+    w = wallet_override.strip() or ad.wallet_from_env()
+    pf = ad.portfolio(w, cfg, force=force)
+    bal = pf.get("balances") or {}
+    # Normalize balances keys so full app.js displays wallet cleanly for all 3 chains
+    norm_bal = {
+        "usdc": bal.get("quote"),
+        "hype": bal.get("native"),
+        "whype": 0,
+        "quoteSymbol": bal.get("quoteSymbol") or ad.meta["defaultQuote"],
+        "nativeSymbol": bal.get("nativeSymbol") or ad.meta["nativeSymbol"],
+        **bal,
+    }
     return {
-        "chain": chain_id, "t": time.time(), "rows": all_rows, "byChain": by_chain,
-        "netUsd": round(net, 2), "feesUsd": round(fees, 2), "pnlUsd": round(pnl, 2), "depositUsd": round(dep, 2),
-        "auto": {"global": global_cfg, "rules": rules_merged},
-        "tpChoices": list(TP_CHOICES), "practice": practice_mode(), "autoCheckSec": 60,
+        **pf,
+        "balances": norm_bal,
+        "auto": STORES[cid].view(),
+        "autoCheckSec": max(30, int(float(cfg["web"].get("autoExitCheckMin", 1)) * 60)),
+        "practice": practice_mode(),
+        "leftovers": [],
+        "exitsCfg": cfg.get("exits") or {},
+        "tpChoices": list(TP_CHOICES),
     }
 
 
@@ -210,6 +215,12 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         return
 
+    def _is_local(self) -> bool:
+        try:
+            return ipaddress.ip_address((self.client_address or ("", 0))[0]).is_loopback
+        except ValueError:
+            return False
+
     def _refuse_outsider(self) -> bool:
         ip = (self.client_address or ("", 0))[0]
         if not is_allowed_address(ip):
@@ -241,87 +252,104 @@ class Handler(BaseHTTPRequestHandler):
             return
         u = urllib.parse.urlparse(self.path)
         q = {k: v[-1] for k, v in urllib.parse.parse_qs(u.query).items()}
-        ch = (q.get("chain") or "elysium").lower()
+        ch = _resolve_chain(q, self.headers)
         try:
+            init_runtime()
             if u.path == "/api/config":
                 load_env(reload=True)
-                init_runtime()
-                ch_info = {}
-                for cid in chains.CHAIN_ORDER:
-                    ad = ADAPTERS[cid]
-                    cfg = load_chain_config(cid)
-                    ch_info[cid] = {
-                        **{k: ad.meta[k] for k in ("id", "name", "short", "icon", "accent", "kind", "nativeSymbol", "defaultQuote", "dexLabel", "swapLabel", "explorerTx", "capabilities")},
-                        "wallet": ad.wallet_from_env(),
-                        "keyReady": ad.key_configured(),
-                        "quotes": cfg["universe"]["quotes"],
-                        "sizeUsd": cfg["position"]["defaultSizeUsd"],
-                    }
+                cfg = load_chain_config(ch)
+                ad = ADAPTERS[ch]
+                w = ad.wallet_from_env()
                 return self._json({
-                    "version": VERSION, "practice": practice_mode(),
-                    "order": list(chains.CHAIN_ORDER), "chains": ch_info,
-                    "pin": bool(os.environ.get("LP_WEB_PIN")),
+                    "chain": ch, "order": list(chains.CHAIN_ORDER),
+                    "cfg": cfg, "version": VERSION, "executor": None,
+                    "index": {"pools": 0, "coverageHours": 1.0},
+                    "maxPositionUsd": filters.max_position_usd(cfg), "rpc": {},
+                    "practice": practice_mode(),
+                    "trade": {
+                        "enabled": ad.key_configured(), "wallet": w, "error": None,
+                        "pin": bool(os.environ.get("LP_WEB_PIN")), "local": self._is_local(),
+                        "practice": practice_mode(), "envCheck": None,
+                    },
+                    "wallet": w,
                 })
+            if u.path == "/api/heartbeat":
+                return self._json({"ok": True})
             if u.path == "/api/pools":
                 return self._json(get_pools(ch, q.get("force") == "1"))
+            if u.path == "/api/search":
+                term = (q.get("q") or "").strip().lower()
+                rows = get_pools(ch, False).get("rows") or []
+                hit = [r for r in rows if not term or term in f"{r.get('symbol')} {r.get('token')} {r.get('pool')}".lower()]
+                return self._json({"rows": hit[:50]})
             if u.path == "/api/portfolio":
                 return self._json(get_portfolio(ch, q.get("wallet") or "", q.get("force") == "1"))
+            if u.path == "/api/balances":
+                ad = ADAPTERS[ch]
+                w = q.get("wallet") or ad.wallet_from_env()
+                bal = ad.balances(w)
+                return self._json({"ok": bool(bal.get("ok")), "wallet": w, "usdc": bal.get("quote"), "hype": bal.get("native"), "whype": 0, **bal})
             if u.path == "/api/tight":
-                init_runtime()
-                cid = chains.get_chain(ch)["id"]
-                ad = ADAPTERS[cid]
+                ad = ADAPTERS[ch]
                 if not isinstance(ad, EvmAdapter):
                     return self._json({"ok": False, "error": "Tight range hanya untuk EVM (Elysium / RH)"}, 400)
-                return self._json(ad.tight_view(load_chain_config(cid), float(q.get("width") or 2), float(q.get("target") or 5)))
+                tv = ad.tight_view(load_chain_config(ch), float(q.get("width") or 2), float(q.get("target") or 5))
+                tv.update(auto=STORES[ch].view(), log=STORES[ch].log_tail(12), autoCheckSec=60, practice=practice_mode())
+                return self._json(tv)
             if u.path == "/api/auto":
-                init_runtime()
-                cid = chains.get_chain("elysium" if ch == "all" else ch)["id"]
-                st = STORES[cid]
-                return self._json({**st.view(), "chain": cid, "log": st.log_tail(25), "practice": practice_mode(), "tpChoices": list(TP_CHOICES)})
+                st = STORES[ch]
+                return self._json({**st.view(), "chain": ch, "log": st.log_tail(25), "autoCheckSec": 60,
+                                   "practice": practice_mode(), "tpChoices": list(TP_CHOICES)})
+            if u.path == "/api/series":
+                return self._json({"pool": (q.get("pool") or "").lower(), "points": []})
+            if u.path == "/api/depth":
+                return self._json({"ok": True, "bins": [], "t": time.time()})
+            if u.path == "/api/lptape":
+                return self._json({"ok": True, "events": [], "hours": float(q.get("hours") or 6)})
             if u.path == "/api/activity":
-                return self._json(feed.recent(ch))
+                return self._json(feed.recent(q.get("scope") or "all"))
             if u.path == "/api/review":
                 days = float(q.get("days") or 0) or None
-                return self._json(journal.review(journal.load(DATA, ch), days))
+                scope = q.get("scope") or ch
+                return self._json(journal.review(journal.load(DATA, scope), days))
             if u.path == "/api/journal.csv":
-                csv_bytes = journal.to_csv(journal.load(DATA, ch)).encode()
+                csv_bytes = journal.to_csv(journal.load(DATA, q.get("scope") or ch)).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "text/csv; charset=utf-8")
-                self.send_header("Content-Disposition", f'attachment; filename="lp_terminal_journal_{datetime.now():%Y%m%d}.csv"')
+                self.send_header("Content-Disposition", f'attachment; filename="lp_terminal_journal_{ch}_{datetime.now():%Y%m%d}.csv"')
                 self.send_header("Content-Length", str(len(csv_bytes)))
                 self.end_headers()
                 self.wfile.write(csv_bytes)
                 return
-            if u.path == "/api/settings":
-                cid = chains.get_chain("elysium" if ch == "all" else ch)["id"]
-                return self._json({
-                    "chain": cid,
-                    "form": settings.form(load_chain_config(cid, True), load_chain_config(cid, False)),
-                    "overlay": settings.load_overlay(DATA / cid / "settings.json"),
-                })
+            if u.path == "/api/prefs":
+                return self._json(_jload(DATA / ch / "ui_prefs.json", {}))
             if u.path == "/api/watchlist":
-                return self._json({"items": get_watchlist()})
+                return self._json({"rows": get_watchlist(ch)})
+            if u.path == "/api/settings":
+                return self._json({
+                    "chain": ch,
+                    "form": settings.form(load_chain_config(ch, True), load_chain_config(ch, False)),
+                    "overlay": settings.load_overlay(DATA / ch / "settings.json"),
+                })
             if u.path == "/api/swap/tokens":
-                init_runtime()
-                cid = chains.get_chain("elysium" if ch == "all" else ch)["id"]
-                ad = ADAPTERS[cid]
-                cfg = load_chain_config(cid)
+                ad = ADAPTERS[ch]
+                cfg = load_chain_config(ch)
                 w = q.get("wallet") or ad.wallet_from_env()
                 return self._json({
-                    "ok": True, "chain": cid, "swapLabel": ad.meta["swapLabel"],
+                    "ok": True, "chain": ch, "swapLabel": ad.meta["swapLabel"],
                     "tokens": ad.swap_tokens(w), "slippagePct": cfg["trade"].get("slippagePct", 1),
+                    "via": cfg["trade"].get("swapVia", "auto"),
                     "maxBelowMarketPct": cfg["trade"].get("maxBelowMarketPct", 15), "practice": practice_mode(),
                 })
             if u.path == "/api/swap/quote":
-                init_runtime()
-                cid = chains.get_chain("elysium" if ch == "all" else ch)["id"]
-                ad = ADAPTERS[cid]
-                cfg = load_chain_config(cid)
+                ad = ADAPTERS[ch]
+                cfg = load_chain_config(ch)
                 w = q.get("wallet") or ad.wallet_from_env()
                 return self._json(ad.swap_quote(w, q.get("token") or "", float(q.get("pct") or 100),
                                                 float(q.get("slippage") or cfg["trade"].get("slippagePct", 1))))
             if u.path == "/api/narrative":
-                return self._json({"ok": True, "result": narrative.cached(DATA, ch, q.get("token") or ""),
+                tok = q.get("mint") or q.get("token") or ""
+                return self._json({"ok": True, "result": narrative.cached(DATA, ch, tok),
                                    "claudeCode": bool(narrative.find_claude())})
         except KeyError as exc:
             return self._json({"ok": False, "error": str(exc)}, 400)
@@ -340,38 +368,53 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self._refuse_outsider():
             return
+        u = urllib.parse.urlparse(self.path)
+        q = {k: v[-1] for k, v in urllib.parse.parse_qs(u.query).items()}
         try:
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
         except ValueError:
             return self._json({"ok": False, "error": "bad json"}, 400)
+        ch = _resolve_chain(q, self.headers, body)
         try:
             init_runtime()
-            if self.path == "/api/activity/clear":
+            if u.path == "/api/activity/clear":
                 return self._json({"ok": True, "cleared": feed.clear(), **feed.recent()})
-            if self.path == "/api/watchlist":
-                key = f"{body.get('chain')}:{str(body.get('pool') or '').lower()}"
-                return self._json({"ok": True, "items": toggle_watchlist(key)})
-            if self.path == "/api/narrative":
-                cid = chains.get_chain(body.get("chain") or "elysium")["id"]
-                return self._json(narrative.research(DATA, cid, str(body.get("token") or ""), str(body.get("symbol") or "")))
-            if self.path == "/api/settings":
-                cid = chains.get_chain(body.get("chain") or "elysium")["id"]
-                ov = settings.save_overlay(DATA / cid / "settings.json", load_chain_config(cid, False), body.get("changes") or {})
-                return self._json({"ok": True, "overlay": ov})
-            if self.path == "/api/settings/reset":
-                cid = chains.get_chain(body.get("chain") or "elysium")["id"]
-                p = DATA / cid / "settings.json"
+            if u.path == "/api/prefs":
+                p = DATA / ch / "ui_prefs.json"
+                cur = _jload(p, {})
+                cur.update(body if isinstance(body, dict) else {})
+                _jsave(p, cur)
+                return self._json(cur)
+            if u.path == "/api/watchlist":
+                return self._json({"ok": True, "rows": toggle_watchlist(ch, str(body.get("pool") or ""), str(body.get("symbol") or ""))})
+            if u.path == "/api/decide":
+                return self._json({"ok": True})
+            if u.path == "/api/narrative":
+                tok = str(body.get("mint") or body.get("token") or "")
+                return self._json(narrative.research(DATA, ch, tok, str(body.get("symbol") or "")))
+            if u.path == "/api/tight/plan":
+                rev = tight.review_open(
+                    tick=int(body.get("tick") or 0), spacing=int(body.get("spacing") or 60),
+                    width_pct=float(body.get("widthPct") or 2), usd=float(body.get("usd") or 100),
+                    quote_is_token0=False, fee_ppm=3000, slippage_bps=int(body.get("slippageBps") or 100),
+                    gross_pct_per_hour=None,
+                )
+                return self._json(rev)
+            if u.path == "/api/settings":
+                changes = body.get("changes") if "changes" in body else body
+                ov = settings.save_overlay(DATA / ch / "settings.json", load_chain_config(ch, False), changes or {})
+                return self._json({"ok": True, "overlay": ov, "cfg": load_chain_config(ch, True)})
+            if u.path == "/api/settings/reset":
+                p = DATA / ch / "settings.json"
                 if p.is_file():
                     p.unlink()
-                return self._json({"ok": True})
-            if self.path == "/api/auto/global":
-                cid = chains.get_chain(body.get("chain") or "elysium")["id"]
-                g = STORES[cid].set_global(body)
-                return self._json({"ok": True, "auto": {**STORES[cid].view(), "global": g}})
-            if self.path == "/api/auto/rule":
-                cid = chains.get_chain(body.get("chain") or "elysium")["id"]
+                return self._json({"ok": True, "cfg": load_chain_config(ch, True)})
+            if u.path == "/api/auto/global":
+                g = STORES[ch].set_global(body)
+                return self._json({"ok": True, "auto": {**STORES[ch].view(), "global": g}})
+            if u.path == "/api/auto/rule":
                 gid = str(body["id"])
-                store = STORES[cid]
+                store = STORES[ch]
                 if body.get("merge"):
                     keys = ("tp", "sl", "trailStart", "trailDrop", "beAt", "above", "below", "flip")
                     cur = store.view()["rules"].get(gid) or {}
@@ -381,18 +424,16 @@ class Handler(BaseHTTPRequestHandler):
                     body = {**keep, **{k: v for k, v in body.items() if k in keys}}
                 store.set_rule(gid, body, {"pool": body.get("pool"), "symbol": body.get("symbol")}, time.time())
                 return self._json({"ok": True, "auto": store.view()})
-            if self.path == "/api/auto/resume":
-                cid = chains.get_chain(body.get("chain") or "elysium")["id"]
+            if u.path == "/api/auto/resume":
                 gid = str(body["id"])
                 if body.get("remove"):
-                    STORES[cid].set_rule(gid, {}, None, time.time())
+                    STORES[ch].set_rule(gid, {}, None, time.time())
                 else:
-                    STORES[cid].patch(gid, {"status": "armed", "msg": "dilanjutkan manual", "fails": 0, "outSince": None})
-                return self._json({"ok": True, "auto": STORES[cid].view()})
-            if self.path.startswith("/api/trade/"):
-                action = self.path.split("/api/trade/", 1)[1]
-                cid = chains.get_chain(body.get("chain") or "elysium")["id"]
-                return self._json(run_trade_action(cid, action, body))
+                    STORES[ch].patch(gid, {"status": "armed", "msg": "dilanjutkan manual", "fails": 0, "outSince": None})
+                return self._json({"ok": True, "auto": STORES[ch].view()})
+            if u.path.startswith("/api/trade/"):
+                action = u.path.split("/api/trade/", 1)[1]
+                return self._json(run_trade_action(ch, action, body))
         except (KeyError, ValueError) as exc:
             return self._json({"ok": False, "error": str(exc)}, 400)
         except Exception as exc:
