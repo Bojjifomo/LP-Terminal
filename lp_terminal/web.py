@@ -120,36 +120,89 @@ def _resolve_chain(q: dict, headers, body: dict | None = None) -> str:
     return raw if raw in chains.CHAINS else "elysium"
 
 
-def get_pools(chain_id: str, force: bool = False) -> dict:
-    init_runtime()
-    cid = chains.get_chain(chain_id)["id"]
-    cfg = load_chain_config(cid)
+_CACHE_LOCK = threading.Lock()
+_POOL_CACHE: dict[str, dict] = {}
+_PF_CACHE: dict[str, dict] = {}
+_REFRESHING: set[str] = set()
+
+
+def _fetch_pools_live(cid: str, cfg: dict, force: bool = True) -> dict:
     if cid == "elysium":
         eng = engines.ensure_elysium()
         if eng is not None:
             eng.Handler.cfg = cfg
-            return eng.pool_rows(force=force)
+            out = eng.pool_rows(force=force)
+            out.setdefault("t", time.time())
+            return out
     elif cid == "rh":
         eng = engines.ensure_rh()
         if eng is not None:
             eng.Handler.cfg = cfg
-            return eng.pool_rows(force=force)
+            out = eng.pool_rows(force=force)
+            out.setdefault("t", time.time())
+            return out
     data = ADAPTERS[cid].pools(cfg, force=force)
     rows = data.get("rows") or []
     return {
         **data,
+        "t": data.get("t") or time.time(),
         "pingCfg": cfg["ping"],
         "index": {"pools": len(rows), "coverageHours": 1.0, "swaps": sum(int((r.get("swaps") or {}).get("1h") or 0) for r in rows)},
         "ethUsd": data.get("ethUsd") or None,
     }
 
 
-def get_portfolio(chain_id: str, wallet_override: str = "", force: bool = False) -> dict:
+def _refresh_pools_bg(cid: str) -> None:
+    key = f"pools:{cid}"
+    with _CACHE_LOCK:
+        if key in _REFRESHING:
+            return
+        _REFRESHING.add(key)
+
+    def _run():
+        try:
+            cfg = load_chain_config(cid)
+            fresh = _fetch_pools_live(cid, cfg, force=True)
+            with _CACHE_LOCK:
+                _POOL_CACHE[cid] = fresh
+            _jsave(DATA / cid / "pools_cache.json", fresh)
+        except Exception as exc:
+            print(f"[pools:{cid}] bg refresh: {exc}", file=sys.stderr, flush=True)
+        finally:
+            with _CACHE_LOCK:
+                _REFRESHING.discard(key)
+
+    threading.Thread(target=_run, daemon=True, name=f"pools-bg-{cid}").start()
+
+
+def get_pools(chain_id: str, force: bool = False) -> dict:
     init_runtime()
     cid = chains.get_chain(chain_id)["id"]
     cfg = load_chain_config(cid)
+    ttl = max(30, int(float(cfg["web"].get("refreshMin", 2)) * 60))
+    now = time.time()
+    if not force:
+        with _CACHE_LOCK:
+            hit = _POOL_CACHE.get(cid)
+        if hit is None:
+            disk = _jload(DATA / cid / "pools_cache.json", None)
+            if isinstance(disk, dict) and disk.get("rows"):
+                with _CACHE_LOCK:
+                    _POOL_CACHE[cid] = disk
+                hit = disk
+        if hit is not None:
+            if now - float(hit.get("t") or 0) >= ttl:
+                _refresh_pools_bg(cid)
+            return hit
+    fresh = _fetch_pools_live(cid, cfg, force=True)
+    with _CACHE_LOCK:
+        _POOL_CACHE[cid] = fresh
+    _jsave(DATA / cid / "pools_cache.json", fresh)
+    return fresh
+
+
+def _fetch_portfolio_live(cid: str, w: str, cfg: dict, force: bool = True) -> dict:
     ad = ADAPTERS[cid]
-    w = wallet_override.strip() or ad.wallet_from_env()
     pf = None
     if cid == "elysium" and w:
         eng = engines.ensure_elysium()
@@ -174,12 +227,70 @@ def get_portfolio(chain_id: str, wallet_override: str = "", force: bool = False)
     }
     return {
         **pf,
+        "t": pf.get("t") or time.time(),
         "chain": cid,
         "balances": norm_bal,
+        "leftovers": pf.get("leftovers") or [],
+    }
+
+
+def _refresh_pf_bg(cid: str, w: str) -> None:
+    ckey = f"{cid}:{w.lower()}"
+    rkey = f"pf:{ckey}"
+    with _CACHE_LOCK:
+        if rkey in _REFRESHING:
+            return
+        _REFRESHING.add(rkey)
+
+    def _run():
+        try:
+            cfg = load_chain_config(cid)
+            fresh = _fetch_portfolio_live(cid, w, cfg, force=True)
+            with _CACHE_LOCK:
+                _PF_CACHE[ckey] = fresh
+            if w:
+                _jsave(DATA / cid / "pf_cache.json", {"wallet": w.lower(), "data": fresh})
+        except Exception as exc:
+            print(f"[pf:{cid}] bg refresh: {exc}", file=sys.stderr, flush=True)
+        finally:
+            with _CACHE_LOCK:
+                _REFRESHING.discard(rkey)
+
+    threading.Thread(target=_run, daemon=True, name=f"pf-bg-{cid}").start()
+
+
+def get_portfolio(chain_id: str, wallet_override: str = "", force: bool = False) -> dict:
+    init_runtime()
+    cid = chains.get_chain(chain_id)["id"]
+    cfg = load_chain_config(cid)
+    ad = ADAPTERS[cid]
+    w = wallet_override.strip() or ad.wallet_from_env()
+    ttl = max(30, int(float(cfg["web"].get("refreshMin", 2)) * 60))
+    ckey = f"{cid}:{w.lower()}"
+    pf = None
+    if not force:
+        with _CACHE_LOCK:
+            pf = _PF_CACHE.get(ckey)
+        if pf is None and w:
+            disk = _jload(DATA / cid / "pf_cache.json", None)
+            if isinstance(disk, dict) and disk.get("wallet") == w.lower() and isinstance(disk.get("data"), dict):
+                pf = disk["data"]
+                with _CACHE_LOCK:
+                    _PF_CACHE[ckey] = pf
+        if pf is not None:
+            if time.time() - float(pf.get("t") or 0) >= ttl:
+                _refresh_pf_bg(cid, w)
+    if pf is None:
+        pf = _fetch_portfolio_live(cid, w, cfg, force=True)
+        with _CACHE_LOCK:
+            _PF_CACHE[ckey] = pf
+        if w:
+            _jsave(DATA / cid / "pf_cache.json", {"wallet": w.lower(), "data": pf})
+    return {
+        **pf,
         "auto": STORES[cid].view(),
         "autoCheckSec": max(30, int(float(cfg["web"].get("autoExitCheckMin", 1)) * 60)),
         "practice": practice_mode(),
-        "leftovers": pf.get("leftovers") or [],
         "exitsCfg": cfg.get("exits") or {},
         "tpChoices": list(TP_CHOICES),
         "presets": {k: v["label"] for k, v in AUTO_PRESETS.items()},
@@ -590,11 +701,29 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(404, b"not found", "text/plain")
 
 
+def _chain_pool_loop(chain_id: str) -> None:
+    """Keep pools + portfolio cache warm in the background for every chain so switching is instant."""
+    time.sleep(6)
+    while True:
+        try:
+            cfg = load_chain_config(chain_id)
+            _refresh_pools_bg(chain_id)
+            w = ADAPTERS[chain_id].wallet_from_env()
+            if w:
+                _refresh_pf_bg(chain_id, w)
+            wait_s = max(60, int(float(cfg["web"].get("refreshMin", 2)) * 60))
+        except Exception as exc:
+            print(f"[warm:{chain_id}] {exc}", file=sys.stderr, flush=True)
+            wait_s = 120
+        time.sleep(wait_s)
+
+
 def serve(host: str = "0.0.0.0", port: int = 8899) -> None:
     init_runtime()
     engines.start_background_boot()
     for cid in chains.CHAIN_ORDER:
-        threading.Thread(target=_chain_auto_loop, args=(cid,), daemon=True).start()
+        threading.Thread(target=_chain_auto_loop, args=(cid,), daemon=True, name=f"auto-{cid}").start()
+        threading.Thread(target=_chain_pool_loop, args=(cid,), daemon=True, name=f"warm-{cid}").start()
     srv = ThreadingHTTPServer((host, port), Handler)
     mode = "PRACTICE (simulasi)" if practice_mode() else "LIVE"
     print(f"LP Terminal ({VERSION}) · {mode} · http://localhost:{port}", flush=True)
