@@ -1,0 +1,12 @@
+.DS_Store
+__pycache__/
+*.pyc
+.env
+.env.*
+!.env.example
+!*.env.example
+
+# elysium_terminal runtime data & dependencies
+elysium_terminal/data/
+elysium_terminal/.env
+elysium_terminal/executor/node_modules/
