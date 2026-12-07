@@ -716,14 +716,29 @@ function autoCell(p) {
     else if (a.status === "attention") st = `<span class="tp neg">⚠ ${m}</span> <button class="btn mini" data-act="resume" data-id="${p.id}">sudah dicek, lanjutkan</button>`;
   }
   const extra = a.sl || a.beAt || (a.below && a.below !== "hold") ? `<span class="achip">${[a.sl && `SL ${a.sl}%`, a.beAt && `BE +${a.beAt}%`, a.below && a.below !== "hold" && `↓ ${ACT_WORD[a.below]}`].filter(Boolean).join(" · ")}</span>` : "";
-  const presetOpts = `<option value="">⚡ preset…</option><option value="safe">🛡 Safe (TP+10 · Trail 5/−2 · BE+4 · Re)</option><option value="runner">📈 Runner (Trail 8/−3 · BE+5 · Re)</option><option value="flip_pro">🔁 Flip Pro (Flip Auto · Trail 10/−3)</option><option value="scalp">⚡ Scalp (TP+5 · Trail 3/−1.5 · SL−10)</option><option value="clear">✕ Matikan semua</option>`;
+  const claimPresets = [
+    ["off", "claim: off"],
+    ["claim_swap:10:8:6:1", "💰 claim+swap ≥$10 · tok≥$8 · 6j"],
+    ["claim_swap:15:10:6:1", "💰 claim+swap ≥$15 · tok≥$10 · 6j"],
+    ["claim_swap:25:15:8:1", "💰 claim+swap ≥$25 · tok≥$15 · 8j"],
+    ["claim:10:0:6:1", "💰 claim only ≥$10 · 6j"],
+  ];
+  const curClaim = live && a.claimMode && a.claimMode !== "off"
+    ? `${a.claimMode}:${a.claimMinUsd || 0}:${a.claimMaxTokenUsd || 0}:${a.claimEveryHours || 0}:${a.claimOnAbove ? 1 : 0}`
+    : "off";
+  if (curClaim !== "off" && !claimPresets.some(([v]) => v === curClaim)) {
+    claimPresets.push([curClaim, `💰 ${a.claimMode === "claim_swap" ? "claim+swap" : "claim"} ${a.claimMinUsd ? "≥$" + a.claimMinUsd : ""}${a.claimMaxTokenUsd ? " · tok≥$" + a.claimMaxTokenUsd : ""}${a.claimEveryHours ? " · " + a.claimEveryHours + "j" : ""}`]);
+  }
+  const claimOpts = claimPresets.map(([v, t]) => `<option value="${v}" ${v === curClaim ? "selected" : ""}>${t}</option>`).join("");
+  const presetOpts = `<option value="">⚡ preset…</option><option value="safe">🛡 Safe (TP+10 · Trail 5/−2 · BE+4 · Re · Claim $12)</option><option value="runner">📈 Runner (Trail 8/−3 · BE+5 · Re · Claim $12)</option><option value="flip_pro">🔁 Flip Pro (Flip Auto · Trail 10/−3 · Claim $15)</option><option value="scalp">⚡ Scalp (TP+5 · Trail 3/−1.5 · SL−10 · Claim $10)</option><option value="clear">✕ Matikan semua</option>`;
   return `<div class="tpbox autosels">
-      <select class="tpsel" data-autopreset="${p.id}" title="1-klik pasang paket rule auto (TP + Trailing + Breakeven + Re-entry / Flip)">${presetOpts}</select>
+      <select class="tpsel" data-autopreset="${p.id}" title="1-klik pasang paket rule auto (TP + Trailing + Breakeven + Re-entry / Flip + Auto Claim)">${presetOpts}</select>
       <select class="tpsel" data-autosel="tp" data-id="${p.id}" title="Auto TP: close semua NFT posisi ini + jual token ke USDC saat PnL ≥ target. Dicek server tiap ${state.pf.autoCheckSec || 60} detik selama LP Terminal jalan.">${tpOpts}</select>
       <select class="tpsel" data-autosel="trail" data-id="${p.id}" title="Trailing stop: begitu PnL nyentuh target aktif, server lacak puncak PnL dan auto close+swap ke USDC kalau turun sekian % dari puncak.">${trailOpts}</select>
+      <select class="tpsel" data-autosel="claim" data-id="${p.id}" title="Auto Claim Hybrid (OR): total fee ≥ $X ATAU porsi shitcoin ≥ $Y (anti-dump) ATAU tiap N jam ATAU saat harga tembus atas range → claim (+ auto swap shitcoin ke USDC).">${claimOpts}</select>
       <select class="tpsel" data-autosel="above" data-id="${p.id}" ${ask ? "disabled" : ""} title="${ask ? "Posisi ask: kalau harga naik nembus, flip yang balikin jadi bid" : `Auto re-entry: harga naik keluar range (semua jadi ${esc(p.quoteSymbol)}) dan bertahan ≥ +${g.reentryAbovePct ?? 5}% di atas batas atas, server close + buka bentuk yang sama lagi di harga sekarang${g.respectEntryCheck === false ? "" : ", nunggu entry check pool lolos (harga 1 jam ≤ +5%)"}.`}">${reOpts}</select>
       <select class="tpsel" data-autosel="flip" data-id="${p.id}" ${dis} title="Bid-ask flip: posisi yang ketembus ke bawah (jadi token) nggak dijual, dibuka lagi bentuk sama di ATAS harga; ask yang ketembus ke atas balik jadi ${esc(p.quoteSymbol)} di BAWAH harga.">${flipOpts}</select>
-      <button class="linkbtn" data-act="auto" data-id="${p.id}" title="Stop loss, custom trailing stop, breakeven stop, aksi turun, dan detail rule">⋯ lainnya</button>${extra}
+      <button class="linkbtn" data-act="auto" data-id="${p.id}" title="Stop loss, custom trailing stop, breakeven stop, custom auto claim, aksi turun, dan detail rule">⋯ lainnya</button>${extra}
     </div>${st ? `<div class="tpbox">${st}</div>` : ""}`;
 }
 async function applyAutoPreset(sel) {
@@ -759,6 +774,14 @@ async function setAutoSel(sel) {
       body.trailStart = ts || ""; body.trailDrop = td || "";
       ask = `Nyalain TRAILING STOP ${posName(p)} (aktif ≥ +${ts || 0}%, turun ${td}% dari puncak)?\n\nKalau PnL sempat naik ≥ +${ts || 0}% lalu turun ${td}% dari puncaknya, server close semua NFT + jual token langsung ke USDC pakai key di .env.`;
     }
+  } else if (kind === "claim") {
+    if (v === "off") {
+      body.claimMode = "off"; body.claimMinUsd = ""; body.claimMaxTokenUsd = ""; body.claimEveryHours = ""; body.claimOnAbove = false;
+    } else {
+      const [cm, minU, tokU, hrs, onAb] = v.split(":");
+      body.claimMode = cm; body.claimMinUsd = +minU || ""; body.claimMaxTokenUsd = +tokU || ""; body.claimEveryHours = +hrs || ""; body.claimOnAbove = onAb === "1";
+      ask = `Nyalain AUTO CLAIM (${cm === "claim_swap" ? "Claim + Swap shitcoin → USDC" : "Claim only"}) buat ${posName(p)}?\n\nTrigger: fee ≥ $${minU}${+tokU ? ` ATAU shitcoin ≥ $${tokU}` : ""}${+hrs ? ` ATAU tiap ${hrs} jam` : ""}${onAb === "1" ? " ATAU saat tembus atas range" : ""}.`;
+    }
   } else if (kind === "above") {
     body.above = v;
     ask = v === "reentry" ? `Nyalain AUTO RE-ENTRY ${posName(p)}?\n\nKalau harga naik keluar range (semua jadi ${p.quoteSymbol}) dan bertahan ≥ +${g.reentryAbovePct ?? 5}% di atas batas atas range selama ${g.holdSec}s, server close lalu buka bentuk yang sama lagi di harga sekarang (${p.quoteSymbol} saja), tanpa nanya.\n${g.respectEntryCheck === false ? "" : "Dia nunggu entry check pool lolos dulu (harga 1 jam ≤ +5%).\n"}Tetap nyala sesudahnya (jeda ${g.cooldownSec}s, maks ${g.maxPerDay}x/hari).` : "";
@@ -773,6 +796,7 @@ async function setAutoSel(sel) {
     state.pf.auto = r.auto;
     const msg = kind === "tp" ? (+v ? "TP +" + v + "%" : "TP mati")
       : kind === "trail" ? (v ? `📈 trailing ${v.replace(":", "% / −")}%` : "trailing mati")
+      : kind === "claim" ? (v === "off" ? "auto claim mati" : "💰 auto claim aktif")
       : kind === "above" ? (v === "reentry" ? "♻️ re-entry nyala" : v === "close" ? "close kalau naik" : "re-entry mati")
       : (v === "off" ? "flip mati" : "🔁 flip " + v);
     toast(`${posName(p)}: ${msg}`);
@@ -795,15 +819,16 @@ async function openAutoSettings() {
   for (const r of (state.pf && state.pf.rows) || []) names[r.id] = posName(r);
   const list = Object.entries(rules).map(([id, r]) => {
     const what = [r.tp && `TP +${r.tp}%`, r.sl && `SL ${r.sl}%`, r.trailDrop && `📈 trail ${r.trailStart ? "+" + r.trailStart + "%/" : ""}−${r.trailDrop}%`,
-      r.beAt && `🛡 BE +${r.beAt}%`, r.above && r.above !== "hold" && `↑ ${ACT_WORD[r.above]}`,
+      r.beAt && `🛡 BE +${r.beAt}%`, r.claimMode && r.claimMode !== "off" && `💰 ${r.claimMode === "claim_swap" ? "claim+swap" : "claim"} ${r.claimMinUsd ? "$" + r.claimMinUsd : ""}`,
+      r.above && r.above !== "hold" && `↑ ${ACT_WORD[r.above]}`,
       r.below && r.below !== "hold" && `↓ ${ACT_WORD[r.below]}`, r.flip && r.flip !== "off" && `🔁 flip ${r.flip}`].filter(Boolean).join(" · ");
     return `<div class="arow"><b>${esc(names[id] || r.symbol || id)}</b> <span class="muted">${esc(id)}</span> · ${esc(what)} · <span class="${r.status === "armed" ? "pos" : r.status === "done" ? "muted" : "warn"}">${esc(r.status)}</span>${r.msg ? ` <span class="muted">${esc(r.msg)}</span>` : ""}</div>`;
-  }).join("") || `<div class="muted">Belum ada rule. Pasang dari dropdown TP / trailing / re-entry / flip di baris posisi.</div>`;
+  }).join("") || `<div class="muted">Belum ada rule. Pasang dari dropdown preset / TP / trailing / claim / re-entry / flip di baris posisi.</div>`;
   const when = t => t ? new Date(t * 1000).toLocaleTimeString() : "";
   const log = (d.log || []).slice().reverse().map(x => `<div class="muted">${when(x.ts)} · ${esc(x.symbol || x.id || "")} · ${esc(x.kind || "")} ${esc(x.action || "")} ${esc(x.reason || x.error || "")}</div>`).join("") || `<div class="muted">log kosong</div>`;
   $("#modalCard").classList.add("wide");
   $("#modalCard").innerHTML = `<h3>⚙ Auto ${g.paused ? "· ⏸ DIJEDA" : ""} <span class="muted">${d.practice ? "PRACTICE: cuma simulasi" : "LIVE"} · dicek tiap ${d.autoCheckSec || 60} dtk di server Mac</span></h3>
-    <p class="muted">Batas ini dipakai semua posisi. TP, SL, trailing stop, dan breakeven langsung jalan; re-entry dan flip nunggu harga bertahan di luar range dulu.</p>
+    <p class="muted">Batas ini dipakai semua posisi. TP, SL, trailing stop, breakeven, dan auto claim langsung jalan; re-entry dan flip nunggu harga bertahan di luar range dulu.</p>
     <div class="aform agrid">
       <label>re-entry kalau harga di atas range ≥ <span><input id="gRe" value="${g.reentryAbovePct ?? 5}" inputmode="decimal"> %</span></label>
       <label>re-entry nunggu entry check lolos <span><input type="checkbox" id="gEntry" ${g.respectEntryCheck === false ? "" : "checked"}></span></label>
@@ -812,6 +837,8 @@ async function openAutoSettings() {
       <label>maks re-entry / flip per posisi / hari <span><input id="gMax" value="${g.maxPerDay}" inputmode="numeric"> ×</span></label>
       <label>maks nilai posisi <span>$ <input id="gNot" value="${g.maxNotionalUsd}" inputmode="decimal"></span></label>
       <label>kabarin ask yang nunggu lebih dari <span><input id="gStale" value="${g.staleAskHours ?? 12}" inputmode="decimal"> jam</span></label>
+      <label>💰 cooldown auto claim <span><input id="gClaimCd" value="${g.claimCooldownSec ?? 1800}" inputmode="numeric"> dtk</span></label>
+      <label>💰 min shitcoin fee untuk auto swap <span>$ <input id="gClaimSwap" value="${g.claimMinSwapUsd ?? 3}" inputmode="decimal"></span></label>
     </div>
     <div class="acts"><button class="btn go" id="gSave">Simpan batas</button><button class="btn ${g.paused ? "" : "kill"}" id="gPause">${g.paused ? "▶ Lanjutkan semua auto" : "⏸ Jeda semua auto"}</button>
       <span class="spacer"></span><button class="btn" id="gClose">Tutup</button></div>
@@ -822,6 +849,7 @@ async function openAutoSettings() {
   $("#gSave").onclick = () => setAutoGlobal({
     reentryAbovePct: $("#gRe").value, respectEntryCheck: $("#gEntry").checked, holdSec: $("#gHold").value,
     cooldownSec: $("#gCool").value, maxPerDay: $("#gMax").value, maxNotionalUsd: $("#gNot").value, staleAskHours: $("#gStale").value,
+    claimCooldownSec: $("#gClaimCd").value, claimMinSwapUsd: $("#gClaimSwap").value,
   });
   $("#gPause").onclick = () => setAutoGlobal({ paused: !g.paused });
 }
@@ -834,13 +862,19 @@ function openAuto(p) {
   $("#modalCard").classList.remove("wide");
   $("#modalCard").innerHTML = `
     <h3>⚙ Auto · ${esc(posName(p))} ${qchip(p)} <span class="muted">#${p.positions[0].tokenId}${p.posCount > 1 ? " +" + (p.posCount - 1) : ""}</span></h3>
-    <p class="muted">Rule ini cuma buat posisi ini. Posisi lain di pool yang sama punya rule sendiri. Dicek server tiap ${state.pf.autoCheckSec || 60} detik, selama Elysium Terminal jalan di Mac (tab boleh ditutup).</p>
+    <p class="muted">Rule ini cuma buat posisi ini. Posisi lain di pool yang sama punya rule sendiri. Dicek server tiap ${state.pf.autoCheckSec || 60} detik, selama LP Terminal jalan di Mac (tab boleh ditutup).</p>
     <div class="aform">
       <label>Take profit, PnL ≥ <span><input id="aTp" value="${a.tp || ""}" placeholder="off" inputmode="decimal"> %</span></label>
       <label>Stop loss, PnL ≤ −<span><input id="aSl" value="${a.sl ? Math.abs(a.sl) : ""}" placeholder="off" inputmode="decimal"> %</span></label>
       <label>📈 Trailing stop — aktif saat PnL ≥ <small>kosong = langsung aktif dari 0%</small><span><input id="aTrStart" value="${a.trailStart || ""}" placeholder="0" inputmode="decimal"> %</span></label>
       <label>📈 Trailing stop — exit kalau turun dari puncak <span><input id="aTrDrop" value="${a.trailDrop || ""}" placeholder="off" inputmode="decimal"> %</span></label>
       <label>🛡 Breakeven stop — kunci di 0% setelah PnL ≥ <span><input id="aBe" value="${a.beAt || ""}" placeholder="off" inputmode="decimal"> %</span></label>
+      <label>💰 Auto Claim mode
+        <select id="aClaimMode">${[["off", "off"], ["claim_swap", "Claim + auto swap shitcoin → USDC"], ["claim", "Claim saja (simpan di wallet)"]].map(([v, l]) => `<option value="${v}" ${v === (a.claimMode || "off") ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+      <label>💰 Claim jika total fee ≥ <span>$ <input id="aClaimMin" value="${a.claimMinUsd || ""}" placeholder="12" inputmode="decimal"></span></label>
+      <label>💰 Claim anti-dump: porsi shitcoin fee ≥ <span>$ <input id="aClaimTok" value="${a.claimMaxTokenUsd || ""}" placeholder="8" inputmode="decimal"></span></label>
+      <label>💰 Claim jadwal maks tiap <span><input id="aClaimHrs" value="${a.claimEveryHours || ""}" placeholder="6" inputmode="decimal"> jam</span></label>
+      <label>💰 Panen fee saat harga tembus atas range <span><input type="checkbox" id="aClaimAbove" ${a.claimOnAbove ? "checked" : ""}></span></label>
       <label>Harga NAIK lewat atas range <small>posisi jadi 100% ${esc(p.quoteSymbol)}, fee berhenti</small>${sel("aAbove", a.above)}</label>
       <label>Harga TURUN lewat bawah range <small>posisi jadi 100% ${esc(p.symbol)}</small>${sel("aBelow", a.below)}</label>
       <label>🔁 Flip bid-ask <small>nyala = yang ketembus ke bawah nggak dijual, tapi dibuka lagi di ATAS harga (menggantikan aksi "turun" di atas); ask yang ketembus ke atas dibuka lagi di BAWAH harga</small>
@@ -870,11 +904,15 @@ function openAuto(p) {
       tp: $("#aTp").value.trim(), sl: $("#aSl").value.trim(),
       trailStart: $("#aTrStart").value.trim(), trailDrop: $("#aTrDrop").value.trim(),
       beAt: $("#aBe").value.trim(),
+      claimMode: $("#aClaimMode").value, claimMinUsd: $("#aClaimMin").value.trim(),
+      claimMaxTokenUsd: $("#aClaimTok").value.trim(), claimEveryHours: $("#aClaimHrs").value.trim(),
+      claimOnAbove: $("#aClaimAbove").checked,
       above: $("#aAbove").value, below: $("#aBelow").value, flip: $("#aFlip").value,
     };
     const does = [body.tp && `TP +${body.tp}%`, body.sl && `SL −${Math.abs(body.sl)}%`,
       body.trailDrop && `Trailing stop (aktif +${body.trailStart || 0}%, turun ${body.trailDrop}%)`,
       body.beAt && `Breakeven stop (aktif +${body.beAt}%)`,
+      body.claimMode !== "off" && `Auto Claim (${body.claimMode})`,
       body.above !== "hold" && `naik lewat atas → ${ACT_WORD[body.above]}`,
       body.below !== "hold" && body.flip === "off" && `turun lewat bawah → ${ACT_WORD[body.below]}`,
       body.flip !== "off" && `flip bid-ask: ${body.flip}`].filter(Boolean);

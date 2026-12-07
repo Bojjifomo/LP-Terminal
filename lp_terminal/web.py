@@ -34,11 +34,11 @@ TP_CHOICES = (3, 5, 10, 20)
 _TAILSCALE = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))
 
 AUTO_PRESETS: dict[str, dict] = {
-    "safe": {"label": "🛡 Safe (TP +10% · Trail +5%/−2% · BE +4% · Re-entry)", "tp": 10, "trailStart": 5, "trailDrop": 2, "beAt": 4, "above": "reentry", "below": "hold", "flip": "off"},
-    "runner": {"label": "📈 Runner (Trail +8%/−3% · BE +5% · Re-entry)", "tp": "", "trailStart": 8, "trailDrop": 3, "beAt": 5, "above": "reentry", "below": "hold", "flip": "off"},
-    "flip_pro": {"label": "🔁 Flip Pro (Flip Auto · Trail +10%/−3% · TP +20%)", "tp": 20, "trailStart": 10, "trailDrop": 3, "beAt": "", "above": "hold", "below": "hold", "flip": "auto"},
-    "scalp": {"label": "⚡ Scalp (TP +5% · Trail +3%/−1.5% · SL −10%)", "tp": 5, "sl": 10, "trailStart": 3, "trailDrop": 1.5, "beAt": "", "above": "hold", "below": "hold", "flip": "off"},
-    "clear": {"label": "✕ Matikan semua rule", "tp": "", "sl": "", "trailStart": "", "trailDrop": "", "beAt": "", "above": "hold", "below": "hold", "flip": "off"},
+    "safe": {"label": "🛡 Safe (TP +10% · Trail +5%/−2% · BE +4% · Re · Claim $12)", "tp": 10, "trailStart": 5, "trailDrop": 2, "beAt": 4, "above": "reentry", "below": "hold", "flip": "off", "claimMode": "claim_swap", "claimMinUsd": 12, "claimMaxTokenUsd": 8, "claimEveryHours": 6, "claimOnAbove": True},
+    "runner": {"label": "📈 Runner (Trail +8%/−3% · BE +5% · Re · Claim $12)", "tp": "", "trailStart": 8, "trailDrop": 3, "beAt": 5, "above": "reentry", "below": "hold", "flip": "off", "claimMode": "claim_swap", "claimMinUsd": 12, "claimMaxTokenUsd": 8, "claimEveryHours": 6, "claimOnAbove": True},
+    "flip_pro": {"label": "🔁 Flip Pro (Flip Auto · Trail +10%/−3% · Claim $15)", "tp": 20, "trailStart": 10, "trailDrop": 3, "beAt": "", "above": "hold", "below": "hold", "flip": "auto", "claimMode": "claim_swap", "claimMinUsd": 15, "claimMaxTokenUsd": 10, "claimEveryHours": 8, "claimOnAbove": False},
+    "scalp": {"label": "⚡ Scalp (TP +5% · Trail +3%/−1.5% · SL −10%)", "tp": 5, "sl": 10, "trailStart": 3, "trailDrop": 1.5, "beAt": "", "above": "hold", "below": "hold", "flip": "off", "claimMode": "claim_swap", "claimMinUsd": 10, "claimMaxTokenUsd": 8, "claimEveryHours": "", "claimOnAbove": True},
+    "clear": {"label": "✕ Matikan semua rule", "tp": "", "sl": "", "trailStart": "", "trailDrop": "", "beAt": "", "above": "hold", "below": "hold", "flip": "off", "claimMode": "off"},
 }
 
 ADAPTERS: dict[str, EvmAdapter | SolanaAdapter] = {}
@@ -276,12 +276,18 @@ def _chain_auto_loop(chain_id: str) -> None:
             pf = get_portfolio(chain_id, w, force=True)
 
             def _exec(action, rule, row, decision):
-                act_map = {"exit": "closeswap", "reentry": "reenter", "flip": "flip"}
-                return run_trade_action(chain_id, act_map.get(action, action), {
+                act_map = {"exit": "closeswap", "reentry": "reenter", "flip": "flip", "claim": "claim"}
+                res = run_trade_action(chain_id, act_map.get(action, action), {
                     "id": row["id"], "pool": row.get("pool"), "symbol": row.get("symbol"),
                     "ids": [p["tokenId"] for p in row.get("positions") or [] if "tokenId" in p],
                     "to": decision.get("to"), "_auto": True,
                 })
+                if action == "claim" and res.get("ok") and not res.get("dryRun") and decision.get("swapToken") and row.get("token"):
+                    run_trade_action(chain_id, "swap", {
+                        "token": row["token"], "pool": row.get("pool"), "symbol": row.get("symbol"),
+                        "amount": "all", "_auto": True,
+                    })
+                return res
 
             auto.run_once(store, pf.get("rows") or [], bool(pf.get("partial")), time.time(), _exec,
                           say=lambda txt: notify.send(f"[{ad.meta['short']}] {txt}"))
@@ -557,7 +563,8 @@ class Handler(BaseHTTPRequestHandler):
                 gid = str(body["id"])
                 store = STORES[ch]
                 if body.get("merge"):
-                    keys = ("tp", "sl", "trailStart", "trailDrop", "beAt", "above", "below", "flip")
+                    keys = ("tp", "sl", "trailStart", "trailDrop", "beAt", "above", "below", "flip",
+                            "claimMode", "claimMinUsd", "claimMaxTokenUsd", "claimEveryHours", "claimOnAbove")
                     cur = store.view()["rules"].get(gid) or {}
                     keep = {k: cur.get(k) for k in keys if cur.get(k) is not None}
                     if cur.get("sl") is not None:

@@ -198,6 +198,30 @@ class TestWebServer(unittest.TestCase):
             self.assertEqual(parsed["SOLANA_PRIVATE_KEY"], "SolKey123")
             self.assertEqual(parsed["TELEGRAM_BOT_TOKEN"], "tg1")
 
+    def test_auto_claim_hybrid_triggers_and_guardrails(self):
+        with tempfile.TemporaryDirectory() as td:
+            st = auto.Store(Path(td))
+            st.set_global({"claimCooldownSec": 1800, "claimMinSwapUsd": 3.0, "claimSkipNearExitPct": 0.5})
+            base_row = {"id": "rh-mrv", "pool": "0x1", "symbol": "MRV", "quoteSymbol": "USDG",
+                        "state": "in", "pnlPct": 2.0, "valueUsd": 1200, "feesUsd": 9.5, "feesQuote": 1.0}
+            st.set_rule("rh-mrv", {"tp": 10, "claimMode": "claim_swap", "claimMinUsd": 12,
+                                   "claimMaxTokenUsd": 8, "claimEveryHours": 6, "claimOnAbove": True}, base_row, now=1000)
+            calls = []
+            # Anti-dump trigger: total fee $9.5 < $12, but shitcoin fee = $8.5 >= $8 -> fires claim + swap!
+            auto.run_once(st, [base_row], False, 1100, lambda a, rl, rw, d: (calls.append((a, d.get("swapToken"))), {"ok": True})[1])
+            self.assertEqual(calls, [("claim", True)])
+            rule = st.view()["rules"]["rh-mrv"]
+            self.assertEqual((rule["status"], rule["claimCount"]), ("armed", 1))
+            # Cooldown blocks immediate re-claim (1100 + 600 < 1100 + 1800)
+            auto.run_once(st, [{**base_row, "feesUsd": 25.0}], False, 1700, lambda a, rl, rw, d: (calls.append((a, d.get("swapToken"))), {"ok": True})[1])
+            self.assertEqual(len(calls), 1)
+            # Smart skip near TP (PnL +9.7% vs TP +10% -> within 0.5%, skip separate claim)
+            auto.run_once(st, [{**base_row, "feesUsd": 25.0, "pnlPct": 9.7}], False, 4000, lambda a, rl, rw, d: (calls.append((a, d.get("swapToken"))), {"ok": True})[1])
+            self.assertEqual(len(calls), 1)
+            # Above-range harvest after cooldown when fee >= $3
+            auto.run_once(st, [{**base_row, "state": "above", "feesUsd": 4.0, "feesQuote": 3.5}], False, 4500, lambda a, rl, rw, d: (calls.append((a, d.get("swapToken"))), {"ok": True})[1])
+            self.assertEqual(calls[-1], ("claim", False))  # shitcoin fee $0.5 < $3 minSwapUsd -> claim only, no dust swap
+
 
 if __name__ == "__main__":
     unittest.main()

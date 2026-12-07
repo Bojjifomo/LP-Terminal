@@ -43,6 +43,7 @@ LOG = "auto_log.jsonl"
 ACTIONS = ("hold", "reentry", "close")
 FLIP_MODES = ("off", "alert", "auto")
 _ALIAS = {"rebalance": "reentry"}      # rules saved before re-entry replaced the two-sided rebalance
+CLAIM_MODES = ("off", "claim", "claim_swap")
 MAX_FAILS = 3
 
 DEFAULT_GLOBAL = {
@@ -55,6 +56,9 @@ DEFAULT_GLOBAL = {
     "staleAskHours": 12,
     "reentryAbovePct": 5.0,
     "respectEntryCheck": True,
+    "claimCooldownSec": 1800,
+    "claimMinSwapUsd": 3.0,
+    "claimSkipNearExitPct": 0.5,
 }
 _LIMITS = {
     "holdSec": (0, 86400, int),
@@ -64,6 +68,9 @@ _LIMITS = {
     "slippageBps": (1, 1000, int),
     "staleAskHours": (1, 720, float),
     "reentryAbovePct": (0, 100, float),
+    "claimCooldownSec": (60, 86400, int),
+    "claimMinSwapUsd": (0.0, 10000.0, float),
+    "claimSkipNearExitPct": (0.0, 10.0, float),
 }
 
 
@@ -113,6 +120,13 @@ def clean_rule(body: dict) -> dict:
     side = lambda v: _ALIAS.get(v, v) if _ALIAS.get(v, v) in ACTIONS else "hold"
     trail_drop = _pct(body.get("trailDrop"), 0.1, 99.0)
     trail_start = _pct(body.get("trailStart"), 0.1, 1000.0) if trail_drop else None
+    claim_mode = body.get("claimMode") if body.get("claimMode") in CLAIM_MODES else "off"
+    claim_min = _pct(body.get("claimMinUsd"), 1.0, 100000.0) if claim_mode != "off" else None
+    claim_tok = _pct(body.get("claimMaxTokenUsd"), 1.0, 100000.0) if claim_mode != "off" else None
+    claim_hrs = _pct(body.get("claimEveryHours"), 0.5, 168.0) if claim_mode != "off" else None
+    claim_above = _flag(body.get("claimOnAbove")) if claim_mode != "off" else False
+    if claim_mode != "off" and not (claim_min or claim_tok or claim_hrs or claim_above):
+        claim_mode = "off"
     return {
         "tp": _pct(body.get("tp"), 0.1, 1000.0),
         "sl": -abs(sl) if sl else None,
@@ -121,13 +135,18 @@ def clean_rule(body: dict) -> dict:
         "beAt": _pct(body.get("beAt"), 0.1, 1000.0),
         "above": side(body.get("above")), "below": side(body.get("below")),
         "flip": body.get("flip") if body.get("flip") in FLIP_MODES else "off",
+        "claimMode": claim_mode,
+        "claimMinUsd": claim_min,
+        "claimMaxTokenUsd": claim_tok,
+        "claimEveryHours": claim_hrs,
+        "claimOnAbove": claim_above,
     }
 
 
 def is_empty(rule: dict) -> bool:
     return (not rule.get("tp") and not rule.get("sl") and not rule.get("trailDrop") and not rule.get("beAt")
             and rule.get("above", "hold") == "hold" and rule.get("below", "hold") == "hold"
-            and rule.get("flip", "off") == "off")
+            and rule.get("flip", "off") == "off" and rule.get("claimMode", "off") == "off")
 
 
 def _day(now: float) -> str:
@@ -148,11 +167,70 @@ def next_to_price(row: dict) -> bool:
     return row.get("tickUpper") == (tick // sp) * sp
 
 
+def _token_fee_usd(row: dict, fees_usd: float) -> float:
+    """Estimate USD value of the shitcoin (non-quote) portion of unclaimed fees."""
+    if row.get("feesTokenUsd") is not None:
+        return max(0.0, min(fees_usd, float(row["feesTokenUsd"])))
+    qsym = str(row.get("quoteSymbol") or "").upper()
+    if qsym in ("USDC", "USDG", "USDT") and row.get("feesQuote") is not None:
+        q_usd = max(0.0, float(row["feesQuote"]))
+        return max(0.0, fees_usd - q_usd)
+    return fees_usd * 0.5
+
+
+def decide_claim(rule: dict, row: dict, g: dict, now: float, patch: dict) -> dict | None:
+    """Hybrid 3-trigger Auto Claim: total fee USD, shitcoin fee cap, time cap, or above-range harvest."""
+    mode = rule.get("claimMode") or "off"
+    if mode == "off":
+        return None
+    fees_usd = float(row.get("feesUsd") or 0.0)
+    if fees_usd <= 0:
+        return None
+    pnl = row.get("pnlPct")
+    near = float(g.get("claimSkipNearExitPct") or 0.5)
+    # Smart skip: if position is almost at TP / trailing stop, let Close+Swap harvest fees in 1 tx
+    if pnl is not None and near > 0:
+        if rule.get("tp") and 0 < (rule["tp"] - pnl) <= near:
+            return None
+        tstop = patch.get("trailStopPct")
+        if tstop is not None and 0 < (pnl - tstop) <= near:
+            return None
+    last_claim = float(rule.get("lastClaimAt") or 0)
+    cd = int(g.get("claimCooldownSec") or 1800)
+    if last_claim and (now - last_claim) < cd:
+        return None
+    tok_usd = _token_fee_usd(row, fees_usd)
+    min_swap = float(g.get("claimMinSwapUsd") or 3.0)
+    swap_tok = mode == "claim_swap" and tok_usd >= min_swap
+    suffix = f" + swap shitcoin ~${tok_usd:.2f} → USDC" if swap_tok else ""
+    reason = None
+    if rule.get("claimMinUsd") and fees_usd >= rule["claimMinUsd"]:
+        reason = f"auto claim: fee ${fees_usd:.2f} ≥ ${rule['claimMinUsd']:g}{suffix}"
+    if not reason and rule.get("claimMaxTokenUsd") and tok_usd >= rule["claimMaxTokenUsd"]:
+        reason = f"auto claim (anti-dump): fee shitcoin ${tok_usd:.2f} ≥ ${rule['claimMaxTokenUsd']:g}{suffix}"
+    if not reason and rule.get("claimEveryHours") and fees_usd >= 3.0:
+        ref_t = last_claim or float(rule.get("armedAt") or 0)
+        if ref_t and (now - ref_t) >= float(rule["claimEveryHours"]) * 3600:
+            reason = f"auto claim (jadwal {rule['claimEveryHours']:g}j): fee ${fees_usd:.2f}{suffix}"
+    if not reason and rule.get("claimOnAbove") and row.get("state") == "above" and fees_usd >= 3.0:
+        reason = f"auto claim (harga di atas range): panen fee ${fees_usd:.2f}{suffix}"
+    if not reason:
+        return None
+    return {
+        "action": "claim", "reason": reason, "patch": patch, "trigger": "claim",
+        "swapToken": swap_tok, "feesUsd": round(fees_usd, 2), "tokenFeeUsd": round(tok_usd, 2),
+    }
+
+
 def decide(rule: dict, row: dict, g: dict, now: float) -> dict:
     """What to do for one armed rule and the row it belongs to. Returns action, reason, patch."""
     patch: dict = {"pnlPct": row.get("pnlPct"), "checkedAt": now, "state": row.get("state")}
 
     def out(action, reason, **extra):
+        if action == "none" and rule.get("status") == "armed" and not g.get("paused"):
+            cl = decide_claim(rule, row, g, now, patch)
+            if cl is not None:
+                return cl
         return {"action": action, "reason": reason, "patch": patch, **extra}
 
     if rule.get("status") != "armed":
@@ -317,7 +395,7 @@ class Store:
                 self._write(d)
                 return None
             prev = d["rules"].get(gid) or {}
-            keep = {k: prev[k] for k in ("lastFire", "day", "dayCount", "count", "peakPnlPct") if k in prev}
+            keep = {k: prev[k] for k in ("lastFire", "day", "dayCount", "count", "peakPnlPct", "lastClaimAt", "claimCount") if k in prev}
             d["rules"][gid] = {**keep, **rule, "pool": (row or {}).get("pool") or prev.get("pool"),
                                "symbol": (row or {}).get("symbol") or prev.get("symbol"),
                                "armedAt": now, "status": "armed", "msg": "", "fails": 0}
@@ -472,6 +550,11 @@ def run_once(store: Store, rows: list[dict], partial: bool, now: float, execute,
         if d["action"] == "exit":
             msg = "simulasi close lolos (practice, tidak ada yang dikirim)" if dry else "closed + swapped"
             store.patch(gid, {**fired, "status": "done", "msg": msg, "fails": 0})
+        elif d["action"] == "claim":
+            cn = int(rule.get("claimCount") or 0) + (0 if dry else 1)
+            sw_txt = " + swap → USDC" if d.get("swapToken") else ""
+            msg = f"simulasi claim{sw_txt} lolos (practice)" if dry else f"claimed ${d.get('feesUsd', 0):.2f}{sw_txt} (#{cn})"
+            store.patch(gid, {"status": "armed", "msg": msg, "fails": 0, "lastClaimAt": now, "claimCount": cn})
         elif dry:
             what = f"flip ke {d.get('to')}" if d["action"] == "flip" else "re-entry"
             msg = f"simulasi {what} lolos (practice, tidak ada yang dikirim)"
