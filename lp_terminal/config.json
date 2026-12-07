@@ -1,0 +1,93 @@
+{
+  "_note": "LP Terminal unified defaults. Applies to every chain (Elysium, RH, Solana DLMM) unless overridden per chain in data/<chain>/settings.json.",
+  "universe": {
+    "quotes": "USDC",
+    "minLpFeePct": 0.05,
+    "maxLpFeePct": 15
+  },
+  "scan": {
+    "backfillHours": 1,
+    "pollSec": 30,
+    "maxPools": 200
+  },
+  "gates": {
+    "minPoolAgeMinutes": 60,
+    "minTvlUsd": 2000,
+    "minMcapUsd": null,
+    "minFeePctDay": 2,
+    "maxPriceChg1hPct": 5
+  },
+  "flags": {
+    "pump1hPct": 25,
+    "drop6hPct": -17,
+    "minTvlUsd": 10000,
+    "sellsShare1hPct": 65,
+    "hookPool": true,
+    "nightEntryLocalHours": null,
+    "utcOffsetHours": 7,
+    "cloneSymbol": true,
+    "youngPoolHours": 6,
+    "volMcapBand": [0.1, 3]
+  },
+  "position": {
+    "defaultSizeUsd": 400,
+    "ladderSlices": 5,
+    "rangeTopPct": 0,
+    "rangeBottomPct": -60,
+    "bankrollUsd": 8000,
+    "lossBudgetPct": 5
+  },
+  "ping": {
+    "top": 10,
+    "sortBy": "fee1hPct",
+    "minTvlUsd": 5000,
+    "minMcapUsd": 100000,
+    "maxMcapUsd": null,
+    "minPoolAgeHours": 1,
+    "maxPoolAgeHours": null,
+    "minFees1hUsd": 5,
+    "requireGates": true,
+    "skipClones": true,
+    "minVol24hUsd": 10000,
+    "mode": "new",
+    "blastEveryMin": 30
+  },
+  "exits": {
+    "alertAtPnlPct": -10,
+    "alertBottomThirdOfRange": true,
+    "alertFullyConverted": true,
+    "takeProfitPct": null,
+    "stopLossPct": null
+  },
+  "web": {
+    "refreshMin": 2,
+    "autoExitCheckMin": 1
+  },
+  "trade": {
+    "maxLossPct": 5,
+    "slippagePct": 1,
+    "swapVia": "auto",
+    "maxBelowMarketPct": 15,
+    "gasReserveNative": 0.01
+  },
+  "filterPreset": "balanced",
+  "narrative": {
+    "cacheHours": 6,
+    "timeoutSec": 300,
+    "model": null
+  },
+  "chainOverrides": {
+    "elysium": {
+      "universe": { "quotes": "USDC" }
+    },
+    "rh": {
+      "universe": { "quotes": "USDG" }
+    },
+    "solana": {
+      "universe": { "quotes": "USDC+SOL" },
+      "gates": { "minFeePctDay": 2.74, "minTvlUsd": 10000 },
+      "flags": { "minTvlUsd": 25000, "volMcapBand": [0.3, 3] },
+      "ping": { "sortBy": "volMcapFit", "minMcapUsd": 400000, "maxMcapUsd": 10000000, "minVol24hUsd": 50000 }
+    }
+  }
+}

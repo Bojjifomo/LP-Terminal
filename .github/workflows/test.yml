@@ -1,0 +1,25 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run Python unit tests
+        run: python -m unittest discover -s lp_terminal/tests -v
+      - name: Check JavaScript syntax
+        run: |
+          node --check lp_terminal/web/app.js
+          node --check lp_terminal/executors/solana/cli.mjs
+          for f in lp_terminal/executors/evm/*.mjs; do node --check "$f"; done

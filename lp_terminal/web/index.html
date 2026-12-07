@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0a0d12">
+<title>LP Terminal — Elysium · RH · Solana DLMM</title>
+<link rel="stylesheet" href="style.css?v=1">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <span class="logo">◈</span>
+    <span><b>LP</b> TERMINAL</span>
+    <small id="ver" class="muted"></small>
+  </div>
+
+  <div class="seg chains" id="chainBar" title="Switch chain (shortcut 1-4)">
+    <button data-c="all">ALL</button>
+    <button data-c="elysium" class="on"><span class="dot c-ely"></span>Elysium</button>
+    <button data-c="rh"><span class="dot c-rh"></span>RH</button>
+    <button data-c="solana"><span class="dot c-sol"></span>Solana</button>
+  </div>
+
+  <nav class="tabs">
+    <button class="tab on" data-view="pools">🧭 Pools</button>
+    <button class="tab" data-view="tight" id="tabTight">🎯 Tight</button>
+    <button class="tab" data-view="portfolio">💼 Portfolio <span id="posCount" class="pill hidden">0</span></button>
+  </nav>
+
+  <div class="spacer"></div>
+
+  <div class="hdr-stats">
+    <span class="stat" id="stNet">Posisi <b>--</b></span>
+    <span class="stat" id="stFees">Fees <b>--</b></span>
+  </div>
+
+  <span class="chip practice hidden" id="practiceChip">PRACTICE</span>
+  <button class="chip act" id="swapTopBtn" title="Swap token langsung ke USDC (KyberSwap / Jupiter)">🔁 Swap</button>
+  <button class="chip" id="reviewTopBtn" title="Review PnL & Journal multi-chain">📊</button>
+  <button class="chip" id="setTopBtn" title="Settings per chain">⚙</button>
+  <button class="chip" id="refreshBtn" title="Refresh data">↻</button>
+</header>
+
+<div id="practiceBar" class="practicebar hidden">
+  PRACTICE MODE — semua tombol trade cuma simulasi. Ubah <code>LP_PRACTICE_MODE=false</code> di <code>.env</code> untuk LIVE.
+</div>
+
+<main id="mainGrid">
+  <!-- POOLS VIEW -->
+  <section class="pane" id="viewPools">
+    <div class="bar">
+      <div class="seg" id="modeBar">
+        <button data-m="all" class="on">ALL</button>
+        <button data-m="pass">✅ PASS</button>
+        <button data-m="ping">📡 PING <span class="n" id="nPing"></span></button>
+        <button data-m="watch">★ WATCH <span class="n" id="nWatch"></span></button>
+      </div>
+      <div class="spacer"></div>
+      <div class="seg" id="winBar">
+        <button data-w="5m">5m</button>
+        <button data-w="1h" class="on">1h</button>
+        <button data-w="6h">6h</button>
+        <button data-w="24h">24h</button>
+      </div>
+    </div>
+
+    <div class="bar filters">
+      <input id="q" placeholder="Cari token / CA / pool… (shortcut /)" autocomplete="off">
+      <label>TVL ≥
+        <select id="tvlFilter">
+          <option value="0">semua</option>
+          <option value="2000" selected>$2k</option>
+          <option value="5000">$5k</option>
+          <option value="10000">$10k</option>
+          <option value="25000">$25k</option>
+        </select>
+      </label>
+      <label class="chk"><input type="checkbox" id="hideSkip" checked> Hide SKIP</label>
+      <span class="spacer"></span>
+      <span class="muted" id="poolCount">--</span>
+    </div>
+
+    <div class="tablewrap">
+      <table id="poolsTable">
+        <thead>
+          <tr>
+            <th data-sort="symbol">POOL<small>chain · dex · fee</small></th>
+            <th class="r" data-sort="tvlUsd">TVL<small>vol <span class="wl">1h</span></small></th>
+            <th class="r" data-sort="fees">FEES <span class="wl">1h</span><small>%/hari</small></th>
+            <th class="r" data-sort="chg1h">1H CHG<small>24h chg</small></th>
+            <th class="r" data-sort="mcapUsd">MCAP<small>vol/mcap</small></th>
+            <th data-sort="score">ENTRY CHECK<small>gate · flag</small></th>
+            <th>AKSI</th>
+          </tr>
+        </thead>
+        <tbody id="poolsBody"></tbody>
+      </table>
+      <div class="empty" id="poolsEmpty">Memuat pool…</div>
+    </div>
+  </section>
+
+  <!-- TIGHT VIEW -->
+  <section class="pane hidden" id="viewTight">
+    <div class="bar">
+      <span class="title">🎯 TIGHT RANGE</span>
+      <span class="muted">Range sempit dua sisi (Elysium &amp; RH). Target %/jam cuma filter, bukan janji profit.</span>
+      <span class="spacer"></span>
+      <label>Lebar % <input id="tWidth" value="2" style="width:58px" inputmode="decimal"></label>
+      <label>Target %/jam <input id="tTarget" value="5" style="width:58px" inputmode="decimal"></label>
+      <label>Ukuran $ <input id="tUsd" value="200" style="width:72px" inputmode="decimal"></label>
+      <button class="btn go" id="tApply">Terapkan</button>
+    </div>
+    <div id="tightRoot" class="tight-grid"><div class="empty">Pilih chain Elysium atau RH untuk Tight Range.</div></div>
+  </section>
+
+  <!-- PORTFOLIO VIEW -->
+  <section class="pane hidden" id="viewPortfolio">
+    <div class="bar">
+      <span class="title">💼 PORTFOLIO</span>
+      <span class="muted">Auto per posisi: TP · Trailing Stop · Breakeven · Re-entry · Bid-Ask Flip</span>
+      <span class="spacer"></span>
+      <input id="walletInput" placeholder="Override wallet (opsional)…" autocomplete="off" spellcheck="false">
+      <button class="btn" id="loadWalletBtn">Load</button>
+    </div>
+
+    <div class="kpi-strip" id="pfSummary"></div>
+
+    <div class="bar pf-actions">
+      <button class="btn go" id="pfSwapBtn">🔁 Swap → USDC</button>
+      <button class="btn" id="pfCleanupBtn">🧹 Cleanup sisa</button>
+      <button class="btn" id="pfAutoBtn">⚙ Auto limits</button>
+      <button class="btn" id="pfReviewBtn">📊 Review &amp; Journal</button>
+      <span class="spacer"></span>
+      <span class="muted" id="pfUpdated">--</span>
+    </div>
+
+    <div class="tablewrap">
+      <table id="pfTable">
+        <thead>
+          <tr>
+            <th>POSISI</th>
+            <th class="r">NILAI &amp; FEE</th>
+            <th class="r">PNL</th>
+            <th>AUTO RULES (TP · TRAIL · RE-ENTRY · FLIP)</th>
+            <th>AKSI</th>
+          </tr>
+        </thead>
+        <tbody id="pfBody"></tbody>
+      </table>
+      <div class="empty" id="pfEmpty">Belum ada posisi terbuka (atau isi wallet di <code>.env</code>).</div>
+    </div>
+  </section>
+
+  <!-- DETAIL SIDEBAR -->
+  <aside class="detail" id="detailPane">
+    <div class="empty">Klik salah satu pool untuk lihat detail, entry check, riset narasi, dan quick zap.</div>
+  </aside>
+</main>
+
+<!-- MOBILE BOTTOM NAV -->
+<nav class="bottomnav" id="bottomNav">
+  <button data-view="pools" class="on">🧭<span>Pools</span></button>
+  <button data-view="tight">🎯<span>Tight</span></button>
+  <button data-view="portfolio">💼<span>Portfolio</span></button>
+  <button id="mobSwap">🔁<span>Swap</span></button>
+  <button id="mobReview">📊<span>Review</span></button>
+</nav>
+
+<!-- LIVE ACTIVITY POPUP -->
+<div class="actpanel hidden" id="actPanel"></div>
+
+<!-- MODAL -->
+<div class="modal hidden" id="modal"><div class="card" id="modalCard"></div></div>
+<div class="toast hidden" id="toast"></div>
+
+<script src="app.js?v=1"></script>
+</body>
+</html>
