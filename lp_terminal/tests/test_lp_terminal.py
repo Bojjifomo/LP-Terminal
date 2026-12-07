@@ -222,6 +222,30 @@ class TestWebServer(unittest.TestCase):
             auto.run_once(st, [{**base_row, "state": "above", "feesUsd": 4.0, "feesQuote": 3.5}], False, 4500, lambda a, rl, rw, d: (calls.append((a, d.get("swapToken"))), {"ok": True})[1])
             self.assertEqual(calls[-1], ("claim", False))  # shitcoin fee $0.5 < $3 minSwapUsd -> claim only, no dust swap
 
+    def test_overview_reads_value_usd_and_trade_dispatch(self):
+        from unittest.mock import patch
+        from lp_terminal import engines, web
+        fake_pf = {
+            "elysium": {"rows": [{"id": "e1"}], "valueUsd": 1500.5, "feesUsd": 12.3, "pnlUsd": 40.0, "depositUsd": 1460.5, "balances": {}},
+            "rh": {"rows": [{"id": "r1"}, {"id": "r2"}], "valueUsd": 2200.0, "feesUsd": 30.0, "pnlUsd": -10.0, "depositUsd": 2210.0, "balances": {}},
+            "solana": {"rows": [], "netUsd": 300.0, "feesUsd": 5.0, "pnlUsd": 5.0, "depositUsd": 295.0, "balances": {}},
+        }
+        with patch.object(web, "get_portfolio", side_effect=lambda cid, w="", force=False: fake_pf[cid]):
+            ov = web.get_overview(force=False)
+        self.assertAlmostEqual(ov["totalNetUsd"], 4000.5, places=2)
+        self.assertEqual(ov["totalPosCount"], 3)
+        self.assertAlmostEqual(ov["byChain"]["elysium"]["netUsd"], 1500.5, places=2)
+        self.assertAlmostEqual(ov["byChain"]["rh"]["netUsd"], 2200.0, places=2)
+        # Offline practice trade dispatch across all commands
+        for cid in ("elysium", "rh", "solana"):
+            for act in ("open", "close", "claim", "closeswap", "reenter", "flip", "swap", "cleanup"):
+                res = web.run_trade_action(cid, act, {"id": "p1", "pool": "0x1", "symbol": "ICE", "usd": 100})
+                self.assertTrue(res.get("ok"), f"{cid}:{act} failed: {res}")
+        # Offline ladder_plan returns structured error rather than crashing
+        lp_res = engines.ladder_plan("elysium", {"pool": "0x1", "usd": 100}, web.load_chain_config("elysium"))
+        self.assertFalse(lp_res.get("ok"))
+        web.feed.clear()
+
 
 if __name__ == "__main__":
     unittest.main()

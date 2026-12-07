@@ -308,11 +308,12 @@ def get_overview(force: bool = False) -> dict:
         try:
             pf = get_portfolio(cid, "", force=force)
             b = pf.get("balances") or {}
+            net_val = pf.get("valueUsd") if pf.get("valueUsd") is not None else pf.get("netUsd")
             return cid, {
                 "name": chains.CHAINS[cid]["name"], "short": chains.CHAINS[cid]["short"],
                 "icon": chains.CHAINS[cid]["icon"], "wallet": ADAPTERS[cid].wallet_from_env(),
                 "count": len(pf.get("rows") or []),
-                "netUsd": round(float(pf.get("netUsd") or 0), 2),
+                "netUsd": round(float(net_val or 0), 2),
                 "feesUsd": round(float(pf.get("feesUsd") or 0), 2),
                 "pnlUsd": round(float(pf.get("pnlUsd") or 0), 2),
                 "depositUsd": round(float(pf.get("depositUsd") or 0), 2),
@@ -355,16 +356,25 @@ def run_trade_action(chain_id: str, action: str, params: dict) -> dict:
     title = f"[{ad.meta['short']}] {action} {str(sym)[:16]}".strip()
     aid = feed.start(cid, action, title, symbol=str(sym) or None, auto_=bool(params.get("_auto")), practice=prac)
     try:
-        res = ad.execute(action, params, wallet, cfg, prac, on_step=lambda m: feed.step(aid, m))
+        if cid == "elysium":
+            res = engines.execute_elysium(action, params, wallet, cfg, STORES["elysium"])
+        elif cid == "rh":
+            res = engines.execute_rh(action, params, wallet, cfg)
+        else:
+            res = ad.execute(action, params, wallet, cfg, prac, on_step=lambda m: feed.step(aid, m))
         status = "simulated" if res.get("dryRun") else ("done" if res.get("ok") else "failed")
         feed.finish(aid, status, res)
-        if res.get("ok") and not res.get("dryRun") and action in ("close", "closeswap"):
-            journal.record(DATA, {
-                "ts": time.time(), "chain": cid, "symbol": params.get("symbol"),
-                "pool": params.get("pool"), "how": action, "auto": bool(params.get("_auto")),
-                "depositUsd": params.get("depositUsd"), "pnlUsd": params.get("pnlUsd"),
-                "pnlPct": params.get("pnlPct"), "heldHours": params.get("heldHours"),
-            })
+        if res.get("ok") and not res.get("dryRun"):
+            with _PF_LOCK:
+                for k in [k for k in _PF_CACHE if k.startswith(f"{cid}:")]:
+                    _PF_CACHE.pop(k, None)
+            if action in ("close", "closeswap"):
+                journal.record(DATA, {
+                    "ts": time.time(), "chain": cid, "symbol": params.get("symbol"),
+                    "pool": params.get("pool"), "how": action, "auto": bool(params.get("_auto")),
+                    "depositUsd": params.get("depositUsd"), "pnlUsd": params.get("pnlUsd"),
+                    "pnlPct": params.get("pnlPct"), "heldHours": params.get("heldHours"),
+                })
         return res
     except Exception as exc:
         err = {"ok": False, "error": str(exc)[:260]}
@@ -642,6 +652,8 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/narrative":
                 tok = str(body.get("mint") or body.get("token") or "")
                 return self._json(narrative.research(DATA, ch, tok, str(body.get("symbol") or "")))
+            if u.path == "/api/ladder/plan":
+                return self._json(engines.ladder_plan(ch, body, load_chain_config(ch)))
             if u.path == "/api/tight/plan":
                 rev = tight.review_open(
                     tick=int(body.get("tick") or 0), spacing=int(body.get("spacing") or 60),

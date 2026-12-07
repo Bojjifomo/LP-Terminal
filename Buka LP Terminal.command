@@ -18,9 +18,13 @@ if [ ! -f .env ]; then
   echo ".env dibuat dan dibuka. Isi wallet/key chain yang mau dipakai, save (Cmd+S), lalu tekan Enter."
   read -r _
 fi
-if command -v node >/dev/null 2>&1 && [ ! -d lp_terminal/executors/evm/node_modules/ethers ]; then
-  echo "Install ethers untuk EVM executor (sekali aja)…"
-  (cd lp_terminal/executors/evm && npm install --no-audit --no-fund) || true
+if command -v node >/dev/null 2>&1; then
+  for d in lp_terminal/executors/evm elysium_terminal/executor rh_terminal/executor; do
+    if [ -f "$d/package.json" ] && [ ! -d "$d/node_modules/ethers" ]; then
+      echo "Install ethers di $d (sekali aja)…"
+      (cd "$d" && npm install --no-audit --no-fund) || true
+    fi
+  done
 fi
 PORT=$(grep -E '^LP_WEB_PORT=[0-9]+' .env 2>/dev/null | tail -1 | cut -d= -f2 | tr -d '[:space:]')
 PORT=${PORT:-8899}
