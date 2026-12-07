@@ -37,9 +37,10 @@ def ensure_elysium():
             e_cli.load_env()
             cfg = load_chain_config("elysium")
             e_web.Handler.cfg = cfg
-            ix = e_cli.make_index(cfg, start=True)
+            ix = e_cli.make_index(cfg)
             e_web.STATE["ix"] = ix
-            e_web.STATE["book"] = e_pools.Book(ix)
+            e_web.STATE["book"] = e_pools.Book(ix, cfg)
+            ix.start()
             _booted["elysium"] = True
         return e_web
 
@@ -56,9 +57,10 @@ def ensure_rh():
             r_cli.load_env()
             cfg = load_chain_config("rh")
             r_web.Handler.cfg = cfg
-            ix = r_cli.make_index(cfg, start=True)
+            ix = r_cli.make_index(cfg)
             r_web.STATE["ix"] = ix
-            r_web.STATE["book"] = r_pools.Book(ix)
+            r_web.STATE["book"] = r_pools.Book(ix, cfg)
+            ix.start()
             _booted["rh"] = True
         return r_web
 
