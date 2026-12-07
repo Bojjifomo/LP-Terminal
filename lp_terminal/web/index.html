@@ -100,12 +100,14 @@
   <section class="left hidden" id="viewPortfolio">
     <div class="bar">
       <span class="title">PORTFOLIO</span>
-      <span class="muted">satu baris per posisi · dibaca dari chain · auto per posisi: TP · re-entry · flip bid-ask</span>
+      <span class="muted">satu baris per posisi · dibaca dari chain · auto per posisi: TP · trailing · breakeven · re-entry · flip · preset</span>
       <span class="spacer"></span>
       <input id="wallet" placeholder="wallet 0x…" autocomplete="off" spellcheck="false">
       <button class="btn" id="loadWallet">Load</button>
     </div>
+    <div class="bar overview hidden" id="allOverview"></div>
     <div class="bar summary" id="pfSummary"></div>
+    <div class="bar radar hidden" id="pfRadar"></div>
     <div class="bar leftovers hidden" id="pfLeft"></div>
     <div class="tablewrap">
       <table id="positions">

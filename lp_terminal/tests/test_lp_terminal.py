@@ -89,6 +89,8 @@ class TestCore(unittest.TestCase):
 class TestWebServer(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        import os
+        os.environ["LP_OFFLINE_TEST"] = "1"
         cls.tmp = tempfile.TemporaryDirectory()
         web.DATA = Path(cls.tmp.name)
         cli.DATA = Path(cls.tmp.name)
@@ -123,12 +125,20 @@ class TestWebServer(unittest.TestCase):
         st, html = self._get("/")
         self.assertEqual(st, 200)
         self.assertIn(b"LP Terminal", html)
+        self.assertIn(b"allOverview", html)
+        self.assertIn(b"pfRadar", html)
 
         st, raw = self._get("/api/config")
         self.assertEqual(st, 200)
         cfg = json.loads(raw)
         self.assertEqual(cfg["order"], ["elysium", "rh", "solana"])
         self.assertTrue(cfg["practice"])
+
+        # Multi-chain overview aggregates all 3 chains
+        st, raw = self._get("/api/overview")
+        self.assertEqual(st, 200)
+        ov = json.loads(raw)
+        self.assertEqual(set(ov["byChain"].keys()), {"elysium", "rh", "solana"})
 
         # Practice trade across all 3 chains logs to unified activity feed
         for cid in ("elysium", "rh", "solana"):
@@ -142,11 +152,29 @@ class TestWebServer(unittest.TestCase):
         self.assertEqual(len(act["items"]), 3)
         self.assertEqual({x["chain"] for x in act["items"]}, {"elysium", "rh", "solana"})
 
+        # 1-click Auto Preset bundle (safe -> clear)
+        st, res = self._post("/api/auto/preset", {"chain": "rh", "id": "rh-1", "preset": "safe", "symbol": "MEME"})
+        self.assertEqual(st, 200)
+        rl = res["auto"]["rules"]["rh-1"]
+        self.assertEqual((rl["tp"], rl["trailStart"], rl["trailDrop"], rl["beAt"], rl["above"]), (10.0, 5.0, 2.0, 4.0, "reentry"))
+        st, res = self._post("/api/auto/preset", {"chain": "rh", "id": "rh-1", "preset": "clear"})
+        self.assertEqual(st, 200)
+        self.assertNotIn("rh-1", res["auto"]["rules"])
+
         # Auto rule with trailing stop + breakeven merges cleanly
         st, res = self._post("/api/auto/rule", {"chain": "elysium", "id": "v4-1", "tp": 10, "trailStart": 5, "trailDrop": 2, "beAt": 4, "merge": True})
         self.assertEqual(st, 200)
         rl = res["auto"]["rules"]["v4-1"]
         self.assertEqual((rl["tp"], rl["trailStart"], rl["trailDrop"], rl["beAt"]), (10.0, 5.0, 2.0, 4.0))
+
+    def test_normalize_rh_portfolio(self):
+        from lp_terminal import engines
+        norm = engines.normalize_rh_portfolio({"rows": [{"pool": "0xabcdef123456", "symbol": "MEME", "tokenIds": [10, 11]}],
+                                               "balances": {"usdg": 2743.6, "eth": 0.00063}})
+        self.assertEqual(norm["rows"][0]["quoteSymbol"], "USDG")
+        self.assertEqual(norm["rows"][0]["posCount"], 2)
+        self.assertEqual(norm["balances"]["usdc"], 2743.6)
+        self.assertEqual(norm["balances"]["hype"], 0.00063)
 
 
 if __name__ == "__main__":

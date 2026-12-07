@@ -1,8 +1,10 @@
 """Unified Multi-Chain Web Server for LP Terminal (Elysium · Robinhood Chain · Solana DLMM).
 
-Serves the full unabridged LP Terminal UI (every column, sparkline, visual mcap range bar,
-liquidity depth, LP tape, Tight tab, PING strip, Trailing/Breakeven Auto, Swap -> USDC,
-Review & Journal, Narrative, and 📡 Live Activity popup) across all 3 chains.
+Serves the full unabridged LP Terminal UI with 100% real on-chain engines:
+- Elysium (99901): elysium_terminal swap index, pool book, NFT portfolio, depth, LP tape, Tight, KyberSwap -> USDC
+- Robinhood Chain (4663): rh_terminal swap index, pool book, NFT portfolio, sparklines, range bars, Tight, USDG
+- Solana DLMM: Meteora DLMM pools, Solana RPC balances, Jupiter -> USDC
+Plus shared upgrades: Multi-chain ALL Overview, 1-Click Auto Presets, Trailing/Breakeven Stop, Risk Radar.
 """
 from __future__ import annotations
 
@@ -21,7 +23,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import __version__
+from . import __version__, engines
 from .adapters.evm.adapter import EvmAdapter
 from .adapters.solana.adapter import SolanaAdapter
 from .cli import DATA, REPO_ROOT, load_chain_config, load_env, practice_mode
@@ -30,6 +32,14 @@ from .core import auto, chains, feed, filters, journal, narrative, notify, setti
 STATIC = Path(__file__).resolve().parent / "web"
 TP_CHOICES = (3, 5, 10, 20)
 _TAILSCALE = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))
+
+AUTO_PRESETS: dict[str, dict] = {
+    "safe": {"label": "🛡 Safe (TP +10% · Trail +5%/−2% · BE +4% · Re-entry)", "tp": 10, "trailStart": 5, "trailDrop": 2, "beAt": 4, "above": "reentry", "below": "hold", "flip": "off"},
+    "runner": {"label": "📈 Runner (Trail +8%/−3% · BE +5% · Re-entry)", "tp": "", "trailStart": 8, "trailDrop": 3, "beAt": 5, "above": "reentry", "below": "hold", "flip": "off"},
+    "flip_pro": {"label": "🔁 Flip Pro (Flip Auto · Trail +10%/−3% · TP +20%)", "tp": 20, "trailStart": 10, "trailDrop": 3, "beAt": "", "above": "hold", "below": "hold", "flip": "auto"},
+    "scalp": {"label": "⚡ Scalp (TP +5% · Trail +3%/−1.5% · SL −10%)", "tp": 5, "sl": 10, "trailStart": 3, "trailDrop": 1.5, "beAt": "", "above": "hold", "below": "hold", "flip": "off"},
+    "clear": {"label": "✕ Matikan semua rule", "tp": "", "sl": "", "trailStart": "", "trailDrop": "", "beAt": "", "above": "hold", "below": "hold", "flip": "off"},
+}
 
 ADAPTERS: dict[str, EvmAdapter | SolanaAdapter] = {}
 STORES: dict[str, auto.Store] = {}
@@ -114,6 +124,16 @@ def get_pools(chain_id: str, force: bool = False) -> dict:
     init_runtime()
     cid = chains.get_chain(chain_id)["id"]
     cfg = load_chain_config(cid)
+    if cid == "elysium":
+        eng = engines.ensure_elysium()
+        if eng is not None:
+            eng.Handler.cfg = cfg
+            return eng.pool_rows(force=force)
+    elif cid == "rh":
+        eng = engines.ensure_rh()
+        if eng is not None:
+            eng.Handler.cfg = cfg
+            return eng.pool_rows(force=force)
     data = ADAPTERS[cid].pools(cfg, force=force)
     rows = data.get("rows") or []
     return {
@@ -130,26 +150,86 @@ def get_portfolio(chain_id: str, wallet_override: str = "", force: bool = False)
     cfg = load_chain_config(cid)
     ad = ADAPTERS[cid]
     w = wallet_override.strip() or ad.wallet_from_env()
-    pf = ad.portfolio(w, cfg, force=force)
+    pf = None
+    if cid == "elysium" and w:
+        eng = engines.ensure_elysium()
+        if eng is not None:
+            eng.Handler.cfg = cfg
+            pf = eng.portfolio_of(w, force=force)
+    elif cid == "rh" and w:
+        eng = engines.ensure_rh()
+        if eng is not None:
+            eng.Handler.cfg = cfg
+            pf = engines.normalize_rh_portfolio(eng.portfolio_of(w, force=force))
+    if pf is None:
+        pf = ad.portfolio(w, cfg, force=force)
     bal = pf.get("balances") or {}
-    # Normalize balances keys so full app.js displays wallet cleanly for all 3 chains
     norm_bal = {
-        "usdc": bal.get("quote"),
-        "hype": bal.get("native"),
-        "whype": 0,
+        "usdc": bal.get("usdc") if bal.get("usdc") is not None else bal.get("quote"),
+        "hype": bal.get("hype") if bal.get("hype") is not None else bal.get("native"),
+        "whype": bal.get("whype") or 0,
         "quoteSymbol": bal.get("quoteSymbol") or ad.meta["defaultQuote"],
         "nativeSymbol": bal.get("nativeSymbol") or ad.meta["nativeSymbol"],
         **bal,
     }
     return {
         **pf,
+        "chain": cid,
         "balances": norm_bal,
         "auto": STORES[cid].view(),
         "autoCheckSec": max(30, int(float(cfg["web"].get("autoExitCheckMin", 1)) * 60)),
         "practice": practice_mode(),
-        "leftovers": [],
+        "leftovers": pf.get("leftovers") or [],
         "exitsCfg": cfg.get("exits") or {},
         "tpChoices": list(TP_CHOICES),
+        "presets": {k: v["label"] for k, v in AUTO_PRESETS.items()},
+    }
+
+
+def get_overview(force: bool = False) -> dict:
+    """Multi-chain ALL overview: aggregates live positions, fees, PnL, and wallet balances across all 3 chains."""
+    init_runtime()
+    by_chain = {}
+    tot_net = tot_fees = tot_pnl = tot_dep = 0.0
+    tot_pos = 0
+
+    def _one(cid: str):
+        try:
+            pf = get_portfolio(cid, "", force=force)
+            b = pf.get("balances") or {}
+            return cid, {
+                "name": chains.CHAINS[cid]["name"], "short": chains.CHAINS[cid]["short"],
+                "icon": chains.CHAINS[cid]["icon"], "wallet": ADAPTERS[cid].wallet_from_env(),
+                "count": len(pf.get("rows") or []),
+                "netUsd": round(float(pf.get("netUsd") or 0), 2),
+                "feesUsd": round(float(pf.get("feesUsd") or 0), 2),
+                "pnlUsd": round(float(pf.get("pnlUsd") or 0), 2),
+                "depositUsd": round(float(pf.get("depositUsd") or 0), 2),
+                "quote": b.get("usdc"), "quoteSymbol": b.get("quoteSymbol") or chains.CHAINS[cid]["defaultQuote"],
+                "native": b.get("hype"), "nativeSymbol": b.get("nativeSymbol") or chains.CHAINS[cid]["nativeSymbol"],
+            }
+        except Exception as exc:
+            return cid, {"name": chains.CHAINS[cid]["name"], "short": chains.CHAINS[cid]["short"],
+                         "count": 0, "netUsd": 0, "feesUsd": 0, "pnlUsd": 0, "depositUsd": 0, "error": str(exc)[:120]}
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
+        for cid, info in ex.map(_one, chains.CHAIN_ORDER):
+            by_chain[cid] = info
+            tot_net += float(info.get("netUsd") or 0)
+            tot_fees += float(info.get("feesUsd") or 0)
+            tot_pnl += float(info.get("pnlUsd") or 0)
+            tot_dep += float(info.get("depositUsd") or 0)
+            tot_pos += int(info.get("count") or 0)
+
+    return {
+        "t": time.time(),
+        "totalNetUsd": round(tot_net, 2),
+        "totalFeesUsd": round(tot_fees, 2),
+        "totalPnlUsd": round(tot_pnl, 2),
+        "totalDepositUsd": round(tot_dep, 2),
+        "totalPnlPct": round(tot_pnl / tot_dep * 100, 2) if tot_dep else None,
+        "totalPosCount": tot_pos,
+        "byChain": by_chain,
     }
 
 
@@ -193,7 +273,7 @@ def _chain_auto_loop(chain_id: str) -> None:
             w = ad.wallet_from_env()
             if not w or not ad.key_configured():
                 continue
-            pf = ad.portfolio(w, cfg, force=True)
+            pf = get_portfolio(chain_id, w, force=True)
 
             def _exec(action, rule, row, decision):
                 act_map = {"exit": "closeswap", "reentry": "reenter", "flip": "flip"}
@@ -260,12 +340,22 @@ class Handler(BaseHTTPRequestHandler):
                 cfg = load_chain_config(ch)
                 ad = ADAPTERS[ch]
                 w = ad.wallet_from_env()
+                idx_status = {"pools": 0, "coverageHours": 1.0}
+                if ch == "elysium":
+                    eng = engines.ensure_elysium()
+                    if eng and eng.STATE.get("book"):
+                        idx_status = eng.STATE["book"].index_status()
+                elif ch == "rh":
+                    eng = engines.ensure_rh()
+                    if eng and eng.STATE.get("book"):
+                        idx_status = eng.STATE["book"].index_status()
                 return self._json({
                     "chain": ch, "order": list(chains.CHAIN_ORDER),
                     "cfg": cfg, "version": VERSION, "executor": None,
-                    "index": {"pools": 0, "coverageHours": 1.0},
+                    "index": idx_status,
                     "maxPositionUsd": filters.max_position_usd(cfg), "rpc": {},
                     "practice": practice_mode(),
+                    "presets": {k: v["label"] for k, v in AUTO_PRESETS.items()},
                     "trade": {
                         "enabled": ad.key_configured(), "wallet": w, "error": None,
                         "pin": bool(os.environ.get("LP_WEB_PIN")), "local": self._is_local(),
@@ -273,14 +363,25 @@ class Handler(BaseHTTPRequestHandler):
                     },
                     "wallet": w,
                 })
+            if u.path == "/api/overview":
+                return self._json(get_overview(q.get("force") == "1"))
             if u.path == "/api/heartbeat":
                 return self._json({"ok": True})
             if u.path == "/api/pools":
                 return self._json(get_pools(ch, q.get("force") == "1"))
             if u.path == "/api/search":
-                term = (q.get("q") or "").strip().lower()
+                term = (q.get("q") or "").strip()
+                if ch == "elysium":
+                    eng = engines.ensure_elysium()
+                    if eng and eng.STATE.get("book"):
+                        return self._json({"rows": eng.STATE["book"].search(term)})
+                elif ch == "rh":
+                    eng = engines.ensure_rh()
+                    if eng and eng.STATE.get("book"):
+                        return self._json({"rows": eng.STATE["book"].search(term)})
                 rows = get_pools(ch, False).get("rows") or []
-                hit = [r for r in rows if not term or term in f"{r.get('symbol')} {r.get('token')} {r.get('pool')}".lower()]
+                t_low = term.lower()
+                hit = [r for r in rows if not t_low or t_low in f"{r.get('symbol')} {r.get('token')} {r.get('pool')}".lower()]
                 return self._json({"rows": hit[:50]})
             if u.path == "/api/portfolio":
                 return self._json(get_portfolio(ch, q.get("wallet") or "", q.get("force") == "1"))
@@ -290,6 +391,10 @@ class Handler(BaseHTTPRequestHandler):
                 bal = ad.balances(w)
                 return self._json({"ok": bool(bal.get("ok")), "wallet": w, "usdc": bal.get("quote"), "hype": bal.get("native"), "whype": 0, **bal})
             if u.path == "/api/tight":
+                if ch == "elysium":
+                    eng = engines.ensure_elysium()
+                    if eng is not None:
+                        return self._json(eng._tight_view(q.get("width"), q.get("target")))
                 ad = ADAPTERS[ch]
                 if not isinstance(ad, EvmAdapter):
                     return self._json({"ok": False, "error": "Tight range hanya untuk EVM (Elysium / RH)"}, 400)
@@ -301,10 +406,33 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({**st.view(), "chain": ch, "log": st.log_tail(25), "autoCheckSec": 60,
                                    "practice": practice_mode(), "tpChoices": list(TP_CHOICES)})
             if u.path == "/api/series":
-                return self._json({"pool": (q.get("pool") or "").lower(), "points": []})
+                pid = (q.get("pool") or "").lower()
+                if ch == "elysium":
+                    eng = engines.ensure_elysium()
+                    if eng and eng.STATE.get("ix"):
+                        return self._json({"pool": pid, "points": eng.STATE["ix"].series(pid)})
+                elif ch == "rh":
+                    eng = engines.ensure_rh()
+                    if eng and eng.STATE.get("ix") and hasattr(eng.STATE["ix"], "series"):
+                        return self._json({"pool": pid, "points": eng.STATE["ix"].series(pid)})
+                return self._json({"pool": pid, "points": []})
             if u.path == "/api/depth":
+                if ch == "elysium":
+                    eng = engines.ensure_elysium()
+                    if eng is not None:
+                        return self._json(eng.depth_of((q.get("wallet") or "").strip(), q.get("id") or ""))
                 return self._json({"ok": True, "bins": [], "t": time.time()})
             if u.path == "/api/lptape":
+                if ch == "elysium":
+                    eng = engines.ensure_elysium()
+                    if eng is not None:
+                        pid = (q.get("pool") or "").lower()
+                        row = eng._snapshot_row(pid)
+                        if row:
+                            import elysium_terminal.lptape as e_tape
+                            if eng.STATE.get("tape") is None:
+                                eng.STATE["tape"] = e_tape.Tape(DATA / "elysium")
+                            return self._json(eng.STATE["tape"].pool(row, eng.STATE["ix"], hours=float(q.get("hours") or 6)))
                 return self._json({"ok": True, "events": [], "hours": float(q.get("hours") or 6)})
             if u.path == "/api/activity":
                 return self._json(feed.recent(q.get("scope") or "all"))
@@ -335,9 +463,14 @@ class Handler(BaseHTTPRequestHandler):
                 ad = ADAPTERS[ch]
                 cfg = load_chain_config(ch)
                 w = q.get("wallet") or ad.wallet_from_env()
+                toks = ad.swap_tokens(w)
+                if ch == "elysium" and w:
+                    eng = engines.ensure_elysium()
+                    if eng is not None:
+                        toks = eng.cleanup_list(w)
                 return self._json({
                     "ok": True, "chain": ch, "swapLabel": ad.meta["swapLabel"],
-                    "tokens": ad.swap_tokens(w), "slippagePct": cfg["trade"].get("slippagePct", 1),
+                    "tokens": toks, "slippagePct": cfg["trade"].get("slippagePct", 1),
                     "via": cfg["trade"].get("swapVia", "auto"),
                     "maxBelowMarketPct": cfg["trade"].get("maxBelowMarketPct", 15), "practice": practice_mode(),
                 })
@@ -412,6 +545,14 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/auto/global":
                 g = STORES[ch].set_global(body)
                 return self._json({"ok": True, "auto": {**STORES[ch].view(), "global": g}})
+            if u.path == "/api/auto/preset":
+                gid = str(body["id"])
+                name = str(body.get("preset") or "").strip().lower()
+                if name not in AUTO_PRESETS:
+                    return self._json({"ok": False, "error": f"preset tidak dikenal: {name}"}, 400)
+                preset_rule = {k: v for k, v in AUTO_PRESETS[name].items() if k != "label"}
+                STORES[ch].set_rule(gid, preset_rule, {"pool": body.get("pool"), "symbol": body.get("symbol")}, time.time())
+                return self._json({"ok": True, "preset": name, "auto": STORES[ch].view()})
             if u.path == "/api/auto/rule":
                 gid = str(body["id"])
                 store = STORES[ch]
@@ -444,6 +585,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def serve(host: str = "0.0.0.0", port: int = 8899) -> None:
     init_runtime()
+    engines.start_background_boot()
     for cid in chains.CHAIN_ORDER:
         threading.Thread(target=_chain_auto_loop, args=(cid,), daemon=True).start()
     srv = ThreadingHTTPServer((host, port), Handler)

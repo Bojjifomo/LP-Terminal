@@ -716,13 +716,30 @@ function autoCell(p) {
     else if (a.status === "attention") st = `<span class="tp neg">⚠ ${m}</span> <button class="btn mini" data-act="resume" data-id="${p.id}">sudah dicek, lanjutkan</button>`;
   }
   const extra = a.sl || a.beAt || (a.below && a.below !== "hold") ? `<span class="achip">${[a.sl && `SL ${a.sl}%`, a.beAt && `BE +${a.beAt}%`, a.below && a.below !== "hold" && `↓ ${ACT_WORD[a.below]}`].filter(Boolean).join(" · ")}</span>` : "";
+  const presetOpts = `<option value="">⚡ preset…</option><option value="safe">🛡 Safe (TP+10 · Trail 5/−2 · BE+4 · Re)</option><option value="runner">📈 Runner (Trail 8/−3 · BE+5 · Re)</option><option value="flip_pro">🔁 Flip Pro (Flip Auto · Trail 10/−3)</option><option value="scalp">⚡ Scalp (TP+5 · Trail 3/−1.5 · SL−10)</option><option value="clear">✕ Matikan semua</option>`;
   return `<div class="tpbox autosels">
-      <select class="tpsel" data-autosel="tp" data-id="${p.id}" title="Auto TP: close semua NFT posisi ini + jual token ke USDC saat PnL ≥ target. Dicek server tiap ${state.pf.autoCheckSec || 60} detik selama Elysium Terminal jalan.">${tpOpts}</select>
+      <select class="tpsel" data-autopreset="${p.id}" title="1-klik pasang paket rule auto (TP + Trailing + Breakeven + Re-entry / Flip)">${presetOpts}</select>
+      <select class="tpsel" data-autosel="tp" data-id="${p.id}" title="Auto TP: close semua NFT posisi ini + jual token ke USDC saat PnL ≥ target. Dicek server tiap ${state.pf.autoCheckSec || 60} detik selama LP Terminal jalan.">${tpOpts}</select>
       <select class="tpsel" data-autosel="trail" data-id="${p.id}" title="Trailing stop: begitu PnL nyentuh target aktif, server lacak puncak PnL dan auto close+swap ke USDC kalau turun sekian % dari puncak.">${trailOpts}</select>
       <select class="tpsel" data-autosel="above" data-id="${p.id}" ${ask ? "disabled" : ""} title="${ask ? "Posisi ask: kalau harga naik nembus, flip yang balikin jadi bid" : `Auto re-entry: harga naik keluar range (semua jadi ${esc(p.quoteSymbol)}) dan bertahan ≥ +${g.reentryAbovePct ?? 5}% di atas batas atas, server close + buka bentuk yang sama lagi di harga sekarang${g.respectEntryCheck === false ? "" : ", nunggu entry check pool lolos (harga 1 jam ≤ +5%)"}.`}">${reOpts}</select>
       <select class="tpsel" data-autosel="flip" data-id="${p.id}" ${dis} title="Bid-ask flip: posisi yang ketembus ke bawah (jadi token) nggak dijual, dibuka lagi bentuk sama di ATAS harga; ask yang ketembus ke atas balik jadi ${esc(p.quoteSymbol)} di BAWAH harga.">${flipOpts}</select>
       <button class="linkbtn" data-act="auto" data-id="${p.id}" title="Stop loss, custom trailing stop, breakeven stop, aksi turun, dan detail rule">⋯ lainnya</button>${extra}
     </div>${st ? `<div class="tpbox">${st}</div>` : ""}`;
+}
+async function applyAutoPreset(sel) {
+  const id = sel.dataset.autopreset, preset = sel.value;
+  if (!preset) return;
+  const p = rowOf(id);
+  if (!p) return;
+  if (!guard()) { renderPortfolio(); return; }
+  if (preset !== "clear" && !practice() && !confirm(`Pasang preset "${sel.options[sel.selectedIndex].text}" untuk ${posName(p)}?`)) { sel.value = ""; return; }
+  try {
+    const r = await trade.call("/api/auto/preset", { id, preset, pool: p.pool, symbol: p.symbol });
+    if (!r.ok) throw new Error(r.error);
+    state.pf.auto = r.auto;
+    toast(`${posName(p)}: ${preset === "clear" ? "semua rule mati" : "⚡ preset " + preset + " aktif"}`);
+  } catch (e) { alert("Gagal: " + e.message); }
+  renderPortfolio();
 }
 async function setAutoSel(sel) {
   const p = rowOf(sel.dataset.id);
@@ -762,7 +779,12 @@ async function setAutoSel(sel) {
   } catch (e) { alert("Gagal: " + e.message); }
   renderPortfolio();
 }
-document.addEventListener("change", e => { const s = e.target.closest("[data-autosel]"); if (s) setAutoSel(s); });
+document.addEventListener("change", e => {
+  const ps = e.target.closest("[data-autopreset]");
+  if (ps) return applyAutoPreset(ps);
+  const s = e.target.closest("[data-autosel]");
+  if (s) setAutoSel(s);
+});
 
 // ⚙ Auto (Portfolio bar): the limits every rule shares, what is armed, and the last decisions.
 async function openAutoSettings() {
@@ -991,22 +1013,66 @@ function kindChip(p) {
   const w = p.widthPct != null ? " " + p.widthPct.toFixed(p.widthPct < 10 ? 1 : 0) + "%" : "";
   return `<span class="kchip tight">${p.kind === "tight" ? "tight" : "range"}${w}${p.rebalances ? " · ↻" + p.rebalances : ""}</span>`;
 }
+let _ovLoadedAt = 0;
+function loadAllOverview() {
+  const el = $("#allOverview");
+  if (!el || Date.now() - _ovLoadedAt < 25000) return;
+  _ovLoadedAt = Date.now();
+  getJson("/api/overview", null, 20000).then(ov => {
+    if (!ov || !ov.byChain || !$("#allOverview")) return;
+    const pills = ["elysium", "rh", "solana"].map(cid => {
+      const c = ov.byChain[cid] || {};
+      const act = window.__lpChain === cid ? "active" : "";
+      return `<button class="ov-pill ${act}" onclick="window.__lpSwitchChain && window.__lpSwitchChain('${cid}')" title="Pindah ke ${esc(c.name || cid)}">${esc(c.icon || "")} <b>${esc(c.short || cid.toUpperCase())}</b> ${c.count || 0} pos · ${fmtUsd(c.netUsd || 0)}</button>`;
+    }).join(" ");
+    el.classList.remove("hidden");
+    el.innerHTML = `<span class="muted">🌐 <b>ALL 3 CHAINS</b></span>
+      <span>posisi <b>${fmtUsd(ov.totalNetUsd)}</b> (${ov.totalPosCount || 0})</span>
+      <span>fees <b class="pos">${fmtUsd(ov.totalFeesUsd)}</b></span>
+      <span>PnL <b class="${cls(ov.totalPnlUsd)}">${ov.totalPnlUsd > 0 ? "+" : ""}${fmtUsd(ov.totalPnlUsd)}</b></span>
+      <span class="spacer"></span>${pills}`;
+  }).catch(() => {});
+}
+function renderRiskRadar(pf) {
+  const el = $("#pfRadar");
+  if (!el) return;
+  const rules = (pf.auto && pf.auto.rules) || {};
+  const alerts = [];
+  for (const p of pf.rows || []) {
+    const a = rules[p.id] || {};
+    const name = posName(p);
+    if (p.state === "below") alerts.push(`<span class="rchip">🔴 <b>${esc(name)}</b> keluar range bawah</span>`);
+    else if (p.state === "above" && (p.posCount || 1) <= 1) alerts.push(`<span class="rchip warn">🟠 <b>${esc(name)}</b> di atas range (fee stop)</span>`);
+    else if (p.edgePct != null && p.edgePct <= 5) alerts.push(`<span class="rchip warn">⚡ <b>${esc(name)}</b> mepet tepi (${p.edgePct.toFixed(1)}%)</span>`);
+    for (const ev of (p.events || [])) {
+      alerts.push(`<span class="rchip ${ev.kind === "close" ? "" : "warn"}">⚠ <b>${esc(name)}</b>: ${esc(ev.msg)}</span>`);
+    }
+    if (a.status === "armed" && a.trailStopPct != null && p.pnlPct != null && (p.pnlPct - a.trailStopPct) <= 1.5) {
+      alerts.push(`<span class="rchip warn">📈 <b>${esc(name)}</b> trailing stop ${fmtPct(a.trailStopPct, 1, true)} (jarak ${(p.pnlPct - a.trailStopPct).toFixed(1)}%)</span>`);
+    }
+  }
+  el.classList.toggle("hidden", !alerts.length);
+  el.innerHTML = alerts.length ? `<b>🚨 Risk Radar (${alerts.length})</b> ` + alerts.slice(0, 6).join(" ") : "";
+}
 function renderPortfolio() {
   const pf = state.pf;
   if (!pf) return;
+  loadAllOverview();
   if (pf.error) { $("#pfEmpty").classList.remove("hidden"); $("#pfEmpty").textContent = "Gagal baca: " + pf.error + " (dicoba lagi otomatis)"; $("#positions tbody").innerHTML = ""; $("#pfCards").innerHTML = ""; return; }
   const pnlPct = pf.depositUsd ? pf.pnlUsd / pf.depositUsd * 100 : null, b = pf.balances || {};
   const g = autoGlobal();
   const armed = Object.values((pf.auto && pf.auto.rules) || {}).filter(r => r.status === "armed").length;
   const warn = pf.stale ? `<span class="warn">⚠ refresh gagal (${esc(pf.stale)}), ini data terakhir</span>`
     : pf.partial ? `<span class="warn" title="${esc((pf.warnings || []).join("\n"))}">⚠ sebagian posisi gagal dibaca, auto nunggu baca berikutnya</span>` : "";
+  const qSym = b.quoteSymbol || "USDC", nSym = b.nativeSymbol || "HYPE";
   $("#pfSummary").innerHTML = `<span>nilai <b>${mU(pf.valueUsd)}</b>${pf.valueHype != null ? ` <span class="muted">${fmtEth(pf.valueHype)}</span>` : ""}</span>
     <span>fees unclaimed <b class="pos">${mU(pf.feesUsd)}</b></span>
     <span>PnL <b class="big ${cls(pf.pnlUsd)}">${pf.pnlUsd > 0 ? "+" : ""}${mU(pf.pnlUsd)}</b> <span class="${cls(pnlPct)}">${fmtPct(pnlPct, 2, true)}</span></span>
     <span>deposit <b>${mU(pf.depositUsd)}</b></span>
-    <span>wallet <b>${b.usdc != null ? b.usdc.toFixed(2) : "--"} USDC · ${b.hype != null ? fmtEth(b.hype) : "--"} HYPE${b.whype ? " · " + Number(b.whype).toFixed(4) + " WHYPE" : ""}</b></span>
+    <span>wallet <b>${b.usdc != null ? Number(b.usdc).toFixed(2) : "--"} ${esc(qSym)} · ${b.hype != null ? fmtEth(b.hype) : "--"} ${esc(nSym)}${b.whype ? " · " + Number(b.whype).toFixed(4) + " W" + esc(nSym) : ""}</b></span>
     <span><button class="btn mini" id="autoCfg" title="Batas auto, rule yang nyala, dan log">⚙ Auto</button> <button class="btn mini ${g.paused ? "danger" : ""}" id="autoPause" title="Jeda / lanjutkan semua rule auto">${g.paused ? "▶ lanjutkan auto" : `⏸ jeda auto (${armed} nyala)`}</button></span>
     <span class="muted">dicek ${new Date(pf.t * 1000).toLocaleTimeString()}</span>${warn}`;
+  renderRiskRadar(pf);
   const lefts = pf.leftovers || [];
   $("#pfLeft").classList.toggle("hidden", !lefts.length);
   $("#pfLeft").innerHTML = lefts.length ? `<span class="muted">💩 token sisa dari close:</span> ` + lefts.map(l =>
