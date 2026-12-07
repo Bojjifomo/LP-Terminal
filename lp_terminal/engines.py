@@ -13,7 +13,7 @@ import threading
 import time
 from pathlib import Path
 
-from .cli import DATA, load_chain_config, practice_mode
+from .cli import DATA, load_chain_config, load_env, practice_mode
 
 _boot_lock = threading.Lock()
 _booted: dict[str, bool] = {}
@@ -33,13 +33,14 @@ def ensure_elysium():
     """Boot the full on-chain Elysium Terminal engine (swap index + pool book + portfolio + depth + lptape)."""
     if _offline():
         return None
+    load_env(reload=True)
     _sync_practice_env()
     with _boot_lock:
         import elysium_terminal.cli as e_cli
         import elysium_terminal.pools as e_pools
         import elysium_terminal.web as e_web
         if not _booted.get("elysium"):
-            e_cli.load_env()
+            load_env(reload=True)
             _sync_practice_env()
             cfg = load_chain_config("elysium")
             e_web.Handler.cfg = cfg
@@ -55,13 +56,14 @@ def ensure_rh():
     """Boot the full on-chain Robinhood Chain engine (swap index + pool book + portfolio)."""
     if _offline():
         return None
+    load_env(reload=True)
     _sync_practice_env()
     with _boot_lock:
         import rh_terminal.cli as r_cli
         import rh_terminal.pools as r_pools
         import rh_terminal.web as r_web
         if not _booted.get("rh"):
-            r_cli.load_env()
+            load_env(reload=True)
             _sync_practice_env()
             cfg = load_chain_config("rh")
             r_web.Handler.cfg = cfg
@@ -132,7 +134,12 @@ def execute_elysium(action: str, body: dict, wallet: str, cfg: dict, store) -> d
 
     tw = e_node.trade_wallet()
     if not tw.get("ok"):
-        return {"ok": False, "error": "belum ada ELYSIUM_PRIVATE_KEY di .env"}
+        load_env(reload=True)
+        tw = e_node.trade_wallet(force=True)
+    if not tw.get("ok"):
+        if not e_node.key_configured():
+            return {"ok": False, "error": "belum ada ELYSIUM_PRIVATE_KEY di LP-Terminal/.env"}
+        return {"ok": False, "error": f"Elysium executor/key gagal: {tw.get('error') or 'unknown error'}"}
     w = tw["address"]
     auto_ = bool(body.get("_auto"))
 
@@ -245,7 +252,12 @@ def execute_rh(action: str, body: dict, wallet: str, cfg: dict) -> dict:
 
     tw = r_node.trade_wallet()
     if not tw.get("ok"):
-        return {"ok": False, "error": "belum ada RH_PRIVATE_KEY di .env"}
+        load_env(reload=True)
+        tw = r_node.trade_wallet(force=True)
+    if not tw.get("ok"):
+        if not r_node.key_configured():
+            return {"ok": False, "error": "belum ada RH_PRIVATE_KEY di LP-Terminal/.env"}
+        return {"ok": False, "error": f"RH executor/key gagal: {tw.get('error') or 'unknown error'}"}
     w = tw["address"]
     prac = practice_mode()
     extra = ["--dry-run", "--owner", w] if prac else []

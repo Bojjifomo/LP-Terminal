@@ -15,19 +15,31 @@ DATA = REPO_ROOT / "data"
 CONFIG_FILE = ROOT / "config.json"
 
 
-def load_env(reload: bool = False) -> None:
-    env_file = REPO_ROOT / ".env"
-    if not env_file.is_file():
-        return
-    for ln in env_file.read_text().splitlines():
-        s = ln.strip()
+def _parse_env_file(p: Path):
+    for ln in p.read_text(encoding="utf-8", errors="replace").splitlines():
+        s = ln.strip().lstrip("\ufeff")
         if not s or s.startswith("#") or "=" not in s:
             continue
         k, v = s.split("=", 1)
-        k = k.strip()
-        v = v.strip().strip('"').strip("'")
-        if reload or k not in os.environ:
-            os.environ[k] = v
+        k = k.strip().lstrip("\ufeff")
+        v = v.strip().strip('"').strip("'").strip("“”‘’")
+        if k:
+            yield k, v
+
+
+def load_env(reload: bool = False) -> None:
+    env_file = REPO_ROOT / ".env"
+    if env_file.is_file():
+        for k, v in _parse_env_file(env_file):
+            if v and (reload or not os.environ.get(k)):
+                os.environ[k] = v
+    # Fallback only for keys still missing (never wipes RH_PRIVATE_KEY or overrides root .env)
+    for sub in (REPO_ROOT / "elysium_terminal" / ".env", REPO_ROOT / "rh_terminal" / ".env"):
+        if not sub.is_file():
+            continue
+        for k, v in _parse_env_file(sub):
+            if v and not os.environ.get(k):
+                os.environ[k] = v
 
 
 def practice_mode() -> bool:
