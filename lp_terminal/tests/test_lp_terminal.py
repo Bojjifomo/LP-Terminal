@@ -176,6 +176,28 @@ class TestWebServer(unittest.TestCase):
         self.assertEqual(norm["balances"]["usdc"], 2743.6)
         self.assertEqual(norm["balances"]["hype"], 0.00063)
 
+    def test_import_env_merges_all_three_chains(self):
+        from lp_terminal import import_env
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ely = root / "ely.env"
+            rh = root / "rh.env"
+            dlmm = root / "dlmm.env"
+            ely.write_text("ELYSIUM_WALLET=0x111\nELYSIUM_PRIVATE_KEY=0xaaa\nALCHEMY_API_KEY=alk1\nELYSIUM_TG_BOT_TOKEN=tg1\nELYSIUM_TG_CHAT_ID=99\n")
+            rh.write_text("RH_WALLET=0x222\nRH_PRIVATE_KEY=0xbbb\nALCHEMY_API_KEY=alk2\n")
+            dlmm.write_text("DLMM_WALLET=SolWallet123\nDLMM_PRIVATE_KEY=SolKey123\nSOLANA_RPC_URL=https://helius.example\n")
+            res = import_env.import_all(root, {"elysium": ely, "rh": rh, "dlmm": dlmm})
+            self.assertTrue(all(res["configured"].values()))
+            parsed = import_env.parse_env(root / ".env")
+            self.assertEqual(parsed["LP_PRACTICE_MODE"], "true")
+            self.assertEqual(parsed["ELYSIUM_WALLET"], "0x111")
+            self.assertEqual(parsed["ELYSIUM_ALCHEMY_KEY"], "alk1")
+            self.assertEqual(parsed["RH_WALLET"], "0x222")
+            self.assertEqual(parsed["RH_ALCHEMY_KEY"], "alk2")
+            self.assertEqual(parsed["SOLANA_WALLET"], "SolWallet123")
+            self.assertEqual(parsed["SOLANA_PRIVATE_KEY"], "SolKey123")
+            self.assertEqual(parsed["TELEGRAM_BOT_TOKEN"], "tg1")
+
 
 if __name__ == "__main__":
     unittest.main()
