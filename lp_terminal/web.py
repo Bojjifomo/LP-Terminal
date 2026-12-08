@@ -606,11 +606,9 @@ class Handler(BaseHTTPRequestHandler):
                 ad = ADAPTERS[ch]
                 cfg = load_chain_config(ch)
                 w = q.get("wallet") or ad.wallet_from_env()
-                toks = ad.swap_tokens(w)
-                if ch == "elysium" and w:
-                    eng = engines.ensure_elysium()
-                    if eng is not None:
-                        toks = eng.cleanup_list(w)
+                toks = engines.swap_tokens_for(ch, w)
+                if toks is None:
+                    toks = ad.swap_tokens(w)
                 return self._json({
                     "ok": True, "chain": ch, "swapLabel": ad.meta["swapLabel"],
                     "tokens": toks, "slippagePct": cfg["trade"].get("slippagePct", 1),
@@ -621,8 +619,12 @@ class Handler(BaseHTTPRequestHandler):
                 ad = ADAPTERS[ch]
                 cfg = load_chain_config(ch)
                 w = q.get("wallet") or ad.wallet_from_env()
-                return self._json(ad.swap_quote(w, q.get("token") or "", float(q.get("pct") or 100),
-                                                float(q.get("slippage") or cfg["trade"].get("slippagePct", 1))))
+                pct = float(q.get("pct") or 100)
+                slip = float(q.get("slippage") or cfg["trade"].get("slippagePct", 1))
+                qres = engines.swap_quote_for(ch, w, q.get("token") or "", pct, slip)
+                if qres is None:
+                    qres = ad.swap_quote(w, q.get("token") or "", pct, slip)
+                return self._json(qres)
             if u.path == "/api/narrative":
                 tok = q.get("mint") or q.get("token") or ""
                 return self._json({"ok": True, "result": narrative.cached(DATA, ch, tok),
@@ -671,6 +673,9 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/ladder/plan":
                 return self._json(engines.ladder_plan(ch, body, load_chain_config(ch)))
             if u.path == "/api/tight/plan":
+                real_rev = engines.tight_plan_for(ch, body)
+                if real_rev is not None:
+                    return self._json(real_rev)
                 rev = tight.review_open(
                     tick=int(body.get("tick") or 0), spacing=int(body.get("spacing") or 60),
                     width_pct=float(body.get("widthPct") or 2), usd=float(body.get("usd") or 100),

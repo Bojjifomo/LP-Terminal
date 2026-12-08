@@ -624,6 +624,88 @@ def execute_solana(action: str, body: dict, wallet: str, cfg: dict) -> dict:
     return {"ok": False, "error": f"aksi Solana '{action}' belum didukung"}
 
 
+def swap_tokens_for(chain_id: str, wallet: str) -> list[dict] | None:
+    """List swappable wallet tokens using each pillar's native engine."""
+    if _offline() or not wallet:
+        return None
+    if chain_id == "elysium":
+        eng = ensure_elysium()
+        return eng.cleanup_list(wallet) if eng is not None else None
+    if chain_id == "rh":
+        eng = ensure_rh()
+        return eng.cleanup_list(wallet) if eng is not None else None
+    if chain_id == "solana":
+        d_web, _ = ensure_solana()
+        if d_web is None:
+            return None
+        try:
+            res = d_web.leftovers(wallet)
+            sol_usd = _last_sol_usd() or 150.0
+            out = []
+            for t in (res.get("tokens") or []):
+                val_sol = float(t.get("sol") or 0)
+                out.append({
+                    "chain": "solana",
+                    "token": t.get("mint") or "",
+                    "symbol": t.get("symbol") or (t.get("mint") or "")[:6],
+                    "balance": float(t.get("amount") or 0),
+                    "valueUsd": round(val_sol * sol_usd, 2) if val_sol else float(t.get("usd") or 0),
+                    "pool": t.get("pool"),
+                })
+            return out
+        except Exception:
+            return None
+    return None
+
+
+def swap_quote_for(chain_id: str, wallet: str, token: str, pct: float, slippage: float) -> dict | None:
+    """Get swap quote via Elysium's real KyberSwap + Uniswap pool comparator."""
+    if _offline() or not wallet:
+        return None
+    if chain_id == "elysium":
+        eng = ensure_elysium()
+        if eng is None:
+            return None
+        lst = eng.cleanup_list(wallet)
+        tok = str(token or "").strip().lower()
+        extra = eng._resolve_swap_token(wallet, lst, tok)
+        if extra and not any(x["token"] == extra["token"] for x in lst):
+            lst = lst + [extra]
+        return eng.swap_quote(lst, tok, pct, slippage, to_usdc=True)
+    return None
+
+
+def tight_plan_for(chain_id: str, body: dict) -> dict | None:
+    """Compute real tight-range open plan from the live pool snapshot on Elysium."""
+    if _offline() or chain_id != "elysium":
+        return None
+    eng = ensure_elysium()
+    if eng is None:
+        return None
+    import elysium_terminal.chain as e_chain
+    import elysium_terminal.tight as e_tight
+    pool = str(body.get("pool") or "").lower()
+    row = eng._snapshot_row(pool)
+    if not row or row.get("tick") is None:
+        return {"ok": False, "error": "pool ini belum ada di snapshot (buka tab Pool dulu), atau tick-nya kosong"}
+    key = row.get("key") or {}
+    fee, tvl = (row.get("fees") or {}).get("1h"), row.get("tvlUsd")
+    gross = (fee / tvl * 100) if fee is not None and tvl else None
+    rev = e_tight.review_open(
+        tick=int(row["tick"]), spacing=int(row.get("tickSpacing") or 0),
+        width_pct=float(body.get("widthPct") or 1), usd=float(body.get("usd") or 0),
+        quote_is_token0=key.get("currency0") == row.get("quote"),
+        fee_ppm=row.get("lpFee"), slippage_bps=int(body.get("slippageBps") or 100),
+        gross_pct_per_hour=gross,
+    )
+    rev.update(pool=pool, symbol=row.get("symbol"), quoteSymbol=row.get("quoteSymbol"),
+               quoteUsd=row.get("quoteUsd"), tvlUsd=row.get("tvlUsd"))
+    hooks = str(row.get("hooks") or e_chain.ZERO).lower()
+    if rev.get("ok") and not ((row.get("dex") in ("v3", "v4")) and hooks == e_chain.ZERO and not row.get("dynamicFee")):
+        rev.update(ok=False, unsupported=True, error="pool ber-hook atau fee dinamis: tight range tidak didukung")
+    return rev
+
+
 def start_background_boot() -> None:
     """Warm up Elysium, RH, and Solana engines in background threads so server startup is instant."""
     if _offline():
