@@ -12,7 +12,7 @@ import urllib.parse
 from pathlib import Path
 
 from ...core import filters, tight
-from ..base import BaseAdapter, http_json, mark_clones, rank_ping, run_node
+from ..base import BaseAdapter, http_json, mark_clones, ping_payload, rank_ping, run_node
 from . import kyber
 
 ZERO = "0x" + "0" * 40
@@ -185,7 +185,7 @@ class EvmAdapter(BaseAdapter):
             "chain": self.chain_id,
             "t": now,
             "rows": rows[: int(cfg["scan"].get("maxPools") or 200)],
-            "ping": [{"pool": r["pool"], "symbol": r["symbol"], "rank": r["pingRank"]} for r in ping_rows],
+            "ping": ping_payload(ping_rows, cfg),
             "sizeUsd": size_usd,
             "maxPositionUsd": filters.max_position_usd(cfg),
         }

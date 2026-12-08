@@ -194,7 +194,7 @@ def get_pools(chain_id: str, force: bool = False) -> dict:
             hit = _POOL_CACHE.get(cid)
         if hit is None:
             disk = _jload(DATA / cid / "pools_cache.json", None)
-            if isinstance(disk, dict) and disk.get("rows"):
+            if isinstance(disk, dict) and disk.get("rows") and isinstance(disk.get("ping"), dict):
                 with _CACHE_LOCK:
                     _POOL_CACHE[cid] = disk
                 hit = disk

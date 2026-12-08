@@ -424,7 +424,7 @@ def solana_pools(cfg: dict, force: bool = False) -> dict | None:
     d_web, dlmm_cfg = ensure_solana()
     if d_web is None:
         return None
-    from .adapters.base import mark_clones, rank_ping
+    from .adapters.base import mark_clones, ping_payload, rank_ping
     from .core import filters as core_filters
 
     min_tvl = float((cfg.get("gates") or {}).get("minTvlUsd") or 2000)
@@ -440,7 +440,7 @@ def solana_pools(cfg: dict, force: bool = False) -> dict | None:
         "chain": "solana",
         "t": raw.get("t") or time.time(),
         "rows": rows[: int(cfg.get("scan", {}).get("maxPools") or 200)],
-        "ping": [{"pool": r["pool"], "symbol": r["symbol"], "rank": r["pingRank"]} for r in ping_rows],
+        "ping": ping_payload(ping_rows, cfg),
         "pingCfg": cfg["ping"],
         "sizeUsd": core_filters.planned_size_usd(cfg),
         "maxPositionUsd": core_filters.max_position_usd(cfg),
@@ -902,7 +902,7 @@ def bnb_pools(cfg: dict, force: bool = False) -> dict | None:
     if _offline():
         return None
     import concurrent.futures
-    from .adapters.base import http_json, mark_clones, rank_ping
+    from .adapters.base import http_json, mark_clones, ping_payload, rank_ping
     from .core import filters as core_filters
 
     now = time.time()
@@ -953,7 +953,7 @@ def bnb_pools(cfg: dict, force: bool = False) -> dict | None:
         "chain": "bnb",
         "t": now,
         "rows": rows[: int(cfg.get("scan", {}).get("maxPools") or 200)],
-        "ping": [{"pool": r["pool"], "symbol": r["symbol"], "rank": r["pingRank"]} for r in ping_rows],
+        "ping": ping_payload(ping_rows, cfg),
         "pingCfg": cfg["ping"],
         "sizeUsd": size_usd,
         "maxPositionUsd": core_filters.max_position_usd(cfg),

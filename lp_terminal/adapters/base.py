@@ -93,6 +93,25 @@ def rank_ping(rows: list[dict], cfg: dict) -> list[dict]:
     return picked
 
 
+def ping_payload(ping_rows: list[dict], cfg: dict) -> dict:
+    """Format PING result into the exact {rows, total, new, filter} object expected by app.js."""
+    p = cfg["ping"]
+    flt = (
+        f"gates · TVL ≥ ${p.get('minTvlUsd') or 0:,.0f} · mcap ≥ ${p.get('minMcapUsd') or 0:,.0f}"
+        + (f" ≤ ${p['maxMcapUsd']:,.0f}" if p.get("maxMcapUsd") else "")
+        + f" · umur {p.get('minPoolAgeHours') or 0}-{p.get('maxPoolAgeHours') or '∞'}h · fee 1h ≥ ${p.get('minFees1hUsd') or 0}"
+        + (f" · fee/hari ≥ {p['minFeePctDay']:g}%" if p.get("minFeePctDay") else "")
+        + (f" · vol 24h ≥ ${p['minVol24hUsd']:,.0f}" if p.get("minVol24hUsd") else "")
+        + f" · top {p.get('top', 10)} by {p.get('sortBy')}"
+    )
+    return {
+        "rows": [{"pool": r["pool"], "symbol": r["symbol"], "rank": r["pingRank"]} for r in ping_rows],
+        "total": len(ping_rows),
+        "new": [],
+        "filter": flt,
+    }
+
+
 def mark_clones(rows: list[dict]) -> None:
     """Flag tokens sharing a symbol with an older token contract on the same chain."""
     by_sym: dict[str, list[dict]] = {}
