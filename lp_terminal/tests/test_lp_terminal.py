@@ -297,6 +297,101 @@ class TestWebServer(unittest.TestCase):
         self.assertEqual(len(hits), 1)
         self.assertEqual(hits[0]["pool"], "PoolSol1234567890")
 
+    def test_yield_alerts_tracker_and_api(self):
+        import urllib.request
+        from http.server import ThreadingHTTPServer
+        import threading
+        from lp_terminal import web
+        from lp_terminal.core.yield_alerts import YieldAlertStore
+
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            sent: list[str] = []
+            st = YieldAlertStore(d)
+
+            rows = [
+                # Qualifies: 14.5%/day, TVL $12k, OPEN
+                {"pool": "0xaaa", "symbol": "HOT", "feePctDay": {"1h": 14.5, "24h": 8.0}, "fees": {"1h": 72}, "tvlUsd": 12000, "mcapUsd": 500000, "vol": {"24h": 90000}, "priceChg1h": 2.1, "verdict": {"level": "OPEN"}},
+                # Excluded: < 10%/day
+                {"pool": "0xbbb", "symbol": "LOW", "feePctDay": {"1h": 9.2}, "tvlUsd": 50000, "verdict": {"level": "OPEN"}},
+                # Excluded: TVL < $5k
+                {"pool": "0xccc", "symbol": "THIN", "feePctDay": {"1h": 25.0}, "tvlUsd": 3000, "verdict": {"level": "OPEN"}},
+                # Excluded: clone
+                {"pool": "0xddd", "symbol": "CLONE", "feePctDay": {"1h": 30.0}, "tvlUsd": 20000, "clone": {"original": "0x1"}, "verdict": {"level": "OPEN"}},
+                # Qualifies in aggressive default (requireGates=False) even with WAIT verdict
+                {"pool": "0xeee", "symbol": "FAST", "feePctDay": {"1h": 11.0}, "tvlUsd": 8000, "verdict": {"level": "WAIT"}},
+            ]
+
+            fired = st.evaluate("bnb", rows, now=1000.0, send_fn=lambda msg: sent.append(msg) or True)
+            self.assertEqual([x["symbol"] for x in fired], ["HOT", "FAST"])
+            self.assertEqual(len(sent), 1)
+            self.assertIn("[BNB]", sent[0])
+            self.assertIn("HOT", sent[0])
+            self.assertTrue(all(x["tgSent"] for x in fired))
+
+            # Within 60m cooldown & no spike -> suppressed
+            fired2 = st.evaluate("bnb", rows, now=1000.0 + 600, send_fn=lambda msg: sent.append(msg) or True)
+            self.assertEqual(fired2, [])
+
+            # Spike escalation (>= 1.5x from 14.5% -> 22.5%) triggers immediately even inside cooldown
+            spike_rows = [{**rows[0], "feePctDay": {"1h": 22.5, "24h": 11.0}}]
+            fired3 = st.evaluate("bnb", spike_rows, now=1000.0 + 900, send_fn=lambda msg: sent.append(msg) or True)
+            self.assertEqual(len(fired3), 1)
+            self.assertEqual(fired3[0]["reason"], "spike")
+            self.assertIn("⚡SPIKE", sent[-1])
+
+            # Persistence reload preserves history & config
+            st.update_config({"minFeePctDay": 15.0, "requireGates": True})
+            st2 = YieldAlertStore(d)
+            self.assertEqual(st2.status()["config"]["minFeePctDay"], 15.0)
+            self.assertTrue(st2.status()["config"]["requireGates"])
+            self.assertEqual(len(st2.status()["history"]), 3)
+
+            # Test alert emits both history entry and telegram message
+            t_res = st2.test_alert(send_fn=lambda msg: sent.append(msg) or True)
+            self.assertTrue(t_res["ok"])
+            self.assertTrue(t_res["telegramSent"])
+            self.assertEqual(t_res["alert"]["reason"], "test")
+
+            # Live HTTP API check (/api/alerts/yield, /config, /test, /clear)
+            orig_data, orig_ya = web.DATA, web.YIELD_ALERTS
+            try:
+                web.DATA = d
+                web.YIELD_ALERTS = None
+                srv = ThreadingHTTPServer(("127.0.0.1", 0), web.Handler)
+                port = srv.server_address[1]
+                th = threading.Thread(target=srv.serve_forever, daemon=True)
+                th.start()
+                try:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/alerts/yield?since=0", timeout=5) as r:
+                        body = json.loads(r.read())
+                    self.assertTrue(body["ok"])
+                    self.assertEqual(body["config"]["minFeePctDay"], 15.0)
+
+                    req = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/api/alerts/yield/config",
+                        data=json.dumps({"minFeePctDay": 10.0, "minTvlUsd": 5000.0, "requireGates": False}).encode(),
+                        headers={"Content-Type": "application/json"},
+                    )
+                    with urllib.request.urlopen(req, timeout=5) as r:
+                        cfg_res = json.loads(r.read())
+                    self.assertEqual(cfg_res["config"]["minFeePctDay"], 10.0)
+
+                    req_clr = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/api/alerts/yield/clear",
+                        data=b"{}", headers={"Content-Type": "application/json"},
+                    )
+                    with urllib.request.urlopen(req_clr, timeout=5) as r:
+                        clr_res = json.loads(r.read())
+                    self.assertTrue(clr_res["ok"])
+                    self.assertGreaterEqual(clr_res["cleared"], 4)
+                finally:
+                    srv.shutdown()
+                    srv.server_close()
+            finally:
+                web.DATA = orig_data
+                web.YIELD_ALERTS = orig_ya
+
 
 if __name__ == "__main__":
     unittest.main()

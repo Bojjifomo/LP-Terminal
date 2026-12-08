@@ -27,7 +27,7 @@ from . import __version__, engines
 from .adapters.evm.adapter import EvmAdapter
 from .adapters.solana.adapter import SolanaAdapter
 from .cli import DATA, REPO_ROOT, load_chain_config, load_env, practice_mode
-from .core import auto, chains, feed, filters, journal, narrative, notify, settings, tight
+from .core import auto, chains, feed, filters, journal, narrative, notify, settings, tight, yield_alerts
 
 STATIC = Path(__file__).resolve().parent / "web"
 TP_CHOICES = (3, 5, 10, 20)
@@ -43,6 +43,7 @@ AUTO_PRESETS: dict[str, dict] = {
 
 ADAPTERS: dict[str, EvmAdapter | SolanaAdapter] = {}
 STORES: dict[str, auto.Store] = {}
+YIELD_ALERTS: yield_alerts.YieldAlertStore | None = None
 _watch_lock = threading.Lock()
 
 
@@ -57,9 +58,17 @@ def _git_version() -> str:
 VERSION = _git_version()
 
 
+def get_yield_alerts() -> yield_alerts.YieldAlertStore:
+    global YIELD_ALERTS
+    if YIELD_ALERTS is None or YIELD_ALERTS.path.parent != Path(DATA):
+        YIELD_ALERTS = yield_alerts.YieldAlertStore(DATA)
+    return YIELD_ALERTS
+
+
 def init_runtime() -> None:
     DATA.mkdir(parents=True, exist_ok=True)
     feed.init(DATA)
+    get_yield_alerts()
     for cid in chains.CHAIN_ORDER:
         if cid not in ADAPTERS:
             ADAPTERS[cid] = SolanaAdapter(cid, DATA) if cid == "solana" else EvmAdapter(cid, DATA)
@@ -174,6 +183,10 @@ def _refresh_pools_bg(cid: str) -> None:
             with _CACHE_LOCK:
                 _POOL_CACHE[cid] = fresh
             _jsave(DATA / cid / "pools_cache.json", fresh)
+            try:
+                get_yield_alerts().evaluate(cid, fresh.get("rows") or [])
+            except Exception as aexc:
+                print(f"[yield-alert:{cid}] {aexc}", file=sys.stderr, flush=True)
         except Exception as exc:
             print(f"[pools:{cid}] bg refresh: {exc}", file=sys.stderr, flush=True)
         finally:
@@ -206,6 +219,10 @@ def get_pools(chain_id: str, force: bool = False) -> dict:
     with _CACHE_LOCK:
         _POOL_CACHE[cid] = fresh
     _jsave(DATA / cid / "pools_cache.json", fresh)
+    try:
+        get_yield_alerts().evaluate(cid, fresh.get("rows") or [])
+    except Exception as aexc:
+        print(f"[yield-alert:{cid}] {aexc}", file=sys.stderr, flush=True)
     return fresh
 
 
@@ -595,6 +612,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True, "events": [], "hours": float(q.get("hours") or 6)})
             if u.path == "/api/activity":
                 return self._json(feed.recent(q.get("scope") or "all"))
+            if u.path == "/api/alerts/yield":
+                since_id = int(q.get("since") or 0)
+                return self._json(get_yield_alerts().status(since_id=since_id))
             if u.path == "/api/review":
                 days = float(q.get("days") or 0) or None
                 scope = q.get("scope") or ch
@@ -739,6 +759,14 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     STORES[ch].patch(gid, {"status": "armed", "msg": "dilanjutkan manual", "fails": 0, "outSince": None})
                 return self._json({"ok": True, "auto": STORES[ch].view()})
+            if u.path == "/api/alerts/yield/config":
+                cfg_out = get_yield_alerts().update_config(body or {})
+                return self._json({"ok": True, "config": cfg_out, "telegramConfigured": yield_alerts.telegram_configured()})
+            if u.path == "/api/alerts/yield/test":
+                return self._json(get_yield_alerts().test_alert())
+            if u.path == "/api/alerts/yield/clear":
+                cleared = get_yield_alerts().clear()
+                return self._json({"ok": True, "cleared": cleared})
             if u.path.startswith("/api/trade/"):
                 action = u.path.split("/api/trade/", 1)[1]
                 return self._json(run_trade_action(ch, action, body))
@@ -776,7 +804,7 @@ def serve(host: str = "0.0.0.0", port: int = 8899) -> None:
     srv = ThreadingHTTPServer((host, port), Handler)
     mode = "PRACTICE (simulasi)" if practice_mode() else "LIVE"
     print(f"LP Terminal ({VERSION}) · {mode} · http://localhost:{port}", flush=True)
-    print("Chains: Elysium (99901) · Robinhood Chain (4663) · Solana DLMM", flush=True)
+    print("Chains: Elysium (99901) · Robinhood Chain (4663) · Solana DLMM · BNB Chain (56)", flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

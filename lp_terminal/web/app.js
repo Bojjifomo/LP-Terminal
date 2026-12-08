@@ -1834,6 +1834,144 @@ document.querySelectorAll("#bottomnav button").forEach(b => b.onclick = () => {
     pfTick++;
     if (state.view === "portfolio" || pfTick % 6 === 0) loadPortfolio();
   }, 30000);
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) { loadPools(); if (state.wallet) loadPortfolio(); } });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) { loadPools(); if (state.wallet) loadPortfolio(); yieldAlerts.poll(); } });
   setInterval(tickAge, 5000);
+  yieldAlerts.start();
 })();
+
+// ---------- Multi-chain High-Yield Pool Alerts (>=10%/day · Telegram + Cross-Chain Popup) ----------
+const yieldAlerts = {
+  lastId: +(localStorage.getItem("lpterm.yaLastId") || 0),
+  unseen: 0,
+  data: null,
+  _timer: null,
+  paintBadge() {
+    const btn = $("#hotBtn"), b = $("#hotBadge");
+    if (!btn || !b) return;
+    b.textContent = this.unseen > 99 ? "99+" : String(this.unseen);
+    b.classList.toggle("hidden", this.unseen <= 0);
+    btn.classList.toggle("ring", this.unseen > 0);
+  },
+  async poll(silent = false) {
+    try {
+      const d = await getJson(`/api/alerts/yield?since=${this.lastId}`);
+      if (!d || !d.ok) return;
+      this.data = d;
+      const fresh = (d.unseen || []).filter(x => x.id > this.lastId);
+      if (fresh.length) {
+        if (!silent && this.lastId > 0) {
+          this.unseen += fresh.length;
+          const top = fresh[0];
+          const msg = `[${top.chainShort}] ${top.symbol} ${Number(top.fee1hPct).toFixed(1)}%/hari · TVL ${mU(top.tvlUsd)}`;
+          toast(`🔥 High-Yield: ${msg}${fresh.length > 1 ? ` (+${fresh.length - 1} lagi)` : ""}`);
+          notify(`🔥 High-Yield LP [${top.chainShort}]`, fresh.slice(0, 3).map(x => `${x.symbol} ${Number(x.fee1hPct).toFixed(1)}%/d`).join(" · "));
+        }
+        this.lastId = Math.max(this.lastId, d.latestId || 0);
+        try { localStorage.setItem("lpterm.yaLastId", String(this.lastId)); } catch (e) {}
+        this.paintBadge();
+      } else if (this.lastId === 0 && d.latestId) {
+        this.lastId = d.latestId;
+        try { localStorage.setItem("lpterm.yaLastId", String(this.lastId)); } catch (e) {}
+      }
+    } catch (e) {}
+  },
+  start() {
+    if ($("#hotBtn")) $("#hotBtn").onclick = () => this.open();
+    this.poll(true);
+    if (this._timer) clearInterval(this._timer);
+    this._timer = setInterval(() => { if (!document.hidden) this.poll(false); }, 30000);
+  },
+  async open() {
+    this.unseen = 0;
+    this.paintBadge();
+    $("#modal").classList.remove("hidden");
+    $("#modalCard").classList.add("wide");
+    $("#modalCard").innerHTML = `<h3>🔥 High-Yield LP Alerts</h3><p class="muted">Memuat riwayat alert lintas 4 chain…</p>`;
+    let d;
+    try { d = await getJson("/api/alerts/yield?since=0"); } catch (e) {
+      $("#modalCard").innerHTML = `<h3>🔥 High-Yield LP Alerts</h3><p class="neg">${esc(e.message)}</p><div class="acts"><button class="btn" onclick="closeModal()">Tutup</button></div>`;
+      return;
+    }
+    this.data = d;
+    this.lastId = Math.max(this.lastId, d.latestId || 0);
+    try { localStorage.setItem("lpterm.yaLastId", String(this.lastId)); } catch (e) {}
+    const c = d.config || {};
+    const tgBadge = d.telegramConfigured
+      ? `<span class="pos">Telegram ✅ aktif</span>`
+      : `<span class="warn">Telegram belum diset (isi TELEGRAM_BOT_TOKEN &amp; TELEGRAM_CHAT_ID di .env)</span>`;
+    const rows = (d.history || []).map(a => {
+      const ago = Math.max(0, Math.round((Date.now() / 1000 - (a.ts || 0)) / 60));
+      const agoTxt = ago < 60 ? `${ago}m` : `${(ago / 60).toFixed(1)}j`;
+      const tag = a.reason === "spike" ? "⚡SPIKE" : a.reason === "test" ? "🧪TEST" : a.reason === "cooldown" ? "🔁" : "🆕";
+      return `<tr data-yachain="${esc(a.chain)}" data-yasym="${esc(a.symbol)}" style="cursor:pointer" title="Klik untuk loncat ke ${esc(a.chain)} · ${esc(a.symbol)}">
+        <td><span class="pill">${esc(a.chainShort || a.chain)}</span> ${tag}</td>
+        <td><b>${esc(a.symbol)}</b></td>
+        <td class="r pos"><b>${Number(a.fee1hPct || 0).toFixed(1)}%</b></td>
+        <td class="r">${a.fee24hPct != null ? Number(a.fee24hPct).toFixed(1) + "%" : "–"}</td>
+        <td class="r">${mU(a.tvlUsd)}</td>
+        <td class="r">${esc(a.verdict || "-")}</td>
+        <td class="r muted">${agoTxt} ${a.tgSent ? "📨" : ""}</td>
+      </tr>`;
+    }).join("");
+
+    $("#modalCard").innerHTML = `
+      <h3>🔥 High-Yield LP Alerts <span class="muted">Asymmetrical LP tracker lintas 4 chain · ${tgBadge}</span></h3>
+      <div class="ya-cfg" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:10px 0 12px;padding:10px;border:1px solid var(--line);border-radius:8px;">
+        <label><input type="checkbox" id="yaEn" ${c.enabled ? "checked" : ""}> Tracker ON</label>
+        <label><input type="checkbox" id="yaTg" ${c.telegram ? "checked" : ""}> Telegram</label>
+        <label><input type="checkbox" id="yaGate" ${c.requireGates ? "checked" : ""}> Wajib OPEN/CAREFUL</label>
+        <label>Min %/hari <input type="number" id="yaFee" step="0.5" min="0.5" value="${c.minFeePctDay ?? 10}" style="width:68px"></label>
+        <label>Min TVL $ <input type="number" id="yaTvl" step="1000" min="0" value="${c.minTvlUsd ?? 5000}" style="width:82px"></label>
+        <label>Cooldown (m) <input type="number" id="yaCd" step="5" min="1" value="${c.cooldownMin ?? 60}" style="width:64px"></label>
+        <button class="btn go" id="yaSave">Simpan</button>
+        <button class="btn" id="yaTest">🧪 Test Alert</button>
+        <button class="btn" id="yaClear">Hapus Riwayat</button>
+      </div>
+      <div style="max-height:360px;overflow:auto">
+        <table class="mini ya-tbl" style="width:100%">
+          <thead><tr><th>Chain</th><th>Pool</th><th class="r">Fee 1h/d</th><th class="r">Fee 24h/d</th><th class="r">TVL</th><th class="r">Verdict</th><th class="r">Waktu</th></tr></thead>
+          <tbody>${rows || `<tr><td colspan="7" class="muted" style="text-align:center;padding:18px">Belum ada pool ≥ ${c.minFeePctDay ?? 10}%/hari yang terpicu. Background scan berjalan tiap 2 menit di semua 4 chain.</td></tr>`}</tbody>
+        </table>
+      </div>
+      <div class="acts"><button class="btn" id="yaClose">Tutup</button></div>`;
+
+    $("#yaClose").onclick = closeModal;
+    $("#yaSave").onclick = async () => {
+      const payload = {
+        enabled: $("#yaEn").checked,
+        telegram: $("#yaTg").checked,
+        requireGates: $("#yaGate").checked,
+        minFeePctDay: +$("#yaFee").value || 10,
+        minTvlUsd: +$("#yaTvl").value || 0,
+        cooldownMin: +$("#yaCd").value || 60,
+      };
+      const r = await fetch("/api/alerts/yield/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }).then(x => x.json());
+      toast(r.ok ? `✓ Yield Alert disimpan (≥ ${r.config.minFeePctDay}%/hari · TVL ≥ $${r.config.minTvlUsd})` : `✗ Gagal simpan`);
+      this.open();
+    };
+    $("#yaTest").onclick = async () => {
+      const r = await fetch("/api/alerts/yield/test", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).then(x => x.json());
+      toast(r.telegramSent ? "🔥 Test alert terkirim ke Telegram & UI!" : "🔥 Test alert muncul di UI (Telegram belum diset di .env)");
+      this.open();
+    };
+    $("#yaClear").onclick = async () => {
+      await fetch("/api/alerts/yield/clear", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      toast("Riwayat alert dibersihkan");
+      this.open();
+    };
+    $("#modalCard").querySelectorAll("tr[data-yachain]").forEach(tr => tr.onclick = () => {
+      const ch = tr.dataset.yachain, sym = tr.dataset.yasym;
+      if (ch && ch !== window.__lpChain && typeof window.__lpSwitchChain === "function") {
+        window.__lpSwitchChain(ch);
+        return;
+      }
+      closeModal();
+      setView("pools");
+      if (sym && sym !== "TEST-LP") {
+        $("#q").value = sym;
+        if (state.data) renderPools();
+      }
+    });
+  },
+};
+
