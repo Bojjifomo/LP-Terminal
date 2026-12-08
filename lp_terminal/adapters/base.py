@@ -57,6 +57,8 @@ def rank_ping(rows: list[dict], cfg: dict) -> list[dict]:
             continue
         if p.get("minFees1hUsd") and ((r.get("fees") or {}).get("1h") or 0) < p["minFees1hUsd"]:
             continue
+        if p.get("minFeePctDay") and (((r.get("feePctDay") or {}).get("1h") or r.get("feePace24h") or 0) < p["minFeePctDay"]):
+            continue
         if p.get("minVol24hUsd") and ((r.get("vol") or {}).get("24h") or 0) < p["minVol24hUsd"]:
             continue
         cands.append(r)

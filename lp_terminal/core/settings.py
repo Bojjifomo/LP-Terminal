@@ -45,6 +45,7 @@ SCHEMA = [
     ("ping.minPoolAgeHours", "PING", "Umur pool min (jam)", "numnull", {"min": 0}),
     ("ping.maxPoolAgeHours", "PING", "Umur pool maks (jam)", "numnull", {"min": 0}),
     ("ping.minFees1hUsd", "PING", "Fee 1 jam min ($)", "numnull", {"min": 0}),
+    ("ping.minFeePctDay", "PING", "Fee/hari min (%)", "numnull", {"min": 0}),
     ("ping.requireGates", "PING", "Wajib lolos gate", "bool", {}),
     ("ping.skipClones", "PING", "Buang token kloningan dari PING", "bool", {}),
     ("web.refreshMin", "Web", "Refresh pool + portfolio tiap (menit)", "int", {"min": 1, "max": 120}),

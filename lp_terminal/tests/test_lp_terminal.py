@@ -46,10 +46,13 @@ class TestCore(unittest.TestCase):
         cfg = cli.load_chain_config("elysium", overlay=False)
         rows = [
             {"chain": "elysium", "pool": "0xa", "token": "0x1", "symbol": "FOO", "lpFeePct": 1.0,
-             "tvlUsd": 25000, "mcapUsd": 500000, "ageHours": 24, "fees": {"1h": 30, "24h": 700},
-             "feePctDay": {"1h": 2.88, "24h": 2.8}, "vol": {"1h": 3000, "24h": 70000}, "chg": {"1h": 2.0, "6h": 0}, "txns": {}},
+             "tvlUsd": 25000, "mcapUsd": 500000, "ageHours": 24, "fees": {"1h": 57, "24h": 1300},
+             "feePctDay": {"1h": 5.5, "24h": 5.2}, "vol": {"1h": 5700, "24h": 130000}, "chg": {"1h": 2.0, "6h": 0}, "txns": {}},
             {"chain": "elysium", "pool": "0xb", "token": "0x2", "symbol": "FOO", "lpFeePct": 1.0,
-             "tvlUsd": 25000, "mcapUsd": 500000, "ageHours": 2, "fees": {"1h": 30, "24h": 700},
+             "tvlUsd": 25000, "mcapUsd": 500000, "ageHours": 2, "fees": {"1h": 57, "24h": 1300},
+             "feePctDay": {"1h": 5.5, "24h": 5.2}, "vol": {"1h": 5700, "24h": 130000}, "chg": {"1h": 2.0, "6h": 0}, "txns": {}},
+            {"chain": "elysium", "pool": "0xc", "token": "0x3", "symbol": "LOWAPY", "lpFeePct": 1.0,
+             "tvlUsd": 25000, "mcapUsd": 500000, "ageHours": 24, "fees": {"1h": 30, "24h": 700},
              "feePctDay": {"1h": 2.88, "24h": 2.8}, "vol": {"1h": 3000, "24h": 70000}, "chg": {"1h": 2.0, "6h": 0}, "txns": {}},
         ]
         base.mark_clones(rows)
@@ -59,6 +62,7 @@ class TestCore(unittest.TestCase):
             r["verdict"] = filters.evaluate(r, cfg, 1_700_000_000, size_usd=400)
         self.assertEqual(rows[0]["verdict"]["level"], "OPEN")
         ping = base.rank_ping(rows, cfg)
+        # 0xb excluded (clone), 0xc excluded (< 4%/day minFeePctDay), only 0xa passes
         self.assertEqual([p["pool"] for p in ping], ["0xa"])
 
     def test_journal_multi_chain_review_and_csv(self):

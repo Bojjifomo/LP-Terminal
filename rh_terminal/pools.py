@@ -200,6 +200,8 @@ class Book:
                 continue
             if p.get("minFees1hUsd") and (f1 or 0) < p["minFees1hUsd"]:
                 continue
+            if p.get("minFeePctDay") and ((r["feePctDay"].get("1h") or r.get("feePace24h") or 0) < p["minFeePctDay"]):
+                continue
             if p.get("minVol24hUsd") and ((r.get("vol") or {}).get("24h") or 0) < p["minVol24hUsd"]:
                 continue
             hits.append(r)
@@ -231,6 +233,7 @@ class Book:
                 "filter": (f"gates v1 · TVL ≥ ${p.get('minTvlUsd') or 0:,.0f} · mcap ≥ ${p.get('minMcapUsd') or 0:,.0f}"
                            + (f" ≤ ${p['maxMcapUsd']:,.0f}" if p.get("maxMcapUsd") else "")
                            + f" · umur {p.get('minPoolAgeHours') or 0}-{p.get('maxPoolAgeHours') or '∞'}h · fee 1h ≥ ${p.get('minFees1hUsd') or 0}"
+                           + (f" · fee/hari ≥ {p['minFeePctDay']:g}%" if p.get("minFeePctDay") else "")
                            + (f" · vol 24h ≥ ${p['minVol24hUsd']:,.0f}" if p.get("minVol24hUsd") else "")
                            + f" · top {p.get('top', 10)} by {p.get('sortBy')}")}
 

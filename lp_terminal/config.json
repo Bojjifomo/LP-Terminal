@@ -78,10 +78,12 @@
   },
   "chainOverrides": {
     "elysium": {
-      "universe": { "quotes": "USDC" }
+      "universe": { "quotes": "USDC" },
+      "ping": { "minFeePctDay": 4 }
     },
     "rh": {
-      "universe": { "quotes": "USDG" }
+      "universe": { "quotes": "USDG" },
+      "ping": { "minFeePctDay": 4 }
     },
     "solana": {
       "universe": { "quotes": "USDC+SOL" },
@@ -93,7 +95,7 @@
       "universe": { "quotes": "USDT" },
       "gates": { "minFeePctDay": 1.5, "minTvlUsd": 5000 },
       "flags": { "minTvlUsd": 15000, "volMcapBand": [0.15, 4] },
-      "ping": { "sortBy": "fee1hPct", "minTvlUsd": 10000, "minMcapUsd": 200000, "minVol24hUsd": 30000 }
+      "ping": { "sortBy": "fee1hPct", "minFeePctDay": 4, "minTvlUsd": 10000, "minMcapUsd": 200000, "minVol24hUsd": 30000 }
     }
   }
 }

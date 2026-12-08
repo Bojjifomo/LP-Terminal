@@ -735,7 +735,7 @@ def bnb_portfolio(wallet: str, cfg: dict) -> dict | None:
 
 
 _BSC_USDT = "0x55d398326f99059ff775485246999027b3197955"
-_BSC_V3_DEXES = {"pancakeswap-v3-bsc": "v3", "uniswap-bsc": "v3"}
+_BSC_V3_DEXES = {"pancakeswap-v3-bsc": "pcs-v3", "uniswap-bsc": "uni-v3", "uniswap-v4-bsc": "uni-v4"}
 
 
 def _parse_gt_bsc_pool(item: dict, now: float) -> dict | None:
@@ -796,7 +796,7 @@ def _parse_gt_bsc_pool(item: dict, now: float) -> dict | None:
             age_h = max(0.0, (now - ts) / 3600.0)
         except Exception:
             pass
-    dex_tag = "pcs-v3" if dex_id == "pancakeswap-v3-bsc" else "uni-v3"
+    dex_tag = _BSC_V3_DEXES.get(dex_id, "v3")
     return {
         "chain": "bnb",
         "pool": addr,
@@ -914,6 +914,8 @@ def bnb_pools(cfg: dict, force: bool = False) -> dict | None:
         f"{gt_base}/dexes/pancakeswap-v3-bsc/pools?page=3&sort=h24_volume_usd_desc",
         f"{gt_base}/dexes/uniswap-bsc/pools?page=1&sort=h24_volume_usd_desc",
         f"{gt_base}/dexes/uniswap-bsc/pools?page=2&sort=h24_volume_usd_desc",
+        f"{gt_base}/dexes/uniswap-v4-bsc/pools?page=1&sort=h24_volume_usd_desc",
+        f"{gt_base}/dexes/uniswap-v4-bsc/pools?page=2&sort=h24_volume_usd_desc",
         f"{gt_base}/trending_pools?page=1",
         f"{gt_base}/trending_pools?page=2",
         f"{gt_base}/new_pools?page=1",
