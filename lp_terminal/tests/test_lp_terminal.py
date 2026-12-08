@@ -297,6 +297,71 @@ class TestWebServer(unittest.TestCase):
         self.assertEqual(len(hits), 1)
         self.assertEqual(hits[0]["pool"], "PoolSol1234567890")
 
+    def test_journal_and_activity_schema_sync_with_bridge(self):
+        from unittest.mock import patch
+        from lp_terminal import engines, web
+        from lp_terminal.core import feed, journal
+
+        with tempfile.TemporaryDirectory() as td:
+            data_dir = Path(td)
+            orig_data = web.DATA
+            try:
+                web.DATA = data_dir
+                feed.init(data_dir)
+
+                # 1) Live closeswap with explicit params (UI / auto-loop path)
+                with patch.object(engines, "execute_elysium", return_value={"ok": True, "dryRun": False, "tx": "0x1"}):
+                    r1 = web.run_trade_action("elysium", "closeswap", {
+                        "id": "e1", "pool": "0xpool1", "symbol": "HYPE",
+                        "depositUsd": 1000, "pnlUsd": 120.0, "pnlPct": 12.0, "heldHours": 4.5, "_auto": True,
+                    })
+                self.assertTrue(r1["ok"])
+
+                # 2) Live close where params omit PnL -> falls back to _PF_CACHE before invalidation, derives pnlPct
+                web._PF_CACHE["bnb:0xwallet"] = {
+                    "t": 9999999999,
+                    "rows": [{"id": "b1", "pool": "0xpoolbnb", "symbol": "CAKE", "depositUsd": 500.0, "pnlUsd": 25.0, "heldHours": 2.0}],
+                }
+                with patch.object(engines, "execute_bnb", return_value={"ok": True, "dryRun": False, "tx": "0x2"}):
+                    r2 = web.run_trade_action("bnb", "close", {"id": "b1", "pool": "0xpoolbnb", "symbol": "CAKE"})
+                self.assertTrue(r2["ok"])
+                self.assertNotIn("bnb:0xwallet", web._PF_CACHE)
+
+                # 3) Live close where executor returns realized pnlUsd (overrides params) and derives pnlPct
+                with patch.object(engines, "execute_rh", return_value={"ok": True, "dryRun": False, "pnlUsd": -40.0}):
+                    r3 = web.run_trade_action("rh", "close", {"id": "r1", "pool": "0xpoolrh", "symbol": "NVDA", "depositUsd": 400.0, "pnlUsd": 5.0})
+                self.assertTrue(r3["ok"])
+
+                # 4) Practice / dryRun close -> must NOT write journal.jsonl, must write status="simulated" to activity_log.jsonl
+                with patch.object(engines, "execute_solana", return_value={"ok": True, "dryRun": True}):
+                    r4 = web.run_trade_action("solana", "close", {"id": "s1", "pool": "PoolSol", "symbol": "BONK", "depositUsd": 300.0, "pnlUsd": 30.0})
+                self.assertTrue(r4["ok"])
+
+                rows = journal.load(data_dir, "all")
+                self.assertEqual(len(rows), 3)
+                by_chain = {r["chain"]: r for r in rows}
+                self.assertEqual(set(by_chain.keys()), {"elysium", "bnb", "rh"})
+                for r in rows:
+                    for key in ("ts", "chain", "symbol", "pool", "how", "auto", "depositUsd", "pnlUsd", "pnlPct", "heldHours"):
+                        self.assertIn(key, r)
+                self.assertEqual((by_chain["elysium"]["depositUsd"], by_chain["elysium"]["pnlUsd"], by_chain["elysium"]["pnlPct"], by_chain["elysium"]["auto"]), (1000.0, 120.0, 12.0, True))
+                self.assertEqual((by_chain["bnb"]["depositUsd"], by_chain["bnb"]["pnlUsd"], by_chain["bnb"]["pnlPct"], by_chain["bnb"]["heldHours"]), (500.0, 25.0, 5.0, 2.0))
+                self.assertEqual((by_chain["rh"]["depositUsd"], by_chain["rh"]["pnlUsd"], by_chain["rh"]["pnlPct"]), (400.0, -40.0, -10.0))
+
+                # Activity log wire format check
+                act_lines = [json.loads(ln) for ln in (data_dir / "activity_log.jsonl").read_text(encoding="utf-8").splitlines() if ln.strip()]
+                self.assertEqual(len(act_lines), 4)
+                statuses = [a["status"] for a in act_lines]
+                self.assertEqual(statuses.count("done"), 3)
+                self.assertEqual(statuses.count("simulated"), 1)
+                for a in act_lines:
+                    self.assertIn("startedAt", a)
+                    self.assertIn("endedAt", a)
+                    self.assertIn("chain", a)
+            finally:
+                web.DATA = orig_data
+                feed.init(orig_data)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -357,6 +357,29 @@ def get_overview(force: bool = False) -> dict:
     }
 
 
+def _find_cached_row(cid: str, params: dict) -> dict:
+    """Best-effort lookup of the closing position in _PF_CACHE before invalidation."""
+    pid = params.get("id")
+    pool = str(params.get("pool") or "").lower()
+    with _CACHE_LOCK:
+        for k, pf in _PF_CACHE.items():
+            if not k.startswith(f"{cid}:") or not isinstance(pf, dict):
+                continue
+            for row in pf.get("rows") or []:
+                if pid is not None and row.get("id") == pid:
+                    return row
+                if pool and str(row.get("pool") or "").lower() == pool:
+                    return row
+    return {}
+
+
+def _pick_metric(key: str, *sources: dict):
+    for src in sources:
+        if isinstance(src, dict) and src.get(key) is not None:
+            return src.get(key)
+    return None
+
+
 def run_trade_action(chain_id: str, action: str, params: dict) -> dict:
     init_runtime()
     cid = chains.get_chain(chain_id)["id"]
@@ -381,15 +404,22 @@ def run_trade_action(chain_id: str, action: str, params: dict) -> dict:
         status = "simulated" if res.get("dryRun") else ("done" if res.get("ok") else "failed")
         feed.finish(aid, status, res)
         if res.get("ok") and not res.get("dryRun"):
+            cached_row = _find_cached_row(cid, params) if action in ("close", "closeswap") else {}
             with _CACHE_LOCK:
                 for k in [k for k in _PF_CACHE if k.startswith(f"{cid}:")]:
                     _PF_CACHE.pop(k, None)
             if action in ("close", "closeswap"):
                 journal.record(DATA, {
-                    "ts": time.time(), "chain": cid, "symbol": params.get("symbol"),
-                    "pool": params.get("pool"), "how": action, "auto": bool(params.get("_auto")),
-                    "depositUsd": params.get("depositUsd"), "pnlUsd": params.get("pnlUsd"),
-                    "pnlPct": params.get("pnlPct"), "heldHours": params.get("heldHours"),
+                    "ts": time.time(),
+                    "chain": cid,
+                    "symbol": _pick_metric("symbol", res, params, cached_row),
+                    "pool": _pick_metric("pool", res, params, cached_row),
+                    "how": action,
+                    "auto": bool(params.get("_auto")),
+                    "depositUsd": _pick_metric("depositUsd", res, params, cached_row),
+                    "pnlUsd": _pick_metric("pnlUsd", res, params, cached_row),
+                    "pnlPct": _pick_metric("pnlPct", res, params, cached_row),
+                    "heldHours": _pick_metric("heldHours", res, params, cached_row),
                 })
         return res
     except Exception as exc:
@@ -417,6 +447,8 @@ def _chain_auto_loop(chain_id: str) -> None:
                 res = run_trade_action(chain_id, act_map.get(action, action), {
                     "id": row["id"], "pool": row.get("pool"), "symbol": row.get("symbol"),
                     "ids": [p["tokenId"] for p in row.get("positions") or [] if "tokenId" in p],
+                    "depositUsd": row.get("depositUsd"), "pnlUsd": row.get("pnlUsd"),
+                    "pnlPct": row.get("pnlPct"), "heldHours": row.get("heldHours"),
                     "to": decision.get("to"), "_auto": True,
                 })
                 if action == "claim" and res.get("ok") and not res.get("dryRun") and decision.get("swapToken") and row.get("token"):

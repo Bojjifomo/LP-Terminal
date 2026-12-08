@@ -4,9 +4,47 @@ from __future__ import annotations
 import csv
 import io
 import json
+import threading
 import time
 from collections import defaultdict
 from pathlib import Path
+
+_LOCK = threading.Lock()
+
+
+def _num(val) -> float | None:
+    if val is None or val == "":
+        return None
+    try:
+        return float(val)
+    except (TypeError, ValueError):
+        return None
+
+
+def normalize_entry(entry: dict) -> dict:
+    """Normalize a trade journal record for consistent multi-chain & terminal_bridge.py consumption."""
+    out = dict(entry)
+    ts = _num(out.get("ts"))
+    out["ts"] = ts if ts is not None else time.time()
+    if out.get("chain") is not None:
+        out["chain"] = str(out["chain"]).strip().lower()
+    dep = _num(out.get("depositUsd"))
+    pnl_usd = _num(out.get("pnlUsd"))
+    pnl_pct = _num(out.get("pnlPct"))
+    held_h = _num(out.get("heldHours"))
+    if pnl_pct is None and pnl_usd is not None and dep is not None and dep > 0:
+        pnl_pct = round(pnl_usd / dep * 100.0, 2)
+    elif pnl_usd is None and pnl_pct is not None and dep is not None and dep > 0:
+        pnl_usd = round(dep * pnl_pct / 100.0, 2)
+    if dep is not None or "depositUsd" in out:
+        out["depositUsd"] = round(dep, 2) if dep is not None else None
+    if pnl_usd is not None or "pnlUsd" in out:
+        out["pnlUsd"] = round(pnl_usd, 2) if pnl_usd is not None else None
+    if pnl_pct is not None or "pnlPct" in out:
+        out["pnlPct"] = round(pnl_pct, 2) if pnl_pct is not None else None
+    if held_h is not None or "heldHours" in out:
+        out["heldHours"] = round(held_h, 2) if held_h is not None else None
+    return out
 
 
 def _path(data_dir: Path) -> Path:
@@ -15,9 +53,11 @@ def _path(data_dir: Path) -> Path:
 
 def record(data_dir: Path, entry: dict) -> None:
     p = _path(data_dir)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    with open(p, "a") as f:
-        f.write(json.dumps(entry, default=str) + "\n")
+    norm = normalize_entry(entry)
+    with _LOCK:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with open(p, "a", encoding="utf-8") as f:
+            f.write(json.dumps(norm, default=str) + "\n")
 
 
 def load(data_dir: Path, chain: str | None = None) -> list[dict]:

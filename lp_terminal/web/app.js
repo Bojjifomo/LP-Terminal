@@ -615,7 +615,10 @@ async function act(p, url, body, confirmMsg, okText) {
   renderPortfolio();
   let target = p.id;
   try {
-    const s = await trade.call(url, Object.assign({ id: p.id, pool: p.pool, symbol: p.symbol }, body));
+    const s = await trade.call(url, Object.assign({
+      id: p.id, pool: p.pool, symbol: p.symbol,
+      depositUsd: p.depositUsd, pnlUsd: p.pnlUsd, pnlPct: p.pnlPct, heldHours: p.heldHours,
+    }, body));
     if (s.ok) {
       target = s.newId || s.id || p.id;
       const steps = (s.steps || []).filter(x => x.hash).map(x => `${esc(x.step || "tx")} ${txLink(x.hash)}`).join(" · ");
