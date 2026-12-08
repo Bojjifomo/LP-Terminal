@@ -453,7 +453,7 @@ function paintWallet() {
   if (bar) {
     bar.classList.toggle("live", live);
     bar.textContent = live
-      ? "LIVE — tombol mengirim transaksi beneran ke Elysium."
+      ? `LIVE — tombol mengirim transaksi beneran ke ${({ elysium: "Elysium", rh: "Robinhood", solana: "Solana", bnb: "BNB Chain" }[window.__lpChain] || "chain ini")}.`
       : "PRACTICE — tombol cuma simulasi (eth_call). Nggak ada yang dikirim.";
   }
 }
@@ -1112,7 +1112,7 @@ function renderPortfolio() {
     <span>fees unclaimed <b class="pos">${mU(pf.feesUsd)}</b></span>
     <span>PnL <b class="big ${cls(pf.pnlUsd)}">${pf.pnlUsd > 0 ? "+" : ""}${mU(pf.pnlUsd)}</b> <span class="${cls(pnlPct)}">${fmtPct(pnlPct, 2, true)}</span></span>
     <span>deposit <b>${mU(pf.depositUsd)}</b></span>
-    <span>wallet <b>${b.usdc != null ? Number(b.usdc).toFixed(2) : "--"} ${esc(qSym)} · ${b.hype != null ? fmtEth(b.hype) : "--"} ${esc(nSym)}${b.whype ? " · " + Number(b.whype).toFixed(4) + " W" + esc(nSym) : ""}</b></span>
+    <span>wallet <b>${b.usdc != null ? Number(b.usdc).toFixed(2) : "--"} ${esc(qSym)} · ${b.hype != null ? Number(b.hype).toFixed(4) : "--"} ${esc(nSym)}${b.whype ? " · " + Number(b.whype).toFixed(4) + " W" + esc(nSym) : ""}</b></span>
     <span><button class="btn mini" id="autoCfg" title="Batas auto, rule yang nyala, dan log">⚙ Auto</button> <button class="btn mini ${g.paused ? "danger" : ""}" id="autoPause" title="Jeda / lanjutkan semua rule auto">${g.paused ? "▶ lanjutkan auto" : `⏸ jeda auto (${armed} nyala)`}</button></span>
     <span class="muted">dicek ${new Date(pf.t * 1000).toLocaleTimeString()}</span>${warn}`;
   renderRiskRadar(pf);

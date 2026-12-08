@@ -861,6 +861,103 @@ def _save_bnb_v4_ids(wallet: str, ids: list[str], replace: bool = False) -> None
         pass
 
 
+def _bnb_meta_path() -> Path:
+    return DATA / "bnb" / "positions_meta.json"
+
+
+def _load_bnb_meta() -> dict:
+    p = _bnb_meta_path()
+    if not p.exists():
+        return {}
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def _save_bnb_meta(meta: dict) -> None:
+    p = _bnb_meta_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        p.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _record_bnb_open(ids: list[str], total_deposit_usd: float | None, kind: str | None = None) -> None:
+    clean = [str(x) for x in (ids or []) if str(x).isdigit()]
+    if not clean:
+        return
+    meta = _load_bnb_meta()
+    now = time.time()
+    n = len(clean)
+    per = (float(total_deposit_usd) / n) if (total_deposit_usd and total_deposit_usd > 0) else None
+    for tid in clean:
+        entry = meta.get(tid) or {}
+        entry.setdefault("openedAt", now)
+        if per is not None:
+            entry["depositUsd"] = round(per, 4)
+        if kind:
+            entry["kind"] = kind
+        meta[tid] = entry
+    _save_bnb_meta(meta)
+
+
+def _enrich_bnb_portfolio(res: dict) -> dict:
+    rows = res.get("rows") or []
+    if not rows:
+        return res
+    meta = _load_bnb_meta()
+    now = time.time()
+    dirty = False
+    tot_val = 0.0
+    tot_fees = 0.0
+    tot_dep = 0.0
+    tot_pnl = 0.0
+    for r in rows:
+        pos_list = r.get("positions") or []
+        dep_sum = 0.0
+        earliest = None
+        kind_override = None
+        for p in pos_list:
+            tid = str(p.get("tokenId") or "")
+            if not tid:
+                continue
+            m = meta.get(tid)
+            if m is None:
+                m = {"openedAt": now, "depositUsd": float(p.get("valueUsd") or 0.0), "kind": r.get("kind")}
+                meta[tid] = m
+                dirty = True
+            dep_sum += float(m.get("depositUsd") or p.get("valueUsd") or 0.0)
+            oa = float(m.get("openedAt") or now)
+            earliest = oa if earliest is None else min(earliest, oa)
+            if m.get("kind") == "ask":
+                kind_override = "ask"
+        val = float(r.get("valueUsd") or 0.0)
+        fees = float(r.get("feesUsd") or 0.0)
+        dep = round(dep_sum, 2) if dep_sum > 0 else val
+        pnl = round(val + fees - dep, 2)
+        pnl_pct = round((pnl / dep) * 100.0, 2) if dep > 0 else 0.0
+        r["depositUsd"] = dep
+        r["pnlUsd"] = pnl
+        r["pnlPct"] = pnl_pct
+        r["heldHours"] = round(max(0.0, (now - (earliest or now)) / 3600.0), 2)
+        if kind_override:
+            r["kind"] = kind_override
+        tot_val += val
+        tot_fees += fees
+        tot_dep += dep
+        tot_pnl += pnl
+    if dirty:
+        _save_bnb_meta(meta)
+    res["valueUsd"] = round(tot_val, 2)
+    res["netUsd"] = round(tot_val, 2)
+    res["feesUsd"] = round(tot_fees, 2)
+    res["depositUsd"] = round(tot_dep, 2)
+    res["pnlUsd"] = round(tot_pnl, 2)
+    return res
+
+
 def bnb_portfolio(wallet: str, cfg: dict) -> dict | None:
     """Real on-chain PancakeSwap V3, Uniswap V3 & Uniswap V4 portfolio on BNB Smart Chain (56)."""
     if _offline() or not wallet:
@@ -874,6 +971,7 @@ def bnb_portfolio(wallet: str, cfg: dict) -> dict | None:
         return None
     if isinstance(res.get("v4TokenIds"), list):
         _save_bnb_v4_ids(wallet, res["v4TokenIds"], replace=True)
+    _enrich_bnb_portfolio(res)
     res.setdefault("t", time.time())
     return res
 
@@ -1153,24 +1251,30 @@ def execute_bnb(action: str, body: dict, wallet: str, cfg: dict, on_step=None) -
                     break
         return pool, ids
 
-    def _track_v4(res: dict) -> dict:
-        if res.get("ok") and not res.get("dryRun") and res.get("dex") == "Uniswap v4" and res.get("positions") and owner:
-            _save_bnb_v4_ids(owner, [str(x) for x in res["positions"]], replace=False)
+    def _track_v4(res: dict, dep_usd: float | None = None, kind: str | None = None) -> dict:
+        if res.get("ok") and not res.get("dryRun") and res.get("positions"):
+            pos_ids = [str(x) for x in res["positions"]]
+            if res.get("dex") == "Uniswap v4" and owner:
+                _save_bnb_v4_ids(owner, pos_ids, replace=False)
+            d_val = res.get("depositUsd") if res.get("depositUsd") is not None else dep_usd
+            _record_bnb_open(pos_ids, float(d_val) if d_val else None, kind=kind)
         return res
 
     if action == "open":
         pos = cfg["position"]
-        args = ["--action", "open", "--pool", str(body["pool"]), "--usd", str(float(body["usd"])),
+        usd_val = float(body["usd"])
+        args = ["--action", "open", "--pool", str(body["pool"]), "--usd", str(usd_val),
                 "--slices", str(int(body.get("slices") or pos["ladderSlices"])),
                 "--top", str(float(body.get("top") if body.get("top") is not None else pos["rangeTopPct"])),
                 "--bottom", str(abs(float(body.get("bottom") or pos["rangeBottomPct"])))]
-        return _track_v4(_run_bnb_node(args + extra, timeout=600, on_step=on_step))
+        return _track_v4(_run_bnb_node(args + extra, timeout=600, on_step=on_step), dep_usd=usd_val, kind="ladder")
 
     if action == "tight-open":
-        args = ["--action", "tight-open", "--pool", str(body["pool"]), "--usd", str(float(body["usd"])),
+        usd_val = float(body["usd"])
+        args = ["--action", "tight-open", "--pool", str(body["pool"]), "--usd", str(usd_val),
                 "--width", str(float(body.get("widthPct") or 2)),
                 "--slippage-bps", str(int(body.get("slippageBps") or 100))]
-        return _track_v4(_run_bnb_node(args + extra, timeout=600, on_step=on_step))
+        return _track_v4(_run_bnb_node(args + extra, timeout=600, on_step=on_step), dep_usd=usd_val, kind="tight")
 
     if action in ("close", "claim", "closeswap", "reenter"):
         pool, ids = _resolve_ids()
@@ -1178,7 +1282,10 @@ def execute_bnb(action: str, body: dict, wallet: str, cfg: dict, on_step=None) -
             return {"ok": False, "error": "posisi BNB tidak ketemu (refresh portfolio dulu)"}
         args = ["--action", action, "--pool", pool, "--ids", ",".join(ids),
                 "--slippage", str(float(body.get("slippage") or cfg["trade"].get("slippagePct", 1)))]
-        return _run_bnb_node(args + extra, timeout=600, on_step=on_step)
+        res = _run_bnb_node(args + extra, timeout=600, on_step=on_step)
+        if action == "reenter":
+            return _track_v4(res, kind="ladder")
+        return res
 
     if action == "flip":
         pool, ids = _resolve_ids()
@@ -1186,7 +1293,7 @@ def execute_bnb(action: str, body: dict, wallet: str, cfg: dict, on_step=None) -
             return {"ok": False, "error": "posisi BNB tidak ketemu (refresh portfolio dulu)"}
         to = str(body.get("to") or "ask")
         args = ["--action", "flip", "--pool", pool, "--ids", ",".join(ids), "--to", to]
-        return _track_v4(_run_bnb_node(args + extra, timeout=600, on_step=on_step))
+        return _track_v4(_run_bnb_node(args + extra, timeout=600, on_step=on_step), kind="ask" if to == "ask" else "ladder")
 
     if action == "swap":
         tok = str(body.get("token") or "").strip()
