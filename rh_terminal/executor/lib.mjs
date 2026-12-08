@@ -195,6 +195,35 @@ export function planLadder(key, currentTick, depositRaw, depositIsC0, { slices, 
   return { slices: out, step, span, topTicks, realEnd: out[out.length - 1].farPct };
 }
 
+// Mirrored Bid-Ask flip planner: copies old slice widths, sorts smallest weight near spot and
+// largest weight furthest away (makin naik makin gede untuk Ask, makin turun makin gede untuk Bid).
+export function planSame(key, currentTick, depositRaw, depositIsC0, olds) {
+  const sp = Math.abs(key.tickSpacing) || 1;
+  const list = olds.map(o => {
+    const sa = sqrtAt(o.tickLower), sb = sqrtAt(o.tickUpper), L = Number(o.liquidity);
+    return { lo: o.tickLower, hi: o.tickUpper, width: Math.max(sp, Math.round((o.tickUpper - o.tickLower) / sp) * sp),
+      weight: depositIsC0 ? L * (1 / sa - 1 / sb) : L * (sb - sa) };
+  }).filter(o => o.width > 0);
+  if (!list.length) throw new Error("no previous range to copy");
+  list.sort((a, b) => a.weight - b.weight);
+  let total = list.reduce((a, o) => a + o.weight, 0);
+  if (!(total > 0)) { list.forEach((o, i) => { o.weight = i + 1; }); total = list.reduce((a, o) => a + o.weight, 0); }
+  let edge = depositIsC0 ? Math.ceil((currentTick + 1) / sp) * sp : Math.floor(currentTick / sp) * sp;
+  const out = [];
+  for (const o of list) {
+    const lo = depositIsC0 ? edge : edge - o.width, hi = depositIsC0 ? edge + o.width : edge;
+    edge = depositIsC0 ? hi : lo;
+    const amount = BigInt(Math.floor(Number(depositRaw) * o.weight / total));
+    if (amount <= 0n) continue;
+    const sa = sqrtAt(lo), sb = sqrtAt(hi);
+    const L = depositIsC0 ? Number(amount) / (1 / sa - 1 / sb) : Number(amount) / (sb - sa);
+    if (!Number.isFinite(L) || L <= 0) continue;
+    out.push({ tickLower: lo, tickUpper: hi, amount, liquidity: BigInt(Math.floor(L * (1 - 1e-9))) });
+  }
+  if (!out.length) throw new Error("deposit too small to re-open");
+  return { slices: out };
+}
+
 // ------------------------------------------------------------------ encoders ----
 const keyTuple = k => [k.currency0, k.currency1, k.fee, k.tickSpacing, k.hooks];
 const enc = (types, vals) => ab.encode(types, vals);

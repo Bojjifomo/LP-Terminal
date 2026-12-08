@@ -425,6 +425,100 @@ async function main() {
     return done({ ok: true, dex: meta.dex.name, pool: meta.pool, ids, txs, swap: swapRes });
   }
 
+  if (action === "flip") {
+    const meta = await poolMeta(a.pool, provider);
+    const ids = String(a.ids || "").split(",").map((x) => x.trim()).filter(Boolean);
+    const to = String(a.to || "ask").toLowerCase();
+    if (!ids.length) throw new Error("--ids diperlukan");
+    if (to !== "ask" && to !== "bid") throw new Error("--to ask atau bid");
+    const npmRead = new ethers.Contract(meta.dex.npm, NPM_ABI, provider);
+    const olds = [];
+    for (const id of ids) {
+      const pos = await npmRead.positions(BigInt(id));
+      const w = Math.max(meta.tickSpacing, Number(pos.tickUpper) - Number(pos.tickLower));
+      const sa = Math.pow(1.0001, Number(pos.tickLower) / 2);
+      const sb = Math.pow(1.0001, Number(pos.tickUpper) / 2);
+      const L = Number(pos.liquidity);
+      const depositIs0 = to === "ask" ? !meta.quoteIs0 : meta.quoteIs0;
+      const weight = depositIs0 ? L * (1 / sa - 1 / sb) : L * (sb - sa);
+      olds.push({ width: w, weight });
+    }
+    // Mirrored Bid-Ask: smallest slice closest to spot, largest slice furthest away (makin naik/turun makin gede)
+    olds.sort((x, y) => x.weight - y.weight);
+    const totalW = olds.reduce((s, o) => s + o.weight, 0) || olds.reduce((s, _, i) => s + (i + 1), 0);
+    const depositIs0 = to === "ask" ? !meta.quoteIs0 : meta.quoteIs0;
+    const depositToken = depositIs0 ? meta.token0 : meta.token1;
+    const sp = meta.tickSpacing;
+    const makeRanges = (curTick) => {
+      let edge = depositIs0 ? alignUp(curTick + 1, sp) : alignDown(curTick, sp);
+      return olds.map((o, i) => {
+        const lo = depositIs0 ? edge : edge - o.width;
+        const hi = depositIs0 ? edge + o.width : edge;
+        edge = depositIs0 ? hi : lo;
+        const share = (o.weight > 0 ? o.weight : i + 1) / totalW;
+        return { slice: i + 1, tickLower: lo, tickUpper: hi, share };
+      });
+    };
+    if (dry) {
+      const ranges = makeRanges(meta.tick);
+      return done({ ok: true, dryRun: true, practice: true, dex: meta.dex.name, pool: meta.pool, to, ranges,
+        note: `Simulasi flip → ${to} (${ranges.length} slice mirrored bid-ask 1:2:...:n) di ${meta.dex.name} lolos` });
+    }
+
+    const npm = new ethers.Contract(meta.dex.npm, NPM_ABI, signer);
+    const deadline = Math.floor(Date.now() / 1000) + 600;
+    const txs = [];
+    const ercDep = new ethers.Contract(depositToken, ERC20_ABI, signer);
+    const balBefore = await ercDep.balanceOf(signer.address);
+    for (const id of ids) {
+      const tid = BigInt(id);
+      const pos = await npm.positions(tid);
+      if (pos.liquidity > 0n) {
+        progress(`Flip: remove liquidity NFT #${id}…`);
+        const txD = await npm.decreaseLiquidity({ tokenId: tid, liquidity: pos.liquidity, amount0Min: 0n, amount1Min: 0n, deadline });
+        await txD.wait();
+        txs.push(txD.hash);
+      }
+      progress(`Flip: collect NFT #${id} (tanpa swap)…`);
+      const txC = await npm.collect({ tokenId: tid, recipient: signer.address, amount0Max: (1n << 128n) - 1n, amount1Max: (1n << 128n) - 1n });
+      await txC.wait();
+      txs.push(txC.hash);
+      try { const txB = await npm.burn(tid); await txB.wait(); } catch {}
+    }
+    const balAfter = await ercDep.balanceOf(signer.address);
+    const received = balAfter > balBefore ? balAfter - balBefore : balAfter;
+    if (received <= 0n) throw new Error(`Close nggak balikin ${to === "ask" ? meta.baseSymbol : meta.quoteSymbol} untuk di-flip`);
+    const alw = await ercDep.allowance(signer.address, meta.dex.npm);
+    if (alw < received) {
+      progress(`Approve ${to === "ask" ? meta.baseSymbol : meta.quoteSymbol} untuk ${meta.dex.name}…`);
+      const txA = await ercDep.approve(meta.dex.npm, ethers.MaxUint256);
+      await txA.wait();
+    }
+    const freshSlot = await readSlot0(meta.pool, provider);
+    const ranges = makeRanges(freshSlot.tick);
+    const minted = [];
+    for (const r of ranges) {
+      const amt = BigInt(Math.floor(Number(received) * r.share));
+      if (amt <= 0n) continue;
+      progress(`Mint flip → ${to} slice ${r.slice}/${ranges.length} di ${meta.dex.name}…`);
+      const txM = await npm.mint({
+        token0: meta.token0, token1: meta.token1, fee: meta.fee,
+        tickLower: r.tickLower, tickUpper: r.tickUpper,
+        amount0Desired: depositIs0 ? amt : 0n,
+        amount1Desired: depositIs0 ? 0n : amt,
+        amount0Min: 0n, amount1Min: 0n, recipient: signer.address, deadline,
+      });
+      const rc = await txM.wait();
+      txs.push(txM.hash);
+      for (const lg of rc.logs || []) {
+        if (lg.address.toLowerCase() === meta.dex.npm && lg.topics?.[0] === ethers.id("Transfer(address,address,uint256)") && lg.topics.length === 4) {
+          minted.push(BigInt(lg.topics[3]).toString());
+        }
+      }
+    }
+    return done({ ok: true, dex: meta.dex.name, pool: meta.pool, to, positions: minted, txs, ranges });
+  }
+
   if (action === "swap") {
     const tok = String(a.token || "").toLowerCase();
     if (!ethers.isAddress(tok)) throw new Error("--token tidak valid");

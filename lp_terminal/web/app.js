@@ -676,10 +676,14 @@ function flipBtn(p, dis) {
 }
 const flipPos = p => {
   const to = flipTo(p);
-  return act(p, "/api/trade/flip", {},
+  const isSol = window.__lpChain === "solana";
+  const descAsk = isSol
+    ? `3) Dibuka lagi full ${p.symbol} di ATAS harga sekarang pakai natural Meteora BidAsk (range bin sama seperti sebelumnya)`
+    : `3) Dibuka lagi full ${p.symbol} di ATAS harga sekarang (${shapeWord(p)}, bobot terbalik Bid-Ask: makin naik makin gede 1:2:...:n)`;
+  return act(p, "/api/trade/flip", { to },
     to === "ask"
-      ? `FLIP → ASK ${posName(p)}\n1) Close (fee ikut)\n2) ${p.symbol} yang keluar TIDAK dijual\n3) Dibuka lagi bentuk yang sama (${shapeWord(p)}), ${p.symbol} saja, tepat di ATAS harga sekarang\n\nTokennya kejual jadi ${p.quoteSymbol} kalau harga balik naik. Kalau harga terus turun, lu tetap pegang token. Lanjut?`
-      : `FLIP → BID ${posName(p)}\n1) Close (fee ikut)\n2) ${p.quoteSymbol} yang keluar dibuka lagi bentuk yang sama, tepat di BAWAH harga sekarang\n\nLanjut?`,
+      ? `FLIP → ASK ${posName(p)}\n1) Close (fee ikut)\n2) ${p.symbol} yang keluar TIDAK dijual\n${descAsk}\n\nTokennya kejual jadi ${p.quoteSymbol} bertahap saat harga balik naik. Lanjut?`
+      : `FLIP → BID ${posName(p)}\n1) Close (fee ikut)\n2) ${p.quoteSymbol} yang keluar dibuka lagi di BAWAH harga sekarang (${isSol ? "natural Meteora BidAsk, range sama" : "mirrored Bid-Ask 1:2:...:n, makin turun makin gede"})\n\nLanjut?`,
     s => s.notReady ? "belum ketembus on-chain, nggak dikirim" : s.dryRun ? `Close lolos; flip → ${to} baru jalan kalau live.` : `flip → ${to} selesai`);
 };
 

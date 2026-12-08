@@ -327,6 +327,16 @@ def execute_rh(action: str, body: dict, wallet: str, cfg: dict) -> dict:
         res["practice"] = prac
         return res
 
+    if action == "flip":
+        row = _find_rh_row()
+        ids = _ids_of(row)
+        if not ids:
+            return {"ok": False, "error": "posisi RH tidak ketemu (refresh portfolio dulu)"}
+        to = str(body.get("to") or ("bid" if (row or {}).get("kind") == "ask" else "ask"))
+        res = r_node.run("reenter.mjs", ["--ids", ",".join(ids), "--flip", to] + extra, timeout=900)
+        res["practice"] = prac
+        return res
+
     if action == "cleanup":
         lst = eng.cleanup_list(w)
         args = ["--tokens", json.dumps(lst), "--minusd", str(float(body.get("minusd") or 1)),
@@ -613,6 +623,13 @@ def execute_solana(action: str, body: dict, wallet: str, cfg: dict) -> dict:
                      "--bottom", str(abs(float(body.get("bottom") or pos["rangeBottomPct"]))),
                      "--top", str(float(body.get("top") or 0)), "--strategy", str(body.get("strategy") or "spot")]
         return d_node.run("reenter.mjs", args, timeout=1500)
+
+    if action == "flip":
+        pool, pos_ids = _resolve_positions()
+        if not pool or not pos_ids:
+            return {"ok": False, "error": "posisi Solana tidak ketemu (refresh portfolio dulu)"}
+        to = str(body.get("to") or "ask")
+        return d_node.run("flip_bidask.mjs", ["--pool", pool, "--positions", ",".join(pos_ids), "--to", to], timeout=900)
 
     if action == "swap":
         mint = str(body.get("mint") or body.get("token") or "").strip()
@@ -1029,6 +1046,14 @@ def execute_bnb(action: str, body: dict, wallet: str, cfg: dict, on_step=None) -
             return {"ok": False, "error": "posisi BNB tidak ketemu (refresh portfolio dulu)"}
         args = ["--action", action, "--pool", pool, "--ids", ",".join(ids),
                 "--slippage", str(float(body.get("slippage") or cfg["trade"].get("slippagePct", 1)))]
+        return _run_bnb_node(args + extra, timeout=600, on_step=on_step)
+
+    if action == "flip":
+        pool, ids = _resolve_ids()
+        if not pool or not ids:
+            return {"ok": False, "error": "posisi BNB tidak ketemu (refresh portfolio dulu)"}
+        to = str(body.get("to") or "ask")
+        args = ["--action", "flip", "--pool", pool, "--ids", ",".join(ids), "--to", to]
         return _run_bnb_node(args + extra, timeout=600, on_step=on_step)
 
     if action == "swap":
