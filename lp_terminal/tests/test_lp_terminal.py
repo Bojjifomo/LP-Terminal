@@ -297,6 +297,39 @@ class TestWebServer(unittest.TestCase):
         self.assertEqual(len(hits), 1)
         self.assertEqual(hits[0]["pool"], "PoolSol1234567890")
 
+    def test_rh_flip_ask_pnl_and_alerts_fix(self):
+        from unittest.mock import patch
+        from lp_terminal import engines
+        with tempfile.TemporaryDirectory() as td:
+            with patch.object(engines, "DATA", Path(td)):
+                # Simulate freshly flipped MRV Ask position where single_sided_quote gave $1772.56 instead of $943.96
+                raw_pf = {
+                    "rows": [{
+                        "pool": "0xmrv", "symbol": "MRV", "state": "below", "heldHours": 0.1,
+                        "amountQuote": 0.0, "amountToken": 12000.0,
+                        "valueUsd": 943.96, "feesUsd": 0.0, "depositUsd": 1772.56,
+                        "pnlUsd": -828.60, "pnlPct": -46.75,
+                        "positions": [{"tokenId": 4453694}, {"tokenId": 4453695}, {"tokenId": 4453696}],
+                        "events": [
+                            {"kind": "alert", "rule": "pnl", "msg": "PnL -46.7%"},
+                            {"kind": "alert", "rule": "converted", "msg": "lewat bawah"},
+                        ],
+                    }],
+                    "balances": {"usdg": 4090.0, "eth": 0.0006},
+                }
+                norm = engines.normalize_rh_portfolio(raw_pf)
+                row = norm["rows"][0]
+                self.assertEqual(row["kind"], "ask")
+                self.assertAlmostEqual(row["depositUsd"], 943.96, places=2)
+                self.assertAlmostEqual(row["pnlUsd"], 0.0, places=2)
+                self.assertAlmostEqual(row["pnlPct"], 0.0, places=2)
+                self.assertEqual(row["events"], [])
+                # Subsequent refresh when price rises (+$100 value + $15 fees) computes real PnL = +$115
+                raw_pf["rows"][0].update(valueUsd=1043.96, feesUsd=15.0, heldHours=2.5)
+                norm2 = engines.normalize_rh_portfolio(raw_pf)
+                self.assertAlmostEqual(norm2["rows"][0]["pnlUsd"], 115.0, places=2)
+                self.assertAlmostEqual(norm2["pnlUsd"], 115.0, places=2)
+
 
 if __name__ == "__main__":
     unittest.main()

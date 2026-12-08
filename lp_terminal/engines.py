@@ -75,8 +75,42 @@ def ensure_rh():
         return r_web
 
 
+def _rh_flips_path() -> Path:
+    return DATA / "rh" / "flips.json"
+
+
+def _load_rh_flips() -> dict:
+    p = _rh_flips_path()
+    if p.is_file():
+        try:
+            d = json.loads(p.read_text())
+            if isinstance(d, dict):
+                return d
+        except Exception:
+            pass
+    return {}
+
+
+def _save_rh_flips(flips: dict) -> None:
+    p = _rh_flips_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(flips, indent=2))
+
+
+def record_rh_flip(positions: list[str], kind: str, deposit_usd: float | None) -> None:
+    if not positions:
+        return
+    flips = _load_rh_flips()
+    entry = {"kind": kind, "depositUsd": round(float(deposit_usd), 2) if deposit_usd else None, "t": time.time()}
+    for pid in positions:
+        flips[str(pid)] = entry
+    _save_rh_flips(flips)
+
+
 def normalize_rh_portfolio(pf: dict) -> dict:
-    """Ensure RH portfolio rows have the same field shape as Elysium's full app.js (including id/positions/balances)."""
+    """Ensure RH portfolio rows match Elysium's full app.js shape and fix post-flip Ask deposit/PnL."""
+    flips = _load_rh_flips()
+    flips_dirty = False
     rows = []
     for r in pf.get("rows") or []:
         row = dict(r)
@@ -89,12 +123,56 @@ def normalize_rh_portfolio(pf: dict) -> dict:
         row.setdefault("ofPool", 1)
         row.setdefault("nth", 1)
         row.setdefault("quoteSymbol", "USDG")
+
+        pos_ids = [str(p.get("tokenId")) for p in row["positions"] if p.get("tokenId")]
+        meta = next((flips[pid] for pid in pos_ids if pid in flips), None)
+        # Auto-detect freshly flipped Ask position (token-only minted below range) if not yet recorded
+        val = float(row.get("valueUsd") or 0)
+        dep = float(row.get("depositUsd") or 0)
+        held_h = row.get("heldHours")
+        if (meta is None and pos_ids and row.get("state") == "below"
+                and float(row.get("amountQuote") or 0) == 0 and float(row.get("amountToken") or 0) > 0
+                and held_h is not None and float(held_h) < 1.0 and val > 0 and dep > val * 1.25):
+            meta = {"kind": "ask", "depositUsd": round(val, 2), "t": time.time()}
+            for pid in pos_ids:
+                flips[pid] = meta
+            flips_dirty = True
+
+        if meta:
+            row["kind"] = meta.get("kind") or row.get("kind")
+            if meta.get("depositUsd"):
+                new_dep = float(meta["depositUsd"])
+                fees = float(row.get("feesUsd") or 0)
+                pnl = round(val + fees - new_dep, 2)
+                row["depositUsd"] = round(new_dep, 2)
+                row["pnlUsd"] = pnl
+                row["pnlPct"] = round(pnl / new_dep * 100, 2) if new_dep else 0.0
+            if row.get("kind") == "ask":
+                # Strip false "below range / converted" and stale PnL alerts for Ask positions
+                evs = [e for e in (row.get("events") or []) if e.get("rule") not in ("converted", "bottomThird", "pnl")]
+                if row.get("pnlPct") is not None and row["pnlPct"] <= -10:
+                    evs.append({"kind": "alert", "rule": "pnl", "msg": f"PnL {row['pnlPct']:+.1f}% ≤ -10%"})
+                row["events"] = evs
         rows.append(row)
+
+    if flips_dirty:
+        _save_rh_flips(flips)
+
     b = dict(pf.get("balances") or {})
     b.setdefault("usdc", b.get("usdg"))
     b.setdefault("hype", b.get("eth"))
     b.setdefault("whype", b.get("weth") or 0)
-    return {**pf, "rows": rows, "balances": b}
+    tot_val = round(sum(float(r.get("valueUsd") or 0) for r in rows), 2)
+    tot_fees = round(sum(float(r.get("feesUsd") or 0) for r in rows), 2)
+    tot_dep = round(sum(float(r.get("depositUsd") or 0) for r in rows), 2)
+    tot_pnl = round(sum(float(r.get("pnlUsd") or 0) for r in rows), 2)
+    return {
+        **pf, "rows": rows, "balances": b,
+        "valueUsd": tot_val if rows else pf.get("valueUsd"),
+        "feesUsd": tot_fees if rows else pf.get("feesUsd"),
+        "depositUsd": tot_dep if rows else pf.get("depositUsd"),
+        "pnlUsd": tot_pnl if rows else pf.get("pnlUsd"),
+    }
 
 
 def ladder_plan(chain_id: str, body: dict, cfg: dict) -> dict:
@@ -335,6 +413,10 @@ def execute_rh(action: str, body: dict, wallet: str, cfg: dict) -> dict:
         to = str(body.get("to") or ("bid" if (row or {}).get("kind") == "ask" else "ask"))
         res = r_node.run("reenter.mjs", ["--ids", ",".join(ids), "--flip", to] + extra, timeout=900)
         res["practice"] = prac
+        if res.get("ok") and not res.get("dryRun") and res.get("positions"):
+            dep_usd = (row or {}).get("valueUsd")
+            kind = "ask" if to == "ask" else "ladder"
+            record_rh_flip([str(x) for x in res["positions"]], kind, dep_usd)
         return res
 
     if action == "cleanup":
