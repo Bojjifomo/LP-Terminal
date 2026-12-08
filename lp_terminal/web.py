@@ -145,6 +145,10 @@ def _fetch_pools_live(cid: str, cfg: dict, force: bool = True) -> dict:
         out = engines.solana_pools(cfg, force=force)
         if out is not None:
             return out
+    elif cid == "bnb":
+        out = engines.bnb_pools(cfg, force=force)
+        if out is not None:
+            return out
     data = ADAPTERS[cid].pools(cfg, force=force)
     rows = data.get("rows") or []
     return {

@@ -734,42 +734,250 @@ def bnb_portfolio(wallet: str, cfg: dict) -> dict | None:
     return res
 
 
+_BSC_USDT = "0x55d398326f99059ff775485246999027b3197955"
+_BSC_V3_DEXES = {"pancakeswap-v3-bsc": "v3", "uniswap-bsc": "v3"}
+
+
+def _parse_gt_bsc_pool(item: dict, now: float) -> dict | None:
+    """Parse a GeckoTerminal BSC pool object into a unified LP-Terminal row (PancakeSwap V3 / Uniswap V3 USDT only)."""
+    rel = item.get("relationships") or {}
+    dex_id = ((rel.get("dex") or {}).get("data") or {}).get("id") or ""
+    if dex_id not in _BSC_V3_DEXES:
+        return None
+    base_id = (((rel.get("base_token") or {}).get("data") or {}).get("id") or "").lower().replace("bsc_", "")
+    quote_id = (((rel.get("quote_token") or {}).get("data") or {}).get("id") or "").lower().replace("bsc_", "")
+    if _BSC_USDT not in (base_id, quote_id):
+        return None
+    a = item.get("attributes") or {}
+    addr = (a.get("address") or "").lower()
+    if not addr:
+        return None
+    name = str(a.get("name") or "")
+    # e.g. "TOKEN / USDT 0.25%" or "USDT / TOKEN 1%"
+    import re
+    fee_m = re.search(r"(\d+(?:\.\d+)?)%", name)
+    lp_fee_pct = float(fee_m.group(1)) if fee_m else 0.25
+    clean_name = re.sub(r"\s+\d+(?:\.\d+)?%$", "", name).strip()
+    parts = [x.strip() for x in clean_name.split("/")]
+    sym_b, sym_q = (parts[0], parts[1]) if len(parts) >= 2 else (clean_name or "?", "USDT")
+    if base_id == _BSC_USDT:
+        token_addr, sym = quote_id, sym_q
+        price_usd = float(a.get("quote_token_price_usd") or 0) or None
+    else:
+        token_addr, sym = base_id, sym_b
+        price_usd = float(a.get("base_token_price_usd") or 0) or None
+    if sym.upper() in ("USDT", "USDC", "BUSD", "FDUSD", "USD1"):
+        return None
+
+    tvl = float(a.get("reserve_in_usd") or 0) or None
+    vol_raw = a.get("volume_usd") or {}
+    v5, v1, v6, v24 = (float(vol_raw.get(k) or 0) for k in ("m5", "h1", "h6", "h24"))
+    f5, f1, f6, f24 = (v * lp_fee_pct / 100.0 for v in (v5, v1, v6, v24))
+    fee_pct_day = {
+        "5m": (f5 / tvl * 100 * 288) if tvl else None,
+        "1h": (f1 / tvl * 100 * 24) if tvl else None,
+        "6h": (f6 / tvl * 100 * 4) if tvl else None,
+        "24h": (f24 / tvl * 100) if tvl else None,
+    }
+    chg_raw = a.get("price_change_percentage") or {}
+    chg = {k: (float(chg_raw[k2]) if chg_raw.get(k2) not in (None, "") else None)
+           for k, k2 in (("5m", "m5"), ("1h", "h1"), ("6h", "h6"), ("24h", "h24"))}
+    tx_raw = a.get("transactions") or {}
+    t1 = tx_raw.get("h1") or {}
+    t24 = tx_raw.get("h24") or {}
+    swaps_1h = int(t1.get("buys") or 0) + int(t1.get("sells") or 0)
+    mcap = float(a.get("market_cap_usd") or a.get("fdv_usd") or 0) or None
+    age_h = None
+    created = a.get("pool_created_at")
+    if created:
+        try:
+            from datetime import datetime
+            ts = datetime.fromisoformat(created.replace("Z", "+00:00")).timestamp()
+            age_h = max(0.0, (now - ts) / 3600.0)
+        except Exception:
+            pass
+    dex_tag = "pcs-v3" if dex_id == "pancakeswap-v3-bsc" else "uni-v3"
+    return {
+        "chain": "bnb",
+        "pool": addr,
+        "token": token_addr,
+        "quote": _BSC_USDT,
+        "symbol": sym,
+        "quoteSymbol": "USDT",
+        "dex": dex_tag,
+        "lpFeePct": lp_fee_pct,
+        "tvlUsd": tvl,
+        "mcapUsd": mcap,
+        "volMcap24h": (v24 / mcap) if (v24 and mcap) else None,
+        "feePace24h": fee_pct_day["24h"],
+        "priceUsd": price_usd,
+        "vol": {"5m": v5, "1h": v1, "6h": v6, "24h": v24},
+        "fees": {"5m": f5, "1h": f1, "6h": f6, "24h": f24},
+        "feePctDay": fee_pct_day,
+        "swaps": {"1h": swaps_1h},
+        "chg": chg,
+        "txns": {
+            "1h": {"buys": int(t1.get("buys") or 0), "sells": int(t1.get("sells") or 0)},
+            "24h": {"buys": int(t24.get("buys") or 0), "sells": int(t24.get("sells") or 0)},
+        },
+        "ageHours": age_h,
+        "url": f"https://dexscreener.com/bsc/{addr}",
+    }
+
+
+def _ds_bsc_boost_rows(now: float) -> list[dict]:
+    """Fetch trending/boosted BSC shitcoins from DexScreener and return their V3 USDT pools."""
+    from .adapters.base import http_json
+    mints: list[str] = []
+    seen_m: set[str] = set()
+    for ep in ("https://api.dexscreener.com/token-boosts/top/v1", "https://api.dexscreener.com/token-profiles/latest/v1"):
+        try:
+            arr = http_json(ep, timeout=10)
+            for item in (arr if isinstance(arr, list) else []):
+                if str(item.get("chainId") or "").lower() == "bsc":
+                    addr = str(item.get("tokenAddress") or "").lower()
+                    if addr.startswith("0x") and len(addr) == 42 and addr not in seen_m:
+                        seen_m.add(addr)
+                        mints.append(addr)
+        except Exception:
+            continue
+    out: list[dict] = []
+    for i in range(0, min(len(mints), 60), 30):
+        batch = ",".join(mints[i:i + 30])
+        try:
+            pairs = http_json(f"https://api.dexscreener.com/tokens/v1/bsc/{batch}", timeout=12)
+        except Exception:
+            continue
+        for p in (pairs if isinstance(pairs, list) else []):
+            labels = [str(x).lower() for x in (p.get("labels") or [])]
+            if not any("v3" in x for x in labels):
+                continue
+            bt, qt = p.get("baseToken") or {}, p.get("quoteToken") or {}
+            baddr, qaddr = (bt.get("address") or "").lower(), (qt.get("address") or "").lower()
+            if _BSC_USDT not in (baddr, qaddr):
+                continue
+            if baddr == _BSC_USDT:
+                bt, qt = qt, bt
+            addr = (p.get("pairAddress") or "").lower()
+            if not addr:
+                continue
+            tvl = float((p.get("liquidity") or {}).get("usd") or 0) or None
+            vol = p.get("volume") or {}
+            v5, v1, v6, v24 = (float(vol.get(k) or 0) for k in ("m5", "h1", "h6", "h24"))
+            lp_fee_pct = 0.25
+            for lb in labels:
+                if lb.endswith("%"):
+                    try:
+                        lp_fee_pct = float(lb[:-1])
+                    except ValueError:
+                        pass
+            f5, f1, f6, f24 = (v * lp_fee_pct / 100.0 for v in (v5, v1, v6, v24))
+            mcap = float(p.get("marketCap") or p.get("fdv") or 0) or None
+            age_h = ((now * 1000 - float(p["pairCreatedAt"])) / 3_600_000) if p.get("pairCreatedAt") else None
+            tx = p.get("txns") or {}
+            t1 = tx.get("h1") or {}
+            chg = p.get("priceChange") or {}
+            out.append({
+                "chain": "bnb", "pool": addr, "token": (bt.get("address") or "").lower(), "quote": _BSC_USDT,
+                "symbol": bt.get("symbol") or "?", "quoteSymbol": "USDT",
+                "dex": "pcs-v3" if "pancake" in str(p.get("dexId") or "").lower() else "uni-v3",
+                "lpFeePct": lp_fee_pct, "tvlUsd": tvl, "mcapUsd": mcap,
+                "volMcap24h": (v24 / mcap) if (v24 and mcap) else None,
+                "feePace24h": (f24 / tvl * 100) if tvl else None,
+                "priceUsd": float(p.get("priceUsd") or 0) or None,
+                "vol": {"5m": v5, "1h": v1, "6h": v6, "24h": v24},
+                "fees": {"5m": f5, "1h": f1, "6h": f6, "24h": f24},
+                "feePctDay": {"5m": (f5 / tvl * 100 * 288) if tvl else None, "1h": (f1 / tvl * 100 * 24) if tvl else None,
+                              "6h": (f6 / tvl * 100 * 4) if tvl else None, "24h": (f24 / tvl * 100) if tvl else None},
+                "swaps": {"1h": int(t1.get("buys") or 0) + int(t1.get("sells") or 0)},
+                "chg": {"5m": chg.get("m5"), "1h": chg.get("h1"), "6h": chg.get("h6"), "24h": chg.get("h24")},
+                "txns": {"1h": t1, "24h": tx.get("h24") or {}},
+                "ageHours": age_h, "url": p.get("url") or f"https://dexscreener.com/bsc/{addr}",
+            })
+    return out
+
+
+def bnb_pools(cfg: dict, force: bool = False) -> dict | None:
+    """Full BSC V3 USDT shitcoin scanner: GeckoTerminal (PancakeSwap V3 + Uni V3 + Trending + New + USDT pools) + DexScreener Boosts."""
+    if _offline():
+        return None
+    import concurrent.futures
+    from .adapters.base import http_json, mark_clones, rank_ping
+    from .core import filters as core_filters
+
+    now = time.time()
+    size_usd = core_filters.planned_size_usd(cfg)
+    gt_base = "https://api.geckoterminal.com/api/v2/networks/bsc"
+    gt_urls = [
+        f"{gt_base}/dexes/pancakeswap-v3-bsc/pools?page=1&sort=h24_volume_usd_desc",
+        f"{gt_base}/dexes/pancakeswap-v3-bsc/pools?page=2&sort=h24_volume_usd_desc",
+        f"{gt_base}/dexes/pancakeswap-v3-bsc/pools?page=3&sort=h24_volume_usd_desc",
+        f"{gt_base}/dexes/uniswap-bsc/pools?page=1&sort=h24_volume_usd_desc",
+        f"{gt_base}/dexes/uniswap-bsc/pools?page=2&sort=h24_volume_usd_desc",
+        f"{gt_base}/trending_pools?page=1",
+        f"{gt_base}/trending_pools?page=2",
+        f"{gt_base}/new_pools?page=1",
+        f"{gt_base}/tokens/{_BSC_USDT}/pools?page=1&sort=h24_volume_usd_desc",
+        f"{gt_base}/tokens/{_BSC_USDT}/pools?page=2&sort=h24_volume_usd_desc",
+    ]
+
+    def _fetch_gt(u: str) -> list[dict]:
+        try:
+            j = http_json(u, timeout=12)
+            return j.get("data") if isinstance(j, dict) else []
+        except Exception:
+            return []
+
+    by_pool: dict[str, dict] = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
+        gt_futs = [ex.submit(_fetch_gt, u) for u in gt_urls]
+        ds_fut = ex.submit(_ds_bsc_boost_rows, now)
+        for f in gt_futs:
+            for item in f.result():
+                row = _parse_gt_bsc_pool(item, now)
+                if row and row["pool"] not in by_pool:
+                    by_pool[row["pool"]] = row
+        for row in ds_fut.result():
+            if row["pool"] not in by_pool:
+                by_pool[row["pool"]] = row
+
+    rows = list(by_pool.values())
+    mark_clones(rows)
+    for r in rows:
+        r["verdict"] = core_filters.evaluate(r, cfg, now, size_usd=size_usd)
+    ping_rows = rank_ping(rows, cfg)
+    rows.sort(key=lambda r: ((r.get("feePctDay") or {}).get("1h") or -1), reverse=True)
+    return {
+        "chain": "bnb",
+        "t": now,
+        "rows": rows[: int(cfg.get("scan", {}).get("maxPools") or 200)],
+        "ping": [{"pool": r["pool"], "symbol": r["symbol"], "rank": r["pingRank"]} for r in ping_rows],
+        "pingCfg": cfg["ping"],
+        "sizeUsd": size_usd,
+        "maxPositionUsd": core_filters.max_position_usd(cfg),
+        "ethUsd": None,
+        "index": {"pools": len(rows), "coverageHours": 24.0, "swaps": sum(int((r.get("swaps") or {}).get("1h") or 0) for r in rows)},
+    }
+
+
 def bnb_search(term: str, cached_rows: list[dict], cfg: dict) -> list[dict]:
-    """Fast BNB Chain search: instant in-memory filter + on-demand DexScreener BSC lookup for 0x addresses."""
+    """Fast BNB Chain search: instant in-memory filter + on-demand GeckoTerminal/DexScreener V3 USDT lookup."""
     t_low = term.lower()
     hit = [r for r in cached_rows if not t_low or t_low in f"{r.get('symbol')} {r.get('token')} {r.get('pool')}".lower()]
-    if term and term.startswith("0x") and len(term) == 42 and not _offline():
+    if term and not _offline() and (len(hit) < 3 or (term.startswith("0x") and len(term) == 42)):
         try:
+            import urllib.parse
             from .adapters.base import http_json
-            arr = http_json(f"https://api.dexscreener.com/token-pairs/v1/bsc/{term}", timeout=12)
+            now = time.time()
             seen = {r.get("pool") for r in hit}
-            for p in (arr if isinstance(arr, list) else []):
-                labels = [str(x).lower() for x in (p.get("labels") or [])]
-                if not any("v3" in x for x in labels):
-                    continue
-                addr = (p.get("pairAddress") or "").lower()
-                if not addr or addr in seen:
-                    continue
-                bt, qt = p.get("baseToken") or {}, p.get("quoteToken") or {}
-                tvl = float((p.get("liquidity") or {}).get("usd") or 0) or None
-                vol = p.get("volume") or {}
-                v1, v24 = float(vol.get("h1") or 0), float(vol.get("h24") or 0)
-                f1, f24 = v1 * 0.0025, v24 * 0.0025
-                hit.append({
-                    "chain": "bnb", "pool": addr, "token": (bt.get("address") or "").lower(),
-                    "quote": (qt.get("address") or "").lower(), "symbol": bt.get("symbol") or "?",
-                    "quoteSymbol": (qt.get("symbol") or "USDT").upper(), "dex": "v3", "lpFeePct": 0.25,
-                    "tvlUsd": tvl, "mcapUsd": float(p.get("marketCap") or p.get("fdv") or 0) or None,
-                    "priceUsd": float(p.get("priceUsd") or 0) or None,
-                    "vol": {"5m": float(vol.get("m5") or 0), "1h": v1, "6h": float(vol.get("h6") or 0), "24h": v24},
-                    "fees": {"5m": 0, "1h": f1, "6h": 0, "24h": f24},
-                    "feePctDay": {"5m": None, "1h": (f1 / tvl * 100 * 24) if tvl else None, "6h": None, "24h": (f24 / tvl * 100) if tvl else None},
-                    "chg": {"5m": (p.get("priceChange") or {}).get("m5"), "1h": (p.get("priceChange") or {}).get("h1"),
-                            "6h": (p.get("priceChange") or {}).get("h6"), "24h": (p.get("priceChange") or {}).get("h24")},
-                    "verdict": {"level": "OPEN", "score": 0, "reasons": [], "info": []},
-                    "url": p.get("url") or f"https://dexscreener.com/bsc/{addr}",
-                })
-                seen.add(addr)
+            gt_url = f"https://api.geckoterminal.com/api/v2/search/pools?query={urllib.parse.quote(term)}&network=bsc&page=1"
+            j = http_json(gt_url, timeout=10)
+            for item in (j.get("data") if isinstance(j, dict) else []):
+                row = _parse_gt_bsc_pool(item, now)
+                if row and row["pool"] not in seen:
+                    row["verdict"] = {"level": "OPEN", "score": 0, "reasons": [], "info": []}
+                    hit.append(row)
+                    seen.add(row["pool"])
         except Exception:
             pass
     return hit[:50]

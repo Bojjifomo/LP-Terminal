@@ -6,7 +6,7 @@
     elysium: { native: "HYPE", unitBtn: "H HYPE", quotes: ["USDC", "HYPE"], tight: true },
     rh: { native: "ETH", unitBtn: "Ξ ETH", quotes: ["USDG", "ETH"], tight: true },
     solana: { native: "SOL", unitBtn: "◎ SOL", quotes: ["USDC", "SOL"], tight: false },
-    bnb: { native: "BNB", unitBtn: "◈ BNB", quotes: ["USDT", "USDC", "BNB"], tight: true },
+    bnb: { native: "BNB", unitBtn: "◈ BNB", quotes: ["USDT"], tight: true },
   };
   let chain = "elysium";
   try {
