@@ -415,7 +415,12 @@ async function main() {
     }
     let swapRes = null;
     if (action === "closeswap" || action === "reenter") {
-      const baseBal = await new ethers.Contract(meta.base, ERC20_ABI, provider).balanceOf(signer.address);
+      const baseC = new ethers.Contract(meta.base, ERC20_ABI, provider);
+      let baseBal = await baseC.balanceOf(signer.address);
+      for (let i = 0; i < 6 && baseBal === 0n; i++) {
+        await new Promise((r) => setTimeout(r, 1500));
+        baseBal = await baseC.balanceOf(signer.address);
+      }
       if (baseBal > 0n) {
         progress(`Swap sisa ${meta.baseSymbol} → ${meta.quoteSymbol} via KyberSwap BSC…`);
         swapRes = await kyberSwap(meta.base, meta.quote, baseBal, Number(a.slippage || 1), signer, false);

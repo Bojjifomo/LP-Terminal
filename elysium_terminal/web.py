@@ -492,7 +492,10 @@ def do_exit(row: dict, wallet: str, cfg: dict, auto_: bool = False) -> dict:
     res = run_trade("reenter.mjs", args, wallet, 900, pool=row["pool"], kind="closeswap", auto_=auto_,
                     symbol=row.get("symbol"), title=f"Close + swap {row.get('symbol')}")
     if not res.get("ok") and queue_leftover(res, row):
-        res.update(ok=True, note=f"closed; token belum kejual, dicoba lagi tiap cek (maks {SELL_TRIES}x)")
+        if auto_:
+            res.update(ok=True, note=f"closed; token belum kejual, dicoba lagi tiap cek (maks {SELL_TRIES}x)")
+        else:
+            res["note"] = f"closed; swap gagal ({res.get('saleError') or 'coba Swap manual'}) — masuk antrean auto-retry"
     _journal(row, res, "closeswap", auto_)
     return res
 

@@ -92,6 +92,13 @@ try {
     out.steps.push({ step: "swap", skipped: "flip: token nggak dijual" });
   } else if (tokOut > 0n) {
     const toUsdc = !a.reopen && String(a.to || "usdc").toLowerCase() !== "quote";
+    // Wait briefly so lagging RPC nodes see the newly withdrawn token balance before swap simulation
+    const pr = signer.provider;
+    for (let i = 0; i < 6; i++) {
+      const b = await balanceOf(pr, token, owner).catch(() => 0n);
+      if (b >= tokOut) break;
+      await new Promise(r => setTimeout(r, 1500));
+    }
     progress(toUsdc ? "jual token langsung ke USDC (KyberSwap / rute terbaik)" : "jual token yang keluar ke quote");
     // A sale that fails (pool too thin, price moved) does not stop the re-open, as in RH / DLMM:
     // the token stays in the wallet as a leftover the server retries and Cleanup can sell.

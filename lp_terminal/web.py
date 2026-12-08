@@ -428,6 +428,10 @@ def _chain_auto_loop(chain_id: str) -> None:
 
             auto.run_once(store, pf.get("rows") or [], bool(pf.get("partial")), time.time(), _exec,
                           say=lambda txt: notify.send(f"[{ad.meta['short']}] {txt}"))
+            if chain_id == "elysium":
+                eng = engines.ensure_elysium()
+                if eng is not None and hasattr(eng, "retry_leftovers"):
+                    eng.retry_leftovers(w, cfg)
         except Exception as exc:
             print(f"[auto:{chain_id}] {exc}", file=sys.stderr, flush=True)
 

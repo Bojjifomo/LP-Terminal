@@ -71,6 +71,7 @@ try {
     out.steps.push({ step: "swap", skipped: "flip: token nggak dijual" });
   } else if (tokOut > 0n) {
     try {
+      await waitForBalance(signer.provider, token, owner, tokOut);
       const s = await sellToken({ signer, owner, pool: poolId, key, amount: tokOut, maxLossPct: Number(a.maxloss || 5) });
       out.steps.push({ step: "swap", hash: s.hash, received: s.received, sold: s.sold, left: s.left, note: s.note });
       quoteBack += s.received || 0n;
