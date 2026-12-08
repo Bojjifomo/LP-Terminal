@@ -107,6 +107,9 @@ async function readSlot0(poolAddr, provider) {
 }
 
 async function poolMeta(poolAddr, provider) {
+  if (/^0x[0-9a-fA-F]{64}$/.test(String(poolAddr || ""))) {
+    throw new Error("Pool ini adalah Uniswap v4 BSC (32-byte ID) — eksekusi BNB saat ini mendukung PancakeSwap v3 (pcs-v3) & Uniswap v3 (uni-v3)");
+  }
   const p = new ethers.Contract(poolAddr, POOL_ABI, provider);
   const [factory, token0, token1, fee, tickSpacing, slot] = await Promise.all([
     p.factory(), p.token0(), p.token1(), p.fee(), p.tickSpacing(), readSlot0(poolAddr, provider),
@@ -168,14 +171,17 @@ function buildLadderSlices(meta, usd, slices, topPct, bottomPct, bnbUsd) {
       if (tickUpper <= tickLower) tickUpper = tickLower + sp;
     }
     const share = (i + 1) / totalW;
+    const qAmt = Number((totalQuote * share).toFixed(6));
     out.push({
       slice: i + 1, tickLower, tickUpper,
       pctTop: Number(pHi.toFixed(2)), pctBottom: Number(pLo.toFixed(2)),
-      quoteAmount: Number((totalQuote * share).toFixed(6)),
+      nearPct: Math.abs(Number(pHi.toFixed(2))), farPct: Math.abs(Number(pLo.toFixed(2))),
+      quoteAmount: qAmt, amount: qAmt,
       usd: Number((usd * share).toFixed(2)),
     });
   }
-  return { totalQuote: Number(totalQuote.toFixed(6)), quoteUsd, slices: out };
+  const tot = Number(totalQuote.toFixed(6));
+  return { total: tot, totalQuote: tot, quoteUsd, quoteSymbol: meta.quoteSymbol, realEnd: absBot, slices: out };
 }
 
 async function fetchBnbUsd() {

@@ -201,7 +201,8 @@ class EvmAdapter(BaseAdapter):
             nat_hex = _rpc_call(self.meta, "eth_getBalance", [wallet, "latest"])
             native = int(nat_hex, 16) / 1e18
             quote_raw = _erc20_balance(self.meta, c["usdc"], wallet)
-            quote = quote_raw / 1e6
+            q_dec = _erc20_decimals(self.meta, c["usdc"])
+            quote = quote_raw / (10 ** q_dec)
             return {
                 "ok": True, "wallet": wallet, "native": round(native, 6), "quote": round(quote, 4),
                 "nativeSymbol": self.meta["nativeSymbol"], "quoteSymbol": self.meta["defaultQuote"],
