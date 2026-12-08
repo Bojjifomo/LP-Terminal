@@ -330,6 +330,25 @@ class TestWebServer(unittest.TestCase):
                 self.assertAlmostEqual(norm2["rows"][0]["pnlUsd"], 115.0, places=2)
                 self.assertAlmostEqual(norm2["pnlUsd"], 115.0, places=2)
 
+    def test_universal_depth_all_chains(self):
+        from lp_terminal import engines
+        # Tick-based (RH / BNB)
+        d_rh = engines.depth_from_row({
+            "tick": -20000,
+            "positions": [
+                {"tokenId": 1, "tickLower": -22000, "tickUpper": -21000, "liquidity": "3000"},
+                {"tokenId": 2, "tickLower": -21000, "tickUpper": -20000, "liquidity": "1000"},
+            ],
+        })
+        self.assertTrue(d_rh["ok"])
+        self.assertEqual(len(d_rh["segments"]), 2)
+        self.assertEqual(len(d_rh["ranges"]), 2)
+        # Price-based (Solana DLMM)
+        d_sol = engines.depth_from_row({"price": 0.15, "rangeMin": 0.10, "rangeMax": 0.20, "valueUsd": 500})
+        self.assertTrue(d_sol["ok"])
+        self.assertEqual(len(d_sol["segments"]), 1)
+        self.assertTrue(d_sol["lo"] < d_sol["tick"] < d_sol["hi"])
+
 
 if __name__ == "__main__":
     unittest.main()

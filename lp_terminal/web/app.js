@@ -75,7 +75,7 @@ const cls = v => v == null ? "muted" : v > 0 ? "pos" : v < 0 ? "neg" : "muted";
 const age = h => h == null ? "--" : h < 1 ? Math.round(h * 60) + "m" : h < 48 ? h.toFixed(1) + "h" : (h / 24).toFixed(1) + "d";
 const short = a => a ? a.slice(0, 6) + "…" + a.slice(-4) : "";
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const EXPLORER = "https://elysium.kinetiq.xyz/explorer";
+const EXPLORER = ({ elysium: "https://elysium.kinetiq.xyz/explorer", rh: "https://explorer.robinhoodchain.com", solana: "https://solscan.io", bnb: "https://bscscan.com" })[window.__lpChain] || "https://elysium.kinetiq.xyz/explorer";
 const txLink = h => h ? `<a href="${EXPLORER}/tx/${h}" target="_blank" rel="noopener">${h.slice(0, 10)}… ↗</a>` : "";
 const qchip = r => `<span class="qchip ${esc(r.quoteSymbol)}">${esc(r.quoteSymbol)}</span>${r.dex ? `<span class="dex">${esc(r.dex === "v4" ? "v4" : r.venue === "elysiumswap" ? "ES" : "uni")}</span>` : ""}`;
 const HRS = { "5m": 1 / 12, "1h": 1, "6h": 6, "24h": 24 };
@@ -348,7 +348,7 @@ function renderDetail(r, keepChart) {
       <span class="muted">fee ${r.lpFeePct}%${r.dynamicFee ? " (dinamis)" : ""} · spacing ${r.tickSpacing}</span>
       <span class="addr" title="copy CA token" data-copy="${r.token}">CA ${short(r.token)} ⧉</span>
       <span class="spacer"></span>
-      <a href="https://dexscreener.com/elysium/${r.pool}" target="_blank" rel="noopener">dex ↗</a>
+      <a href="https://dexscreener.com/${({elysium:'elysium',rh:'robinhood',solana:'solana',bnb:'bsc'}[window.__lpChain]||'elysium')}/${r.pool}" target="_blank" rel="noopener">dex ↗</a>
       <a href="${EXPLORER}/token/${r.token}" target="_blank" rel="noopener">explorer ↗</a></div>
     <div class="stats">
       <div><label class="muted">harga</label><b>${mU(r.priceUsd)}</b><span class="${cls(r.chg["1h"])}">${fmtPct(r.chg["1h"], 1, true)} 1j</span></div>
@@ -419,8 +419,8 @@ const trade = {
   ready() { return !!(this.info && this.info.enabled && (this.info.local || this.info.pin)); },
   why() {
     const t = this.info || {};
-    if (!t.enabled) return t.error ? `Key error: ${t.error}` : "Read-only: isi ELYSIUM_PRIVATE_KEY di elysium_terminal/.env";
-    if (!t.local && !t.pin) return "Trading cuma dari Mac yang jalanin server (atau set ELYSIUM_WEB_PIN buat dari HP)";
+    if (!t.enabled) return t.error ? `Key error: ${t.error}` : `Read-only: isi private key ${(window.__lpChain || "elysium").toUpperCase()} di LP-Terminal/.env`;
+    if (!t.local && !t.pin) return "Trading cuma dari Mac yang jalanin server (atau set LP_WEB_PIN di .env buat dari HP)";
     return "";
   },
   async call(url, body) {
@@ -513,7 +513,7 @@ function openZap(r, size) {
     <div id="zLadder" class="muted">Plan ladder…</div>
     <div class="acts">
       <button class="btn go" id="zOpen" ${trade.ready() ? "" : "disabled"} title="${esc(trade.why())}">${trade.ready() ? (practice() ? "🧪 Simulasi ladder" : "⚡ Buka ladder") : "🔒 " + esc(trade.why())}</button>
-      <a class="btn" href="https://dexscreener.com/elysium/${r.pool}" target="_blank" rel="noopener">DexScreener ↗</a>
+      <a class="btn" href="https://dexscreener.com/${({elysium:'elysium',rh:'robinhood',solana:'solana',bnb:'bsc'}[window.__lpChain]||'elysium')}/${r.pool}" target="_blank" rel="noopener">DexScreener ↗</a>
       <button class="btn" id="zSkip">Log: skip</button>
       <span class="spacer"></span><button class="btn" id="zClose">Tutup</button>
     </div><div class="res" id="zMsg">${exec ? `⚠ Executor: ${esc(exec)}` : ""}</div>`;
@@ -1152,7 +1152,7 @@ function renderPortfolio() {
       <div class="lc2"><span><small>nilai</small>${mU(p.valueUsd)}</span><span><small>fee</small>${mU(p.feesUsd)}</span><span><small>deposit</small>${dep}</span><span><small>mcap</small>${mU(p.mcapUsd)}</span></div>
       ${rangeStrip(p)}${depthBox(p)}<div class="lc3">${status}</div><div class="lbtns">${btns}</div>${res}${autoCell(p)}</div>`);
     return `<tr class="${busy ? "busy" : ""}"><td><span class="sym">${head}</span><span class="sub">${sub}</span></td><td class="r">${pnl}</td><td>${rangeStrip(p)}</td><td>${status}</td>
-      <td>${btns}${res}${autoCell(p)}<a href="https://dexscreener.com/elysium/${p.pool}" target="_blank" rel="noopener">dex ↗</a></td></tr>
+      <td>${btns}${res}${autoCell(p)}<a href="https://dexscreener.com/${({elysium:'elysium',rh:'robinhood',solana:'solana',bnb:'bsc'}[window.__lpChain]||'elysium')}/${p.pool}" target="_blank" rel="noopener">dex ↗</a></td></tr>
       ${state.depthOpen[p.id] ? `<tr class="depthrow"><td colspan="5">${depthBox(p)}</td></tr>` : ""}`;
   }).join("");
   $("#pfCards").innerHTML = cards.join("");

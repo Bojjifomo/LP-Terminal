@@ -1154,6 +1154,119 @@ def execute_bnb(action: str, body: dict, wallet: str, cfg: dict, on_step=None) -
     return {"ok": False, "error": f"aksi BNB '{action}' belum didukung"}
 
 
+_SERIES_CACHE: dict[str, dict] = {}
+
+
+def depth_from_row(row: dict) -> dict:
+    """Build exact depthChart() segments payload from a portfolio position row (works for RH, BNB, Solana)."""
+    import math
+    now = time.time()
+    positions = row.get("positions") or []
+    ranges: list[list[int]] = []
+    raw_segs: list[tuple[int, int, float]] = []
+    cur_tick = row.get("tick")
+
+    if cur_tick is not None:
+        cur_tick = int(cur_tick)
+        for p in positions:
+            lo = p.get("tickLower") if p.get("tickLower") is not None else row.get("tickLower")
+            hi = p.get("tickUpper") if p.get("tickUpper") is not None else row.get("tickUpper")
+            if lo is None or hi is None or int(hi) <= int(lo):
+                continue
+            lo_i, hi_i = int(lo), int(hi)
+            L = float(p.get("liquidity") or 1)
+            if L <= 0:
+                L = 1.0
+            ranges.append([lo_i, hi_i])
+            raw_segs.append((lo_i, hi_i, L))
+    elif row.get("rangeMin") and row.get("rangeMax") and row.get("price"):
+        # Price-based (Solana Meteora DLMM): map prices to log-1.0001 tick space
+        to_t = lambda px: int(round(math.log(max(float(px), 1e-18)) / math.log(1.0001)))
+        cur_tick = to_t(row["price"])
+        lo_i, hi_i = sorted((to_t(row["rangeMin"]), to_t(row["rangeMax"])))
+        if hi_i <= lo_i:
+            hi_i = lo_i + 100
+        ranges.append([lo_i, hi_i])
+        raw_segs.append((lo_i, hi_i, max(1.0, float(row.get("valueUsd") or 100))))
+
+    if not raw_segs or cur_tick is None:
+        return {"ok": False, "error": "range posisi belum tersedia untuk depth chart", "t": now}
+
+    # Merge into disjoint tick segments with summed liquidity L
+    pts = sorted({t for a, b, _ in raw_segs for t in (a, b)})
+    segments = []
+    mine_active = 0.0
+    for i in range(len(pts) - 1):
+        a, b = pts[i], pts[i + 1]
+        if b <= a:
+            continue
+        L_sum = sum(L for sa, sb, L in raw_segs if sa <= a and sb >= b)
+        if L_sum > 0:
+            segments.append({"a": a, "b": b, "L": L_sum})
+            if a <= cur_tick < b:
+                mine_active += L_sum
+
+    lo_all = min([cur_tick] + [r[0] for r in ranges])
+    hi_all = max([cur_tick] + [r[1] for r in ranges])
+    pad = max(200, int((hi_all - lo_all) * 0.15))
+    return {
+        "ok": True,
+        "t": now,
+        "lo": lo_all - pad,
+        "hi": hi_all + pad,
+        "tick": cur_tick,
+        "segments": segments,
+        "ranges": ranges,
+        "mine": mine_active,
+        "sharePct": None,
+        "clipped": False,
+    }
+
+
+def depth_for(chain_id: str, wallet: str, gid: str, get_pf_fn) -> dict:
+    """Return liquidity depth chart payload for ANY chain (Elysium, RH, BNB, Solana)."""
+    if chain_id == "elysium":
+        eng = ensure_elysium()
+        if eng is not None:
+            return eng.depth_of(wallet, gid)
+    pf = get_pf_fn(chain_id, wallet, force=False) if callable(get_pf_fn) else {}
+    row = next((r for r in (pf.get("rows") or []) if r.get("id") == gid), None)
+    if row is None:
+        return {"ok": False, "error": "posisi tidak ketemu di portfolio", "t": time.time()}
+    return depth_from_row(row)
+
+
+def series_for(chain_id: str, pool: str) -> dict:
+    """Return 5m price+volume sparkChart points [{t, px, vol}] for ALL 4 chains."""
+    pid = (pool or "").strip()
+    if chain_id == "elysium":
+        eng = ensure_elysium()
+        if eng and eng.STATE.get("ix"):
+            return {"pool": pid.lower(), "points": eng.STATE["ix"].series(pid.lower())}
+    elif chain_id == "rh":
+        eng = ensure_rh()
+        if eng and eng.STATE.get("ix") and hasattr(eng.STATE["ix"], "series"):
+            return {"pool": pid.lower(), "points": eng.STATE["ix"].series(pid.lower())}
+    elif chain_id in ("bnb", "solana") and pid and not _offline():
+        ckey = f"{chain_id}:{pid}"
+        hit = _SERIES_CACHE.get(ckey)
+        if hit and time.time() - hit["t"] < 120:
+            return hit["data"]
+        net = "bsc" if chain_id == "bnb" else "solana"
+        try:
+            from .adapters.base import http_json
+            url = f"https://api.geckoterminal.com/api/v2/networks/{net}/pools/{pid}/ohlcv/minute?aggregate=5&limit=72"
+            j = http_json(url, timeout=10)
+            ohlcv = (((j or {}).get("data") or {}).get("attributes") or {}).get("ohlcv_list") or []
+            pts = [{"t": int(c[0]), "px": float(c[4]), "vol": float(c[5])} for c in reversed(ohlcv) if len(c) >= 6]
+            data = {"pool": pid, "points": pts}
+            _SERIES_CACHE[ckey] = {"t": time.time(), "data": data}
+            return data
+        except Exception:
+            pass
+    return {"pool": pid, "points": []}
+
+
 def start_background_boot() -> None:
     """Warm up Elysium, RH, and Solana engines in background threads so server startup is instant."""
     if _offline():

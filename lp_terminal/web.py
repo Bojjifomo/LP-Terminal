@@ -556,8 +556,10 @@ class Handler(BaseHTTPRequestHandler):
                         return self._json(eng._tight_view(q.get("width"), q.get("target")))
                 ad = ADAPTERS[ch]
                 if not isinstance(ad, EvmAdapter):
-                    return self._json({"ok": False, "error": "Tight range hanya untuk EVM (Elysium / RH)"}, 400)
-                tv = ad.tight_view(load_chain_config(ch), float(q.get("width") or 2), float(q.get("target") or 5))
+                    return self._json({"ok": False, "error": "Tight range hanya untuk EVM (Elysium / RH / BNB)"}, 400)
+                cfg = load_chain_config(ch)
+                ad._pools_cache = {"t": time.time(), "data": get_pools(ch, False)}
+                tv = ad.tight_view(cfg, float(q.get("width") or 2), float(q.get("target") or 5))
                 tv.update(auto=STORES[ch].view(), log=STORES[ch].log_tail(12), autoCheckSec=60, practice=practice_mode())
                 return self._json(tv)
             if u.path == "/api/auto":
@@ -565,22 +567,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({**st.view(), "chain": ch, "log": st.log_tail(25), "autoCheckSec": 60,
                                    "practice": practice_mode(), "tpChoices": list(TP_CHOICES)})
             if u.path == "/api/series":
-                pid = (q.get("pool") or "").lower()
-                if ch == "elysium":
-                    eng = engines.ensure_elysium()
-                    if eng and eng.STATE.get("ix"):
-                        return self._json({"pool": pid, "points": eng.STATE["ix"].series(pid)})
-                elif ch == "rh":
-                    eng = engines.ensure_rh()
-                    if eng and eng.STATE.get("ix") and hasattr(eng.STATE["ix"], "series"):
-                        return self._json({"pool": pid, "points": eng.STATE["ix"].series(pid)})
-                return self._json({"pool": pid, "points": []})
+                return self._json(engines.series_for(ch, q.get("pool") or ""))
             if u.path == "/api/depth":
-                if ch == "elysium":
-                    eng = engines.ensure_elysium()
-                    if eng is not None:
-                        return self._json(eng.depth_of((q.get("wallet") or "").strip(), q.get("id") or ""))
-                return self._json({"ok": True, "bins": [], "t": time.time()})
+                w = (q.get("wallet") or ADAPTERS[ch].wallet_from_env() or "").strip()
+                return self._json(engines.depth_for(ch, w, q.get("id") or "", get_portfolio))
             if u.path == "/api/lptape":
                 if ch == "elysium":
                     eng = engines.ensure_elysium()
