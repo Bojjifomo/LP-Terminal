@@ -1,0 +1,512 @@
+/* ==========================================================================
+   LP TERMINAL — "OBSIDIAN PRO" DESIGN SYSTEM (v12)
+   Layered charcoal surfaces · Hybrid Inter + JetBrains Mono (tabular-nums)
+   Color-coded tactile bordered actions · Per-chain accent identity
+   ========================================================================== */
+
+:root {
+  --bg: #080b10;
+  --surface-1: #0c1018;
+  --surface-2: #111722;
+  --surface-3: #17202e;
+  --panel: #0e131c;
+  --row: #101621;
+  --rowh: #172131;
+  --line: #212c3f;
+  --line-strong: #334560;
+  --text: #edf2f7;
+  --muted: #8b9bb4;
+  --faint: #5c6c84;
+
+  --green: #34d399;
+  --red: #f87171;
+  --yellow: #fbbf24;
+  --blue: #38bdf8;
+  --purple: #a78bfa;
+  --orange: #fb923c;
+  --accent: #a3e635;
+  --accent-glow: rgba(163, 230, 53, 0.16);
+
+  --sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+/* Per-chain signature accents so you never misclick the wrong chain */
+html[data-chain="elysium"] { --accent: #a3e635; --accent-glow: rgba(163, 230, 53, 0.16); }
+html[data-chain="rh"]      { --accent: #38bdf8; --accent-glow: rgba(56, 189, 248, 0.16); }
+html[data-chain="solana"]  { --accent: #a78bfa; --accent-glow: rgba(167, 139, 250, 0.18); }
+
+html, body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 13px;
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Tabular monospace strictly for numeric data, prices, tables, inputs */
+td, .stat b, .tnums, .daxis, .swquote, .rtable td, input[type="number"], .mono {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Top Header & Chain Identity ---------- */
+.top {
+  background: linear-gradient(180deg, #0d121b 0%, #0a0e15 100%);
+  border-top: 2px solid var(--accent);
+  border-bottom: 1px solid var(--line);
+  padding: 9px 14px;
+  gap: 8px;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.35);
+}
+
+.brand {
+  font-family: var(--sans);
+  font-weight: 700;
+  font-size: 13.5px;
+  letter-spacing: 0.06em;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.brand b { color: var(--accent); }
+
+/* Chain switcher pill group */
+.seg.chains {
+  background: #090d14;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  padding: 2px;
+  gap: 3px;
+}
+.seg.chains button {
+  border: 1px solid transparent;
+  border-radius: 7px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  transition: all 0.14s ease;
+}
+.seg.chains button:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.05);
+  border-color: var(--line-strong);
+}
+.seg.chains button.on {
+  background: var(--accent-glow);
+  border-color: var(--accent);
+  color: var(--text);
+  box-shadow: 0 0 12px var(--accent-glow);
+}
+.c-ely { background: #a3e635; box-shadow: 0 0 6px rgba(163, 230, 53, 0.7); }
+.c-rh  { background: #38bdf8; box-shadow: 0 0 6px rgba(56, 189, 248, 0.7); }
+.c-sol { background: #a78bfa; box-shadow: 0 0 6px rgba(167, 139, 250, 0.7); }
+
+/* Main Nav Tabs */
+nav { gap: 5px; }
+.tab {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 5px 11px;
+  font-weight: 500;
+  font-size: 12.5px;
+  color: var(--muted);
+  transition: all 0.14s ease;
+}
+.tab:hover {
+  color: var(--text);
+  border-color: var(--line-strong);
+  background: var(--surface-3);
+}
+.tab.on {
+  border-color: var(--accent);
+  background: var(--accent-glow);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.stat {
+  border-left: 1px solid var(--line);
+  padding-left: 10px;
+  font-size: 12px;
+}
+.stat b { color: var(--text); font-weight: 600; font-size: 12.5px; }
+
+/* Header Chips */
+.chip {
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text);
+  transition: all 0.14s ease;
+}
+button.chip:hover {
+  background: var(--surface-3);
+  border-color: var(--accent);
+}
+.chip.live {
+  border-color: rgba(52, 211, 153, 0.45);
+  background: rgba(52, 211, 153, 0.08);
+  color: var(--green);
+}
+.chip.live.stale {
+  border-color: rgba(251, 191, 36, 0.5);
+  background: rgba(251, 191, 36, 0.08);
+  color: var(--yellow);
+}
+.chip.practice {
+  border-color: rgba(251, 191, 36, 0.6);
+  background: rgba(251, 191, 36, 0.12);
+  color: #fde68a;
+  font-weight: 600;
+}
+.chip.practice.live {
+  border-color: rgba(248, 113, 113, 0.65);
+  background: rgba(248, 113, 113, 0.14);
+  color: #fecaca;
+}
+
+/* ---------- Bars, Segmented Controls & Inputs ---------- */
+.bar {
+  background: var(--surface-1);
+  border-bottom: 1px solid var(--line);
+  padding: 9px 14px;
+  gap: 10px;
+}
+.bar .title {
+  font-weight: 700;
+  font-size: 12px;
+  letter-spacing: 0.1em;
+  color: var(--text);
+}
+
+.seg {
+  background: #090d14;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 2px;
+  gap: 2px;
+}
+.seg button {
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 4px 9px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  transition: all 0.12s ease;
+}
+.seg button:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.05);
+}
+.seg button.on {
+  background: rgba(56, 189, 248, 0.15);
+  border-color: rgba(56, 189, 248, 0.65);
+  color: #bae6fd;
+  font-weight: 600;
+}
+
+input#q, #wallet, select, .card input, .tightwrap input, .tightwrap select, .aform input, .aform select {
+  background: #090d14;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  padding: 5px 10px;
+  color: var(--text);
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+input#q:focus, #wallet:focus, select:focus, .card input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-glow);
+}
+.cols summary {
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  padding: 4px 10px;
+  color: var(--text);
+  font-weight: 500;
+}
+.cols summary:hover { border-color: var(--accent); }
+
+/* ==========================================================================
+   COLOR-CODED TACTILE ACTION BUTTONS (Every clickable button has a clear border)
+   ========================================================================== */
+.btn, a.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  background: var(--surface-3);
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  padding: 5px 11px;
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 600;
+  color: #dbe6f5;
+  cursor: pointer;
+  transition: background 0.13s ease, border-color 0.13s ease, transform 0.08s ease, box-shadow 0.13s ease;
+  user-select: none;
+}
+.btn:hover:not(:disabled), a.btn:hover {
+  background: #202c3f;
+  border-color: #5b759c;
+  color: #fff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+}
+.btn:active:not(:disabled), a.btn:active {
+  transform: translateY(1px) scale(0.985);
+}
+.btn:disabled {
+  opacity: 0.36;
+  border-style: dashed;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+/* Primary / Execute / Re-entry / Zap -> Emerald-Lime */
+.btn.go, .btn.primary, button[data-act="reenter"], .zbtn {
+  background: rgba(52, 211, 153, 0.13);
+  border: 1px solid rgba(52, 211, 153, 0.65);
+  color: #6ee7b7;
+}
+.btn.go:hover:not(:disabled), .btn.primary:hover:not(:disabled), button[data-act="reenter"]:hover:not(:disabled), .zbtn:hover:not(:disabled) {
+  background: rgba(52, 211, 153, 0.24);
+  border-color: #34d399;
+  color: #ecfdf5;
+  box-shadow: 0 0 12px rgba(52, 211, 153, 0.25);
+}
+
+/* Claim / Harvest Fee -> Warm Gold */
+button[data-act="claim"] {
+  background: rgba(251, 191, 36, 0.12);
+  border: 1px solid rgba(251, 191, 36, 0.62);
+  color: #fde68a;
+}
+button[data-act="claim"]:hover:not(:disabled) {
+  background: rgba(251, 191, 36, 0.24);
+  border-color: #fbbf24;
+  color: #fffbeb;
+  box-shadow: 0 0 12px rgba(251, 191, 36, 0.22);
+}
+
+/* Close / Danger / Stop / Kill -> Soft Crimson */
+button[data-act="close"], .btn.danger, .btn.kill {
+  background: rgba(248, 113, 113, 0.13);
+  border: 1px solid rgba(248, 113, 113, 0.65);
+  color: #fca5a5;
+}
+button[data-act="close"]:hover:not(:disabled), .btn.danger:hover:not(:disabled), .btn.kill:hover:not(:disabled) {
+  background: rgba(248, 113, 113, 0.25);
+  border-color: #f87171;
+  color: #fef2f2;
+  box-shadow: 0 0 12px rgba(248, 113, 113, 0.24);
+}
+
+/* Close+Swap / Flip / Swap -> Electric Sky / Cyan */
+button[data-act="swap"], button[data-act="flip"], #swapBtn {
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.6);
+  color: #7dd3fc;
+}
+button[data-act="swap"]:hover:not(:disabled), button[data-act="flip"]:hover:not(:disabled), #swapBtn:hover:not(:disabled) {
+  background: rgba(56, 189, 248, 0.23);
+  border-color: #38bdf8;
+  color: #f0f9ff;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.22);
+}
+
+/* Depth / Review / Analytics -> Soft Violet */
+button[data-act="depth"], #reviewBtn {
+  background: rgba(167, 139, 250, 0.12);
+  border: 1px solid rgba(167, 139, 250, 0.55);
+  color: #c4b5fd;
+}
+button[data-act="depth"]:hover:not(:disabled), #reviewBtn:hover:not(:disabled), button[data-act="depth"].on {
+  background: rgba(167, 139, 250, 0.24);
+  border-color: #a78bfa;
+  color: #f5f3ff;
+}
+
+/* Cleanup -> Warm Orange */
+#cleanupBtn {
+  background: rgba(251, 146, 60, 0.12);
+  border: 1px solid rgba(251, 146, 60, 0.6);
+  color: #fdba74;
+}
+#cleanupBtn:hover:not(:disabled) {
+  background: rgba(251, 146, 60, 0.24);
+  border-color: #fb923c;
+  color: #fff7ed;
+}
+
+/* Inline "lainnya" link button given subtle pill border so it's easy to tap */
+.linkbtn {
+  background: rgba(56, 189, 248, 0.08);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  border-radius: 6px;
+  color: #7dd3fc;
+  padding: 2px 7px;
+  font-size: 11.5px;
+  font-weight: 500;
+}
+.linkbtn:hover {
+  background: rgba(56, 189, 248, 0.18);
+  border-color: #38bdf8;
+}
+
+/* ---------- Tables & Rows ---------- */
+th {
+  background: #0a0e15;
+  font-family: var(--sans);
+  font-weight: 600;
+  font-size: 10.5px;
+  letter-spacing: 0.07em;
+  color: #7e90aa;
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--line-strong);
+}
+th.sorted { color: var(--accent); }
+td {
+  padding: 10px 10px;
+  border-bottom: 1px solid #182130;
+}
+tbody tr {
+  background: var(--row);
+  transition: background 0.1s ease;
+}
+tbody tr:nth-child(even) { background: #0e141e; }
+tbody tr:hover { background: var(--rowh); }
+tbody tr.sel {
+  background: #162235;
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+/* ---------- Enhanced Visual Range Bar in Portfolio ---------- */
+.rbar {
+  height: 7px;
+  background: #1b2536;
+  border: 1px solid #2b3a52;
+  border-radius: 99px;
+  overflow: visible;
+}
+.rbar .mk {
+  width: 9px;
+  height: 11px;
+  top: -3px;
+  border-radius: 3px;
+  border: 1px solid #080b10;
+}
+.rbar .mk.in    { background: var(--green);  box-shadow: 0 0 8px rgba(52, 211, 153, 0.8); }
+.rbar .mk.out   { background: var(--yellow); box-shadow: 0 0 8px rgba(251, 191, 36, 0.8); }
+.rbar .mk.below { background: var(--red);    box-shadow: 0 0 8px rgba(248, 113, 113, 0.8); }
+
+/* ---------- Overview Strip, Summary & Radar ---------- */
+.bar.overview {
+  background: linear-gradient(90deg, #0c121d 0%, #101827 100%);
+  border-bottom: 1px solid #22324a;
+  padding: 8px 14px;
+}
+.ov-pill {
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  transition: all 0.14s ease;
+}
+.ov-pill:hover {
+  background: var(--surface-3);
+  border-color: var(--accent);
+}
+.ov-pill.active {
+  border-color: var(--accent);
+  background: var(--accent-glow);
+  box-shadow: 0 0 10px var(--accent-glow);
+}
+
+/* ---------- Right Detail Panel, Cards & Modals ---------- */
+.right {
+  background: var(--panel);
+  border-left: 1px solid var(--line);
+}
+.dsec, .tcard, .tbox {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+/* Critical Mobile & Desktop Z-index layering so Aktivitas NEVER overlaps modals */
+.modal {
+  z-index: 60 !important;
+  background: rgba(4, 7, 12, 0.72);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+.card {
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.65);
+}
+.actpanel {
+  z-index: 25;
+  background: #101622;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+}
+.acth {
+  background: #131b29;
+  border-bottom: 1px solid var(--line);
+}
+.bottomnav {
+  z-index: 20;
+  background: rgba(10, 14, 21, 0.96);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border-top: 1px solid var(--line-strong);
+}
+
+/* ---------- Mobile / iPhone Ergonomics ---------- */
+@media (max-width: 760px) {
+  .btn, a.btn {
+    min-height: 38px;
+    padding: 7px 11px;
+    font-size: 12.5px;
+  }
+  .btn.mini {
+    min-height: 32px;
+    padding: 5px 9px;
+    font-size: 12px;
+  }
+  .card, .card.wide {
+    border-radius: 18px 18px 0 0;
+    border-bottom: 0;
+    padding-top: 14px;
+  }
+  .card::before {
+    content: "";
+    display: block;
+    width: 38px;
+    height: 4px;
+    border-radius: 99px;
+    background: var(--line-strong);
+    margin: 0 auto 10px;
+  }
+  .lbtns {
+    gap: 7px;
+  }
+  .autosels {
+    gap: 6px;
+  }
+}

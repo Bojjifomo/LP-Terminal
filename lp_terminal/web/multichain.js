@@ -13,6 +13,7 @@
     if (VALID.includes(saved)) chain = saved;
   } catch (e) {}
   window.__lpChain = chain;
+  document.documentElement.dataset.chain = chain;
 
   // Attach ?chain=<active> and X-LP-Chain header to every /api/* fetch call
   const origFetch = window.fetch.bind(window);
@@ -29,6 +30,7 @@
   };
 
   function applyChrome() {
+    document.documentElement.dataset.chain = chain;
     const m = META[chain] || META.elysium;
     document.querySelectorAll("#chainSwitch button").forEach(b => {
       b.classList.toggle("on", b.dataset.c === chain);
@@ -55,7 +57,16 @@
 
   document.addEventListener("DOMContentLoaded", applyChrome);
   document.addEventListener("keydown", e => {
+    if (e.key === "Escape") {
+      if (typeof window.closeModal === "function") window.closeModal();
+      return;
+    }
     if (e.target && /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
+    if (e.key === "/") {
+      const q = document.getElementById("q");
+      if (q) { e.preventDefault(); q.focus(); q.select(); }
+      return;
+    }
     if (e.key === "1") switchChain("elysium");
     if (e.key === "2") switchChain("rh");
     if (e.key === "3") switchChain("solana");
