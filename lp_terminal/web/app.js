@@ -467,11 +467,12 @@ async function quoteFunds(r) {
   try { b = await getJson("/api/balances", null, 15000); } catch (e) { return null; }
   if (!b || !b.ok) return null;
   const gas = b.gasReserveHype || 0.01;
+  const isStable = ["USDC", "USDT", "USDG"].includes(r.quoteSymbol);
   let have;
-  if (r.quoteSymbol === "USDC") have = b.usdc;
+  if (isStable) have = b.usdc;
   else if (r.quoteSymbol === "WHYPE") have = (b.whype || 0) + Math.max(0, (b.hype || 0) - gas);   // v3 WHYPE pools take native HYPE too
   else have = Math.max(0, (b.hype || 0) - gas);
-  const px = r.quoteSymbol === "USDC" ? 1 : (r.quoteUsd || ethUsd());
+  const px = isStable ? 1 : (r.quoteUsd || ethUsd());
   return have == null ? null : { have, sym: r.quoteSymbol === "WHYPE" ? "HYPE/WHYPE" : r.quoteSymbol, usd: px ? have * px : null, px };
 }
 const fundsLine = (f, sz) => {
@@ -522,7 +523,7 @@ function openZap(r, size) {
   const draw = () => {
     const sz = parseFloat($("#zSize").value) || 0, bottom = parseFloat($("#zBottom").value) || 60;
     const top = parseFloat($("#zTop").value) || 0, slices = parseInt($("#zSlices").value, 10) || 5;
-    $("#zAlt").textContent = r.quoteSymbol === "USDC" ? "USDC" : (ethUsd() ? `≈ ${fmtEth(sz / ethUsd())} HYPE` : (r.quoteSymbol || ""));
+    $("#zAlt").textContent = ["USDC", "USDT", "USDG"].includes(r.quoteSymbol) ? r.quoteSymbol : (ethUsd() ? `≈ ${fmtEth(sz / ethUsd())} HYPE` : (r.quoteSymbol || ""));
     const sizePct = r.tvlUsd ? sz / r.tvlUsd * 100 : null;
     const gateFails = r.verdict.gatesFailed.map(nice);
     const warn = [];
@@ -552,7 +553,7 @@ function openZap(r, size) {
       <table class="ladder"><tr><th>#</th><th>range (di bawah harga)</th><th class="r">${unit}</th><th></th></tr>
       ${pl.slices.map((s, i) => `<tr><td>${i + 1}</td><td>−${s.nearPct.toFixed(1)}% → −${s.farPct.toFixed(1)}%</td>
         <td class="r">${s.amount.toPrecision(5)}</td><td><span class="lbar" style="width:${Math.round(s.amount / mx * 120)}px"></span></td></tr>`).join("")}</table>
-      <div class="muted">Range nempel ke grid tick pool (spacing ${r.tickSpacing}), jadi angkanya sedikit beda dari yang diminta.</div>`;
+      <div class="muted">Range nempel ke grid tick pool (spacing ${pl.tickSpacing || r.tickSpacing || "?"}), jadi angkanya sedikit beda dari yang diminta.</div>`;
   }
   draw();
   ["#zSize", "#zBottom", "#zTop", "#zSlices"].forEach(s => { $(s).oninput = draw; });

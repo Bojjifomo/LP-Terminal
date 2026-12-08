@@ -147,9 +147,9 @@ CHAINS: dict[str, dict] = {
         },
         "contracts": {
             "rpcs": [
-                "https://bsc-rpc.publicnode.com",
                 "https://bsc-dataseed.bnbchain.org",
                 "https://bsc-dataseed1.defibit.io",
+                "https://bsc-dataseed1.ninicoin.io",
             ],
             "pancakeV3Factory": "0x0BFbCF9fa4f9C56B0F40a671Ad40E0805A091865",
             "pancakeV3Npm": "0x46A15B0b27311cedF172AB29E4f4766fbE7F4364",

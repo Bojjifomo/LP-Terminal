@@ -5,9 +5,10 @@ import { ethers } from "ethers";
 const CHAIN_ID = 56;
 const RPCS = [
   (process.env.BNB_RPC_URL || "").trim(),
-  "https://bsc-rpc.publicnode.com",
   "https://bsc-dataseed.bnbchain.org",
   "https://bsc-dataseed1.defibit.io",
+  "https://bsc-dataseed1.ninicoin.io",
+  "https://bsc-dataseed2.bnbchain.org",
 ].filter(Boolean);
 
 const USDT = "0x55d398326f99059ff775485246999027b3197955";
