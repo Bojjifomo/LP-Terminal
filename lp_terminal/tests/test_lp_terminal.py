@@ -241,6 +241,12 @@ class TestWebServer(unittest.TestCase):
             for act in ("open", "close", "claim", "closeswap", "reenter", "flip", "swap", "cleanup"):
                 res = web.run_trade_action(cid, act, {"id": "p1", "pool": "0x1", "symbol": "ICE", "usd": 100})
                 self.assertTrue(res.get("ok"), f"{cid}:{act} failed: {res}")
+        # Verify live (non-dryRun) trade clears _PF_CACHE cleanly without NameError
+        web._PF_CACHE["elysium:0xabc"] = {"t": 9999999999, "rows": []}
+        with patch.object(engines, "execute_elysium", return_value={"ok": True, "dryRun": False, "tx": "0x1"}):
+            live_res = web.run_trade_action("elysium", "swap", {"token": "0x1", "symbol": "MONTRA"})
+        self.assertTrue(live_res.get("ok"))
+        self.assertNotIn("elysium:0xabc", web._PF_CACHE)
         # Offline ladder_plan returns structured error rather than crashing
         lp_res = engines.ladder_plan("elysium", {"pool": "0x1", "usd": 100}, web.load_chain_config("elysium"))
         self.assertFalse(lp_res.get("ok"))

@@ -373,7 +373,7 @@ def run_trade_action(chain_id: str, action: str, params: dict) -> dict:
         status = "simulated" if res.get("dryRun") else ("done" if res.get("ok") else "failed")
         feed.finish(aid, status, res)
         if res.get("ok") and not res.get("dryRun"):
-            with _PF_LOCK:
+            with _CACHE_LOCK:
                 for k in [k for k in _PF_CACHE if k.startswith(f"{cid}:")]:
                     _PF_CACHE.pop(k, None)
             if action in ("close", "closeswap"):
