@@ -298,6 +298,9 @@ def get_portfolio(chain_id: str, wallet_override: str = "", force: bool = False)
             _PF_CACHE[ckey] = pf
         if w:
             _jsave(DATA / cid / "pf_cache.json", {"wallet": w.lower(), "data": pf})
+    with _CACHE_LOCK:
+        cached_pools = _POOL_CACHE.get(cid)
+    engines.enrich_portfolio_apy(cid, pf, cached_pools)
     return {
         **pf,
         "auto": STORES[cid].view(),

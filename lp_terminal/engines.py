@@ -1424,6 +1424,117 @@ def series_for(chain_id: str, pool: str) -> dict:
     return {"pool": pid, "points": []}
 
 
+_POOL_APY_CACHE: dict[str, dict] = {}
+
+
+def _fetch_single_pool_apy(chain_id: str, pool: str, lp_fee_pct: float | None) -> dict | None:
+    """On-demand live 1h & 24h pool fee%/day lookup when a portfolio position's pool isn't in the cached top scan."""
+    if _offline() or not pool:
+        return None
+    ckey = f"{chain_id}:{pool.lower()}"
+    now = time.time()
+    cached = _POOL_APY_CACHE.get(ckey)
+    if cached and now - cached["t"] < 60:
+        return cached["data"]
+    from .adapters.base import http_json
+    out = None
+    try:
+        if chain_id == "bnb":
+            j = http_json(f"https://api.geckoterminal.com/api/v2/networks/bsc/pools/{pool.lower()}", timeout=8)
+            a = ((j or {}).get("data") or {}).get("attributes") or {}
+            tvl = float(a.get("reserve_in_usd") or 0)
+            vol = a.get("volume_usd") or {}
+            v1, v24 = float(vol.get("h1") or 0), float(vol.get("h24") or 0)
+            fee = float(lp_fee_pct or 0.25)
+            if tvl > 0:
+                out = {
+                    "d1h": (v1 * (fee / 100.0) / tvl) * 100.0 * 24.0,
+                    "d24h": (v24 * (fee / 100.0) / tvl) * 100.0,
+                    "v24": v24,
+                    "tvl": tvl,
+                }
+        elif chain_id == "solana":
+            j = http_json(f"https://dlmm-api.meteora.ag/pair/{pool}", timeout=8)
+            if isinstance(j, dict):
+                tvl = float(j.get("liquidity") or 0)
+                f24 = float(j.get("fees_24h") or 0)
+                v24 = float(j.get("trade_volume_24h") or 0)
+                d24 = (f24 / tvl * 100.0) if tvl > 0 and f24 > 0 else (float(j.get("apr") or 0) or None)
+                d1h = None
+                try:
+                    g = http_json(f"https://api.geckoterminal.com/api/v2/networks/solana/pools/{pool}", timeout=6)
+                    ga = ((g or {}).get("data") or {}).get("attributes") or {}
+                    gtvl = float(ga.get("reserve_in_usd") or tvl or 0)
+                    gv1 = float(((ga.get("volume_usd") or {}).get("h1")) or 0)
+                    fee = float(lp_fee_pct or j.get("base_fee_percentage") or 0.2)
+                    if gtvl > 0 and gv1 > 0:
+                        d1h = (gv1 * (fee / 100.0) / gtvl) * 100.0 * 24.0
+                except Exception:
+                    pass
+                out = {"d1h": d1h, "d24h": d24, "v24": v24, "tvl": tvl}
+        else:
+            ds_chain = {"elysium": "elysium", "rh": "robinhood"}.get(chain_id)
+            if ds_chain:
+                j = http_json(f"https://api.dexscreener.com/latest/dex/pairs/{ds_chain}/{pool.lower()}", timeout=8)
+                pair = ((j or {}).get("pairs") or [None])[0] or (j or {}).get("pair")
+                if isinstance(pair, dict):
+                    tvl = float(((pair.get("liquidity") or {}).get("usd")) or 0)
+                    vol = pair.get("volume") or {}
+                    v1, v24 = float(vol.get("h1") or 0), float(vol.get("h24") or 0)
+                    fee = float(lp_fee_pct or 0.3)
+                    if tvl > 0:
+                        out = {
+                            "d1h": (v1 * (fee / 100.0) / tvl) * 100.0 * 24.0,
+                            "d24h": (v24 * (fee / 100.0) / tvl) * 100.0,
+                            "v24": v24,
+                            "tvl": tvl,
+                        }
+    except Exception:
+        out = None
+    _POOL_APY_CACHE[ckey] = {"t": now, "data": out}
+    return out
+
+
+def enrich_portfolio_apy(chain_id: str, pf: dict, cached_pools: dict | None = None) -> dict:
+    """Attach real-time 24h & 1h pool fee%/day and APY onto every portfolio row across all 4 chains."""
+    rows = pf.get("rows") or []
+    if not rows:
+        return pf
+    by_pool = {
+        str(r.get("pool") or "").lower(): r
+        for r in ((cached_pools or {}).get("rows") or [])
+        if r.get("pool")
+    }
+    for p in rows:
+        pid_raw = str(p.get("pool") or "")
+        pid = pid_raw.lower()
+        if not pid:
+            continue
+        d1h = d24h = v24 = tvl = None
+        hit = by_pool.get(pid)
+        if hit:
+            fpd = hit.get("feePctDay") or {}
+            vol = hit.get("volUsd") or {}
+            d1h = fpd.get("1h")
+            d24h = fpd.get("24h")
+            v24 = vol.get("24h")
+            tvl = hit.get("tvlUsd")
+        if d24h is None:
+            live = _fetch_single_pool_apy(chain_id, pid_raw, p.get("lpFeePct"))
+            if live:
+                if d1h is None:
+                    d1h = live.get("d1h")
+                d24h = live.get("d24h")
+                v24 = v24 if v24 is not None else live.get("v24")
+                tvl = tvl if tvl is not None else live.get("tvl")
+        p["poolFeeDay1h"] = round(float(d1h), 2) if d1h is not None else None
+        p["poolFeeDay24h"] = round(float(d24h), 2) if d24h is not None else None
+        p["poolApy24h"] = round(float(d24h) * 365.0, 1) if d24h is not None else None
+        p["poolVol24h"] = round(float(v24), 2) if v24 is not None else None
+        p["poolTvlUsd"] = round(float(tvl), 2) if tvl is not None else None
+    return pf
+
+
 def start_background_boot() -> None:
     """Warm up Elysium, RH, and Solana engines in background threads so server startup is instant."""
     if _offline():

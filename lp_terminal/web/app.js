@@ -1138,6 +1138,19 @@ function renderPortfolio() {
     const pg = pingOf(p.pool), busy = state.busy[p.id], note = state.note[p.id];
     const head = `${esc(p.symbol)}${p.ofPool > 1 ? `<span class="nth">#${p.nth}</span>` : ""}${qchip(p)}${kindChip(p)}${pg ? `<span class="rank">📡#${pg.rank}</span>` : ""}`;
     const sub = `NFT #${p.positions[0].tokenId}${p.posCount > 1 ? "–" + p.positions[p.posCount - 1].tokenId + " · " + p.inRangeCount + "/" + p.posCount + " in range" : ""} · ${age(p.heldHours)} · fee ${p.lpFeePct}%`;
+    const poolRow = (state.data && state.data.rows || []).find(x => x.pool && p.pool && x.pool.toLowerCase() === p.pool.toLowerCase());
+    const d24 = p.poolFeeDay24h != null ? p.poolFeeDay24h : (poolRow && poolRow.feePctDay ? poolRow.feePctDay["24h"] : null);
+    const d1 = p.poolFeeDay1h != null ? p.poolFeeDay1h : (poolRow && poolRow.feePctDay ? poolRow.feePctDay["1h"] : null);
+    const apy24 = p.poolApy24h != null ? p.poolApy24h : (d24 != null ? d24 * 365 : null);
+    const v24 = p.poolVol24h != null ? p.poolVol24h : (poolRow && poolRow.volUsd ? poolRow.volUsd["24h"] : null);
+    const tvl = p.poolTvlUsd != null ? p.poolTvlUsd : (poolRow ? poolRow.tvlUsd : null);
+    const apyRef = d24 != null ? d24 : d1;
+    const apyCls = apyRef == null ? "muted" : apyRef >= 4 ? "pos" : apyRef >= 1 ? "warn" : "neg";
+    const fmtApy = v => v == null ? "--" : (v >= 1000 ? Math.round(v).toLocaleString() : v.toFixed(0)) + "% APY";
+    const apyTip = `Real-time pool yield · 24h: ${d24 != null ? d24.toFixed(2) + "%/hari (" + fmtApy(apy24) + ")" : "--"} · 1h: ${d1 != null ? d1.toFixed(2) + "%/hari" : "--"}${v24 != null ? " · Vol 24h " + fmtUsd(v24) : ""}${tvl != null ? " · TVL " + fmtUsd(tvl) : ""}`;
+    const apyLine = (d24 != null || d1 != null)
+      ? `<span class="sub" title="${esc(apyTip)}">pool 24h <b class="${apyCls}">${d24 != null ? d24.toFixed(2) + "%/d" : "--"}</b>${apy24 != null ? ` <span class="muted">(${fmtApy(apy24)})</span>` : ""}${d1 != null ? ` · 1h <b class="${d1 >= 4 ? "pos" : d1 >= 1 ? "warn" : "neg"}">${d1.toFixed(2)}%/d</b>` : ""}</span>`
+      : "";
     const dep = `${p.depositEst ? "≈" : ""}${mU(p.depositUsd)}`;
     const pnl = `<span class="big ${cls(p.pnlUsd)}">${p.pnlUsd > 0 ? "+" : ""}${mU(p.pnlUsd)}</span><span class="sub"><span class="${cls(p.pnlPct)}">${fmtPct(p.pnlPct, 2, true)}</span> · ${mAlt(p.pnlUsd)}</span>
       <span class="sub">nilai ${mU(p.valueUsd)} · fee <span class="pos">${mU(p.feesUsd)}</span>${p.claimedUsd ? ` · claimed ${mU(p.claimedUsd)}` : ""} · deposit <span ${p.depositEst ? `title="Posisi ini tidak dibuka dari terminal: deposit dihitung dari likuiditas seolah satu sisi, jadi bisa kegedean."` : ""}>${dep}</span></span>`;
@@ -1148,11 +1161,11 @@ function renderPortfolio() {
       <button class="btn ${state.depthOpen[p.id] ? "on" : ""}" data-act="depth" data-id="${p.id}" title="Liquidity depth pool di sekitar posisi ini">📊 Depth</button>
       <button class="btn go" data-act="reenter" data-id="${p.id}" ${dis} title="Close + jual token ke ${esc(p.quoteSymbol)} + buka lagi range yang sama (${esc(p.quoteSymbol)} saja) di harga sekarang">Re-entry</button>${flipBtn(p, dis)}`;
     const res = busy ? `<div class="res rowres muted">⏳ ${esc(busy)}</div>` : note ? `<div class="res rowres ${note.ok ? "" : "neg"}">${note.html}</div>` : "";
-    cards.push(`<div class="lcard"><div class="lc1"><div><b class="psym">${head}</b><div class="sub">${sub}</div></div>
+    cards.push(`<div class="lcard"><div class="lc1"><div><b class="psym">${head}</b><div class="sub">${sub}</div>${apyLine}</div>
       <div class="r"><div class="pnlbig ${cls(p.pnlUsd)}">${p.pnlUsd > 0 ? "+" : ""}${mU(p.pnlUsd)}</div><div class="sub"><span class="${cls(p.pnlPct)}">${fmtPct(p.pnlPct, 2, true)}</span></div></div></div>
       <div class="lc2"><span><small>nilai</small>${mU(p.valueUsd)}</span><span><small>fee</small>${mU(p.feesUsd)}</span><span><small>deposit</small>${dep}</span><span><small>mcap</small>${mU(p.mcapUsd)}</span></div>
       ${rangeStrip(p)}${depthBox(p)}<div class="lc3">${status}</div><div class="lbtns">${btns}</div>${res}${autoCell(p)}</div>`);
-    return `<tr class="${busy ? "busy" : ""}"><td><span class="sym">${head}</span><span class="sub">${sub}</span></td><td class="r">${pnl}</td><td>${rangeStrip(p)}</td><td>${status}</td>
+    return `<tr class="${busy ? "busy" : ""}"><td><span class="sym">${head}</span><span class="sub">${sub}</span>${apyLine}</td><td class="r">${pnl}</td><td>${rangeStrip(p)}</td><td>${status}</td>
       <td>${btns}${res}${autoCell(p)}<a href="https://dexscreener.com/${({elysium:'elysium',rh:'robinhood',solana:'solana',bnb:'bsc'}[window.__lpChain]||'elysium')}/${p.pool}" target="_blank" rel="noopener">dex ↗</a></td></tr>
       ${state.depthOpen[p.id] ? `<tr class="depthrow"><td colspan="5">${depthBox(p)}</td></tr>` : ""}`;
   }).join("");
