@@ -1,11 +1,12 @@
 /* Multi-chain bridge for LP Terminal (Elysium · RH · Solana DLMM).
  * Loaded before app.js so every /api/* request carries the active chain without pruning any UI feature. */
 (function () {
-  const VALID = ["elysium", "rh", "solana"];
+  const VALID = ["elysium", "rh", "solana", "bnb"];
   const META = {
     elysium: { native: "HYPE", unitBtn: "H HYPE", quotes: ["USDC", "HYPE"], tight: true },
     rh: { native: "ETH", unitBtn: "Ξ ETH", quotes: ["USDG", "ETH"], tight: true },
     solana: { native: "SOL", unitBtn: "◎ SOL", quotes: ["USDC", "SOL"], tight: false },
+    bnb: { native: "BNB", unitBtn: "◈ BNB", quotes: ["USDT", "USDC", "BNB"], tight: true },
   };
   let chain = "elysium";
   try {
@@ -70,5 +71,6 @@
     if (e.key === "1") switchChain("elysium");
     if (e.key === "2") switchChain("rh");
     if (e.key === "3") switchChain("solana");
+    if (e.key === "4") switchChain("bnb");
   });
 })();

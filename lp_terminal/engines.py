@@ -128,6 +128,11 @@ def ladder_plan(chain_id: str, body: dict, cfg: dict) -> dict:
         sol_amt = float(body.get("sol") or (usd / sol_usd))
         args = d_node.ladder_args(pool, sol_amt, slices, abs(bottom), top, str(body.get("strategy") or "spot"))
         return d_node.run("open_ladder.mjs", args + ["--plan"], timeout=90)
+    if chain_id == "bnb":
+        if _offline():
+            return {"ok": False, "error": "engine bnb offline"}
+        return _run_bnb_node(["--action", "plan", "--pool", pool, "--usd", str(usd),
+                              "--slices", str(slices), "--top", str(top), "--bottom", str(abs(bottom))], timeout=60)
     return {"ok": False, "error": f"ladder plan belum tersedia di {chain_id}"}
 
 
@@ -704,6 +709,132 @@ def tight_plan_for(chain_id: str, body: dict) -> dict | None:
     if rev.get("ok") and not ((row.get("dex") in ("v3", "v4")) and hooks == e_chain.ZERO and not row.get("dynamicFee")):
         rev.update(ok=False, unsupported=True, error="pool ber-hook atau fee dinamis: tight range tidak didukung")
     return rev
+
+
+_BNB_EXEC_DIR = Path(__file__).resolve().parent / "executors" / "evm"
+
+
+def _run_bnb_node(args: list[str], timeout: int = 300, on_step=None) -> dict:
+    from .adapters.base import run_node
+    load_env(reload=True)
+    script = _BNB_EXEC_DIR / "bnb_v3.mjs"
+    if not (_BNB_EXEC_DIR / "node_modules" / "ethers").exists():
+        return {"ok": False, "error": f"ethers belum terinstall di {_BNB_EXEC_DIR} (double-click Buka LP Terminal.command)"}
+    return run_node(["node", str(script), *args], _BNB_EXEC_DIR, timeout=timeout, on_step=on_step)
+
+
+def bnb_portfolio(wallet: str, cfg: dict) -> dict | None:
+    """Real on-chain PancakeSwap V3 & Uniswap V3 portfolio on BNB Smart Chain (56)."""
+    if _offline() or not wallet:
+        return None
+    res = _run_bnb_node(["--action", "portfolio", "--owner", wallet], timeout=90)
+    if not res.get("ok"):
+        return None
+    res.setdefault("t", time.time())
+    return res
+
+
+def bnb_search(term: str, cached_rows: list[dict], cfg: dict) -> list[dict]:
+    """Fast BNB Chain search: instant in-memory filter + on-demand DexScreener BSC lookup for 0x addresses."""
+    t_low = term.lower()
+    hit = [r for r in cached_rows if not t_low or t_low in f"{r.get('symbol')} {r.get('token')} {r.get('pool')}".lower()]
+    if term and term.startswith("0x") and len(term) == 42 and not _offline():
+        try:
+            from .adapters.base import http_json
+            arr = http_json(f"https://api.dexscreener.com/token-pairs/v1/bsc/{term}", timeout=12)
+            seen = {r.get("pool") for r in hit}
+            for p in (arr if isinstance(arr, list) else []):
+                labels = [str(x).lower() for x in (p.get("labels") or [])]
+                if not any("v3" in x for x in labels):
+                    continue
+                addr = (p.get("pairAddress") or "").lower()
+                if not addr or addr in seen:
+                    continue
+                bt, qt = p.get("baseToken") or {}, p.get("quoteToken") or {}
+                tvl = float((p.get("liquidity") or {}).get("usd") or 0) or None
+                vol = p.get("volume") or {}
+                v1, v24 = float(vol.get("h1") or 0), float(vol.get("h24") or 0)
+                f1, f24 = v1 * 0.0025, v24 * 0.0025
+                hit.append({
+                    "chain": "bnb", "pool": addr, "token": (bt.get("address") or "").lower(),
+                    "quote": (qt.get("address") or "").lower(), "symbol": bt.get("symbol") or "?",
+                    "quoteSymbol": (qt.get("symbol") or "USDT").upper(), "dex": "v3", "lpFeePct": 0.25,
+                    "tvlUsd": tvl, "mcapUsd": float(p.get("marketCap") or p.get("fdv") or 0) or None,
+                    "priceUsd": float(p.get("priceUsd") or 0) or None,
+                    "vol": {"5m": float(vol.get("m5") or 0), "1h": v1, "6h": float(vol.get("h6") or 0), "24h": v24},
+                    "fees": {"5m": 0, "1h": f1, "6h": 0, "24h": f24},
+                    "feePctDay": {"5m": None, "1h": (f1 / tvl * 100 * 24) if tvl else None, "6h": None, "24h": (f24 / tvl * 100) if tvl else None},
+                    "chg": {"5m": (p.get("priceChange") or {}).get("m5"), "1h": (p.get("priceChange") or {}).get("h1"),
+                            "6h": (p.get("priceChange") or {}).get("h6"), "24h": (p.get("priceChange") or {}).get("h24")},
+                    "verdict": {"level": "OPEN", "score": 0, "reasons": [], "info": []},
+                    "url": p.get("url") or f"https://dexscreener.com/bsc/{addr}",
+                })
+                seen.add(addr)
+        except Exception:
+            pass
+    return hit[:50]
+
+
+def execute_bnb(action: str, body: dict, wallet: str, cfg: dict, on_step=None) -> dict:
+    """Dispatch BNB Chain trade commands through bnb_v3.mjs (PancakeSwap V3 / Uniswap V3 / KyberSwap BSC)."""
+    if _offline():
+        return {"ok": True, "dryRun": True, "practice": True, "chain": "bnb", "action": action, "note": "offline practice"}
+    load_env(reload=True)
+    prac = practice_mode()
+    owner = wallet or os.environ.get("BNB_WALLET", "").strip()
+    if not prac and not (os.environ.get("BNB_PRIVATE_KEY") or "").strip():
+        return {"ok": False, "error": "belum ada BNB_PRIVATE_KEY di LP-Terminal/.env"}
+    extra = ["--dry-run", "--owner", owner or "0x0000000000000000000000000000000000000001"] if prac else []
+
+    def _resolve_ids() -> tuple[str, list[str]]:
+        pool = str(body.get("pool") or "")
+        ids = [str(x) for x in (body.get("ids") or []) if x]
+        if (not pool or not ids) and (body.get("id") or pool) and owner:
+            pf = bnb_portfolio(owner, cfg) or {}
+            gid = str(body.get("id") or "")
+            for r in pf.get("rows") or []:
+                if (gid and r.get("id") == gid) or (pool and str(r.get("pool") or "").lower() == pool.lower()):
+                    pool = pool or r["pool"]
+                    ids = ids or [str(p["tokenId"]) for p in r.get("positions") or [] if p.get("tokenId")]
+                    break
+        return pool, ids
+
+    if action == "open":
+        pos = cfg["position"]
+        args = ["--action", "open", "--pool", str(body["pool"]), "--usd", str(float(body["usd"])),
+                "--slices", str(int(body.get("slices") or pos["ladderSlices"])),
+                "--top", str(float(body.get("top") if body.get("top") is not None else pos["rangeTopPct"])),
+                "--bottom", str(abs(float(body.get("bottom") or pos["rangeBottomPct"])))]
+        return _run_bnb_node(args + extra, timeout=600, on_step=on_step)
+
+    if action == "tight-open":
+        args = ["--action", "tight-open", "--pool", str(body["pool"]), "--usd", str(float(body["usd"])),
+                "--width", str(float(body.get("widthPct") or 2)),
+                "--slippage-bps", str(int(body.get("slippageBps") or 100))]
+        return _run_bnb_node(args + extra, timeout=600, on_step=on_step)
+
+    if action in ("close", "claim", "closeswap", "reenter"):
+        pool, ids = _resolve_ids()
+        if not pool or not ids:
+            return {"ok": False, "error": "posisi BNB tidak ketemu (refresh portfolio dulu)"}
+        args = ["--action", action, "--pool", pool, "--ids", ",".join(ids),
+                "--slippage", str(float(body.get("slippage") or cfg["trade"].get("slippagePct", 1)))]
+        return _run_bnb_node(args + extra, timeout=600, on_step=on_step)
+
+    if action == "swap":
+        tok = str(body.get("token") or "").strip()
+        pct = float(body.get("pct") or 100)
+        args = ["--action", "swap", "--token", tok, "--amount", "all" if pct >= 100 else f"{pct:g}%",
+                "--slippage", str(float(body.get("slippage") or cfg["trade"].get("slippagePct", 1)))]
+        return _run_bnb_node(args + extra, timeout=300, on_step=on_step)
+
+    if action == "cleanup":
+        args = ["--action", "cleanup", "--tokens", json.dumps(body.get("tokens") or []),
+                "--minusd", str(float(body.get("minusd") or 1)),
+                "--slippage", str(float(body.get("slippage") or cfg["trade"].get("slippagePct", 1)))]
+        return _run_bnb_node(args + extra, timeout=600, on_step=on_step)
+
+    return {"ok": False, "error": f"aksi BNB '{action}' belum didukung"}
 
 
 def start_background_boot() -> None:

@@ -220,6 +220,8 @@ def _fetch_portfolio_live(cid: str, w: str, cfg: dict, force: bool = True) -> di
             pf = engines.normalize_rh_portfolio(eng.portfolio_of(w, force=force))
     elif cid == "solana" and w:
         pf = engines.solana_portfolio(w, cfg, balances_fn=ad.balances)
+    elif cid == "bnb" and w:
+        pf = engines.bnb_portfolio(w, cfg)
     if pf is None:
         pf = ad.portfolio(w, cfg, force=force)
     bal = pf.get("balances") or {}
@@ -330,7 +332,7 @@ def get_overview(force: bool = False) -> dict:
             return cid, {"name": chains.CHAINS[cid]["name"], "short": chains.CHAINS[cid]["short"],
                          "count": 0, "netUsd": 0, "feesUsd": 0, "pnlUsd": 0, "depositUsd": 0, "error": str(exc)[:120]}
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(chains.CHAIN_ORDER)) as ex:
         for cid, info in ex.map(_one, chains.CHAIN_ORDER):
             by_chain[cid] = info
             tot_net += float(info.get("netUsd") or 0)
@@ -368,6 +370,8 @@ def run_trade_action(chain_id: str, action: str, params: dict) -> dict:
             res = engines.execute_rh(action, params, wallet, cfg)
         elif cid == "solana":
             res = engines.execute_solana(action, params, wallet, cfg)
+        elif cid == "bnb":
+            res = engines.execute_bnb(action, params, wallet, cfg, on_step=lambda m: feed.step(aid, m))
         else:
             res = ad.execute(action, params, wallet, cfg, prac, on_step=lambda m: feed.step(aid, m))
         status = "simulated" if res.get("dryRun") else ("done" if res.get("ok") else "failed")
@@ -522,6 +526,14 @@ class Handler(BaseHTTPRequestHandler):
                         cached = (disk or {}).get("rows") or []
                         _refresh_pools_bg("solana")
                     return self._json({"rows": engines.solana_search(term, cached, load_chain_config("solana"))})
+                elif ch == "bnb":
+                    with _CACHE_LOCK:
+                        cached = (_POOL_CACHE.get("bnb") or {}).get("rows") or []
+                    if not cached:
+                        disk = _jload(DATA / "bnb" / "pools_cache.json", None)
+                        cached = (disk or {}).get("rows") or []
+                        _refresh_pools_bg("bnb")
+                    return self._json({"rows": engines.bnb_search(term, cached, load_chain_config("bnb"))})
                 rows = get_pools(ch, False).get("rows") or []
                 t_low = term.lower()
                 hit = [r for r in rows if not t_low or t_low in f"{r.get('symbol')} {r.get('token')} {r.get('pool')}".lower()]

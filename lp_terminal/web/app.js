@@ -1058,13 +1058,13 @@ function loadAllOverview() {
   _ovLoadedAt = Date.now();
   getJson("/api/overview", null, 20000).then(ov => {
     if (!ov || !ov.byChain || !$("#allOverview")) return;
-    const pills = ["elysium", "rh", "solana"].map(cid => {
+    const pills = ["elysium", "rh", "solana", "bnb"].map(cid => {
       const c = ov.byChain[cid] || {};
       const act = window.__lpChain === cid ? "active" : "";
       return `<button class="ov-pill ${act}" onclick="window.__lpSwitchChain && window.__lpSwitchChain('${cid}')" title="Pindah ke ${esc(c.name || cid)}">${esc(c.icon || "")} <b>${esc(c.short || cid.toUpperCase())}</b> ${c.count || 0} pos · ${fmtUsd(c.netUsd || 0)}</button>`;
     }).join(" ");
     el.classList.remove("hidden");
-    el.innerHTML = `<span class="muted">🌐 <b>ALL 3 CHAINS</b></span>
+    el.innerHTML = `<span class="muted">🌐 <b>ALL 4 CHAINS</b></span>
       <span>posisi <b>${fmtUsd(ov.totalNetUsd)}</b> (${ov.totalPosCount || 0})</span>
       <span>fees <b class="pos">${fmtUsd(ov.totalFeesUsd)}</b></span>
       <span>PnL <b class="${cls(ov.totalPnlUsd)}">${ov.totalPnlUsd > 0 ? "+" : ""}${fmtUsd(ov.totalPnlUsd)}</b></span>

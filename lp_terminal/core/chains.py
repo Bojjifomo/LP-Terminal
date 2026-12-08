@@ -118,9 +118,56 @@ CHAINS: dict[str, dict] = {
             "jupiterApi": "https://lite-api.jup.ag/swap/v1",
         },
     },
+    "bnb": {
+        "id": "bnb",
+        "name": "BNB Chain",
+        "short": "BNB",
+        "icon": "◈",
+        "accent": "#f59e0b",
+        "kind": "evm",
+        "chainId": 56,
+        "nativeSymbol": "BNB",
+        "defaultQuote": "USDT",
+        "quotes": ["USDT", "USDC", "BNB", "WBNB"],
+        "dexLabel": "PancakeSwap v3 / Uni v3",
+        "swapLabel": "KyberSwap → USDT",
+        "explorerTx": "https://bscscan.com/tx/",
+        "explorerAddr": "https://bscscan.com/address/",
+        "dexscreener": "bsc",
+        "envWallet": "BNB_WALLET",
+        "envKey": "BNB_PRIVATE_KEY",
+        "envRpc": "BNB_RPC_URL",
+        "capabilities": {
+            "tight": True,
+            "flip": True,
+            "reentry": True,
+            "kyber": True,
+            "lptape": False,
+            "depth": False,
+        },
+        "contracts": {
+            "rpcs": [
+                "https://bsc-dataseed.bnbchain.org",
+                "https://bsc-dataseed1.defibit.io",
+                "https://bsc-rpc.publicnode.com",
+            ],
+            "pancakeV3Factory": "0x0BFbCF9fa4f9C56B0F40a671Ad40E0805A091865",
+            "pancakeV3Npm": "0x46A15B0b27311cedF172AB29E4f4766fbE7F4364",
+            "pancakeV3Router": "0x1b81D678ffb9C0263b24A97847620C99d213eB14",
+            "uniV3Factory": "0xdB1d10011AD0Ff90774D0C6Bb92e5C5c8b4461F7",
+            "uniV3Npm": "0x7b8A01B39D58278b5DE7e48c8449c9f4F5170613",
+            "uniV3Router": "0xB971eF87ede563556b2ED4b1C0b0019111Dd85d2",
+            "multicall3": "0xcA11bde05977b3631167028862bE2a173976CA11",
+            "usdc": "0x55d398326f99059fF775485246999027B3197955",
+            "usdt": "0x55d398326f99059fF775485246999027B3197955",
+            "usdcToken": "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d",
+            "wrappedNative": "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c",
+            "kyberSlug": "bsc",
+        },
+    },
 }
 
-CHAIN_ORDER = ("elysium", "rh", "solana")
+CHAIN_ORDER = ("elysium", "rh", "solana", "bnb")
 
 
 def get_chain(chain_id: str) -> dict:

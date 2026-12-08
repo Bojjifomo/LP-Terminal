@@ -58,7 +58,14 @@ def _erc20_decimals(meta: dict, token: str) -> int:
 def _allowed_quotes(cfg: dict, meta: dict) -> set[str]:
     q = str(cfg.get("universe", {}).get("quotes") or meta["defaultQuote"]).upper()
     if "+" in q:
-        return {x.strip() for x in q.split("+") if x.strip()} | ({"WHYPE"} if "HYPE" in q else set()) | ({"WETH"} if "ETH" in q else set())
+        out = {x.strip() for x in q.split("+") if x.strip()}
+        if "HYPE" in out:
+            out.add("WHYPE")
+        if "ETH" in out:
+            out.add("WETH")
+        if "BNB" in out:
+            out.add("WBNB")
+        return out
     return {q}
 
 
@@ -66,7 +73,7 @@ def _dexscreener_pairs(meta: dict) -> list[dict]:
     """Fetch active pairs for this EVM chain from DexScreener using the quote token(s)."""
     ds_chain = meta["dexscreener"]
     c = meta["contracts"]
-    tokens = [c["usdc"], c["wrappedNative"]]
+    tokens = [c.get("usdc"), c.get("usdcToken"), c.get("wrappedNative")]
     seen: dict[str, dict] = {}
     for tok in tokens:
         if not tok:

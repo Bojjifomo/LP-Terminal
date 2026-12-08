@@ -16,7 +16,8 @@ from lp_terminal.core import auto, chains, feed, filters, journal, settings
 
 class TestCore(unittest.TestCase):
     def test_chain_registry_and_config_overrides(self):
-        self.assertEqual(chains.CHAIN_ORDER, ("elysium", "rh", "solana"))
+        self.assertEqual(chains.CHAIN_ORDER, ("elysium", "rh", "solana", "bnb"))
+        self.assertEqual(chains.get_chain("bnb")["chainId"], 56)
         ely = cli.load_chain_config("elysium", overlay=False)
         rh = cli.load_chain_config("rh", overlay=False)
         sol = cli.load_chain_config("solana", overlay=False)
@@ -131,14 +132,14 @@ class TestWebServer(unittest.TestCase):
         st, raw = self._get("/api/config")
         self.assertEqual(st, 200)
         cfg = json.loads(raw)
-        self.assertEqual(cfg["order"], ["elysium", "rh", "solana"])
+        self.assertEqual(cfg["order"], ["elysium", "rh", "solana", "bnb"])
         self.assertTrue(cfg["practice"])
 
         # Multi-chain overview aggregates all 3 chains
         st, raw = self._get("/api/overview")
         self.assertEqual(st, 200)
         ov = json.loads(raw)
-        self.assertEqual(set(ov["byChain"].keys()), {"elysium", "rh", "solana"})
+        self.assertEqual(set(ov["byChain"].keys()), {"elysium", "rh", "solana", "bnb"})
 
         # Practice trade across all 3 chains logs to unified activity feed
         for cid in ("elysium", "rh", "solana"):
@@ -229,15 +230,17 @@ class TestWebServer(unittest.TestCase):
             "elysium": {"rows": [{"id": "e1"}], "valueUsd": 1500.5, "feesUsd": 12.3, "pnlUsd": 40.0, "depositUsd": 1460.5, "balances": {}},
             "rh": {"rows": [{"id": "r1"}, {"id": "r2"}], "valueUsd": 2200.0, "feesUsd": 30.0, "pnlUsd": -10.0, "depositUsd": 2210.0, "balances": {}},
             "solana": {"rows": [], "netUsd": 300.0, "feesUsd": 5.0, "pnlUsd": 5.0, "depositUsd": 295.0, "balances": {}},
+            "bnb": {"rows": [{"id": "b1"}], "valueUsd": 500.0, "feesUsd": 4.0, "pnlUsd": 12.0, "depositUsd": 488.0, "balances": {}},
         }
         with patch.object(web, "get_portfolio", side_effect=lambda cid, w="", force=False: fake_pf[cid]):
             ov = web.get_overview(force=False)
-        self.assertAlmostEqual(ov["totalNetUsd"], 4000.5, places=2)
-        self.assertEqual(ov["totalPosCount"], 3)
+        self.assertAlmostEqual(ov["totalNetUsd"], 4500.5, places=2)
+        self.assertEqual(ov["totalPosCount"], 4)
         self.assertAlmostEqual(ov["byChain"]["elysium"]["netUsd"], 1500.5, places=2)
         self.assertAlmostEqual(ov["byChain"]["rh"]["netUsd"], 2200.0, places=2)
-        # Offline practice trade dispatch across all commands
-        for cid in ("elysium", "rh", "solana"):
+        self.assertAlmostEqual(ov["byChain"]["bnb"]["netUsd"], 500.0, places=2)
+        # Offline practice trade dispatch across all commands on all 4 chains
+        for cid in ("elysium", "rh", "solana", "bnb"):
             for act in ("open", "close", "claim", "closeswap", "reenter", "flip", "swap", "cleanup"):
                 res = web.run_trade_action(cid, act, {"id": "p1", "pool": "0x1", "symbol": "ICE", "usd": 100})
                 self.assertTrue(res.get("ok"), f"{cid}:{act} failed: {res}")
