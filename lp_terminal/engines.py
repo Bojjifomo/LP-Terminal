@@ -822,13 +822,58 @@ def _run_bnb_node(args: list[str], timeout: int = 300, on_step=None) -> dict:
     return run_node(["node", str(script), *args], _BNB_EXEC_DIR, timeout=timeout, on_step=on_step)
 
 
+def _bnb_v4_cache_path() -> Path:
+    return DATA / "bnb" / "v4_positions.json"
+
+
+def _load_bnb_v4_ids(wallet: str) -> list[str]:
+    p = _bnb_v4_cache_path()
+    if not p.exists() or not wallet:
+        return []
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+        ids = raw.get(wallet.lower()) or []
+        return [str(x) for x in ids if str(x).isdigit()]
+    except Exception:
+        return []
+
+
+def _save_bnb_v4_ids(wallet: str, ids: list[str], replace: bool = False) -> None:
+    if not wallet:
+        return
+    p = _bnb_v4_cache_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    except Exception:
+        raw = {}
+    w = wallet.lower()
+    clean = [str(x) for x in ids if str(x).isdigit()]
+    if replace:
+        merged = sorted(set(clean), key=int)
+    else:
+        existing = [str(x) for x in (raw.get(w) or []) if str(x).isdigit()]
+        merged = sorted(set(existing + clean), key=int)
+    raw[w] = merged
+    try:
+        p.write_text(json.dumps(raw, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
+
 def bnb_portfolio(wallet: str, cfg: dict) -> dict | None:
-    """Real on-chain PancakeSwap V3 & Uniswap V3 portfolio on BNB Smart Chain (56)."""
+    """Real on-chain PancakeSwap V3, Uniswap V3 & Uniswap V4 portfolio on BNB Smart Chain (56)."""
     if _offline() or not wallet:
         return None
-    res = _run_bnb_node(["--action", "portfolio", "--owner", wallet], timeout=90)
+    known = _load_bnb_v4_ids(wallet)
+    args = ["--action", "portfolio", "--owner", wallet]
+    if known:
+        args += ["--v4-ids", ",".join(known)]
+    res = _run_bnb_node(args, timeout=90)
     if not res.get("ok"):
         return None
+    if isinstance(res.get("v4TokenIds"), list):
+        _save_bnb_v4_ids(wallet, res["v4TokenIds"], replace=True)
     res.setdefault("t", time.time())
     return res
 
@@ -1108,19 +1153,24 @@ def execute_bnb(action: str, body: dict, wallet: str, cfg: dict, on_step=None) -
                     break
         return pool, ids
 
+    def _track_v4(res: dict) -> dict:
+        if res.get("ok") and not res.get("dryRun") and res.get("dex") == "Uniswap v4" and res.get("positions") and owner:
+            _save_bnb_v4_ids(owner, [str(x) for x in res["positions"]], replace=False)
+        return res
+
     if action == "open":
         pos = cfg["position"]
         args = ["--action", "open", "--pool", str(body["pool"]), "--usd", str(float(body["usd"])),
                 "--slices", str(int(body.get("slices") or pos["ladderSlices"])),
                 "--top", str(float(body.get("top") if body.get("top") is not None else pos["rangeTopPct"])),
                 "--bottom", str(abs(float(body.get("bottom") or pos["rangeBottomPct"])))]
-        return _run_bnb_node(args + extra, timeout=600, on_step=on_step)
+        return _track_v4(_run_bnb_node(args + extra, timeout=600, on_step=on_step))
 
     if action == "tight-open":
         args = ["--action", "tight-open", "--pool", str(body["pool"]), "--usd", str(float(body["usd"])),
                 "--width", str(float(body.get("widthPct") or 2)),
                 "--slippage-bps", str(int(body.get("slippageBps") or 100))]
-        return _run_bnb_node(args + extra, timeout=600, on_step=on_step)
+        return _track_v4(_run_bnb_node(args + extra, timeout=600, on_step=on_step))
 
     if action in ("close", "claim", "closeswap", "reenter"):
         pool, ids = _resolve_ids()
@@ -1136,7 +1186,7 @@ def execute_bnb(action: str, body: dict, wallet: str, cfg: dict, on_step=None) -
             return {"ok": False, "error": "posisi BNB tidak ketemu (refresh portfolio dulu)"}
         to = str(body.get("to") or "ask")
         args = ["--action", "flip", "--pool", pool, "--ids", ",".join(ids), "--to", to]
-        return _run_bnb_node(args + extra, timeout=600, on_step=on_step)
+        return _track_v4(_run_bnb_node(args + extra, timeout=600, on_step=on_step))
 
     if action == "swap":
         tok = str(body.get("token") or "").strip()

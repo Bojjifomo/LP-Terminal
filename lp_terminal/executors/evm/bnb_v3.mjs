@@ -21,6 +21,10 @@ const QUOTES = new Set([USDT, USDC, WBNB, ZERO]);
 const V4_PM = "0x7a4a5c919ae2541aed11041a1aeee68f1287f95b";
 const V4_SV = "0xd13dd3d6e93f276fafc9db9e6bb47c1180aee0c4";
 const PERMIT2 = "0x000000000022d473030f116ddee9f6b43ac78ba3";
+const MULTICALL3 = "0xcA11bde05977b3631167028862bE2a173976CA11";
+const MULTICALL3_ABI = [
+  "function aggregate3((address target, bool allowFailure, bytes callData)[] calls) view returns ((bool success, bytes returnData)[] returnData)",
+];
 
 const DEXS = {
   pancake: {
@@ -56,9 +60,13 @@ const V4_PM_ABI = [
   "function getPoolAndPositionInfo(uint256 tokenId) view returns ((address currency0, address currency1, uint24 fee, int24 tickSpacing, address hooks) poolKey, uint256 info)",
   "function getPositionLiquidity(uint256 tokenId) view returns (uint128)",
   "function ownerOf(uint256 tokenId) view returns (address)",
+  "function balanceOf(address owner) view returns (uint256)",
+  "function nextTokenId() view returns (uint256)",
 ];
 const V4_SV_ABI = [
   "function getSlot0(bytes32 poolId) view returns (uint160 sqrtPriceX96, int24 tick, uint24 protocolFee, uint24 lpFee)",
+  "function getPositionInfo(bytes32 poolId, address owner, int24 tickLower, int24 tickUpper, bytes32 salt) view returns (uint128 liquidity, uint256 feeGrowthInside0LastX128, uint256 feeGrowthInside1LastX128)",
+  "function getFeeGrowthInside(bytes32 poolId, int24 tickLower, int24 tickUpper) view returns (uint256 feeGrowthInside0X128, uint256 feeGrowthInside1X128)",
 ];
 const PERMIT2_ABI = [
   "function allowance(address user, address token, address spender) view returns (uint160 amount, uint48 expiration, uint48 nonce)",
@@ -302,7 +310,69 @@ function v3Amounts(liquidity, tick, tickLower, tickUpper) {
   return [L * (1 / sp - 1 / sb), L * (sp - sa)];
 }
 
-async function cmdPortfolio(owner, provider) {
+function decodeV4Ticks(info) {
+  const s24 = (x) => (x & 0x800000n ? x - 0x1000000n : x);
+  return {
+    tickLower: Number(s24((info >> 8n) & 0xffffffn)),
+    tickUpper: Number(s24((info >> 32n) & 0xffffffn)),
+  };
+}
+
+async function discoverV4TokenIds(owner, knownIds, provider) {
+  const pm = new ethers.Contract(V4_PM, V4_PM_ABI, provider);
+  const bal = Number(await pm.balanceOf(owner).catch(() => 0n));
+  if (!bal) return [];
+  const mc = new ethers.Contract(MULTICALL3, MULTICALL3_ABI, provider);
+  const ownerLow = owner.toLowerCase();
+  const found = new Set();
+
+  const checkBatch = async (ids) => {
+    if (!ids.length) return;
+    const calls = ids.map((id) => ({
+      target: V4_PM,
+      allowFailure: true,
+      callData: pm.interface.encodeFunctionData("ownerOf", [BigInt(id)]),
+    }));
+    const res = await mc.aggregate3.staticCall(calls).catch(() => []);
+    for (let i = 0; i < res.length; i++) {
+      if (!res[i]?.success || !res[i].returnData || res[i].returnData === "0x") continue;
+      try {
+        const [o] = pm.interface.decodeFunctionResult("ownerOf", res[i].returnData);
+        if (String(o).toLowerCase() === ownerLow) found.add(String(ids[i]));
+      } catch {}
+    }
+  };
+
+  // 1) Fast path: verify locally cached tokenIds first (0 scan if all accounted for)
+  const uniqueKnown = [...new Set((knownIds || []).map((x) => String(x).trim()).filter((x) => /^\d+$/.test(x)))];
+  for (let i = 0; i < uniqueKnown.length; i += 400) {
+    await checkBatch(uniqueKnown.slice(i, i + 400));
+  }
+
+  // 2) If wallet holds more V4 NFTs than cached, scan backward from nextTokenId via Multicall3
+  if (found.size < bal) {
+    const nextId = Number(await pm.nextTokenId().catch(() => 0n));
+    const maxScan = 12000; // ~5 days of BSC Uniswap v4 mints (~100/hr)
+    const minId = Math.max(1, nextId - maxScan);
+    const BATCH = 400;
+    const CONCURRENCY = 3;
+    let cursor = nextId - 1;
+    while (cursor >= minId && found.size < bal) {
+      const chunks = [];
+      for (let c = 0; c < CONCURRENCY && cursor >= minId; c++) {
+        const chunk = [];
+        for (let k = 0; k < BATCH && cursor >= minId; k++, cursor--) {
+          if (!found.has(String(cursor))) chunk.push(cursor);
+        }
+        if (chunk.length) chunks.push(chunk);
+      }
+      await Promise.all(chunks.map(checkBatch));
+    }
+  }
+  return [...found].sort((a, b) => Number(BigInt(a) - BigInt(b)));
+}
+
+async function cmdPortfolio(owner, provider, knownV4Ids = []) {
   const bnbUsd = await fetchBnbUsd();
   const [bnbBal, usdtBal, usdcBal, wbnbBal] = await Promise.all([
     provider.getBalance(owner),
@@ -310,7 +380,15 @@ async function cmdPortfolio(owner, provider) {
     new ethers.Contract(USDC, ERC20_ABI, provider).balanceOf(owner).catch(() => 0n),
     new ethers.Contract(WBNB, ERC20_ABI, provider).balanceOf(owner).catch(() => 0n),
   ]);
-  const rows = [];
+  const rawItems = [];
+  const metaCache = new Map();
+  const getMeta = async (poolAddr) => {
+    const k = String(poolAddr).toLowerCase();
+    if (!metaCache.has(k)) metaCache.set(k, await poolMeta(k, provider));
+    return metaCache.get(k);
+  };
+
+  // 1) V3 DEXs (PancakeSwap v3, Uniswap v3)
   for (const [dexKey, dex] of Object.entries(DEXS)) {
     if (!dex.factory) continue;
     const npm = new ethers.Contract(dex.npm, NPM_ABI, provider);
@@ -327,7 +405,7 @@ async function cmdPortfolio(owner, provider) {
         if (pos.liquidity === 0n && pos.tokensOwed0 === 0n && pos.tokensOwed1 === 0n) continue;
         const poolAddr = await fac.getPool(pos.token0, pos.token1, pos.fee);
         if (!poolAddr || poolAddr === ethers.ZeroAddress) continue;
-        const meta = await poolMeta(poolAddr, provider);
+        const meta = await getMeta(poolAddr);
         const [raw0, raw1] = v3Amounts(pos.liquidity, meta.tick, Number(pos.tickLower), Number(pos.tickUpper));
         const a0 = raw0 / 10 ** meta.dec0, a1 = raw1 / 10 ** meta.dec1;
         let f0 = 0, f1 = 0;
@@ -344,27 +422,114 @@ async function cmdPortfolio(owner, provider) {
         const basePriceInQuote = meta.quoteIs0 ? (1 / p10) : p10;
         const valQuote = meta.quoteIs0 ? (a0 + a1 * basePriceInQuote) : (a1 + a0 * basePriceInQuote);
         const feeQuote = meta.quoteIs0 ? (f0 + f1 * basePriceInQuote) : (f1 + f0 * basePriceInQuote);
-        const inRange = meta.tick >= Number(pos.tickLower) && meta.tick < Number(pos.tickUpper);
-        const below = meta.quoteIs0 ? meta.tick >= Number(pos.tickUpper) : meta.tick < Number(pos.tickLower);
-        rows.push({
-          id: `bnb-${dexKey}-${tid.toString()}`,
-          dex: dexKey, dexName: dex.name, npm: dex.npm,
-          pool: meta.pool, symbol: meta.baseSymbol, token: meta.base,
-          quoteSymbol: meta.quoteSymbol,
-          positions: [{ tokenId: tid.toString() }], posCount: 1, ofPool: 1, nth: 1,
-          valueUsd: Number((valQuote * quoteUsd).toFixed(2)),
-          feesUsd: Number((feeQuote * quoteUsd).toFixed(2)),
-          pnlUsd: 0, depositUsd: Number((valQuote * quoteUsd).toFixed(2)), pnlPct: 0,
-          state: inRange ? "in" : (below ? "below" : "above"),
-          tick: meta.tick, tickLower: Number(pos.tickLower), tickUpper: Number(pos.tickUpper),
+        const tl = Number(pos.tickLower), tu = Number(pos.tickUpper);
+        const inRange = meta.tick >= tl && meta.tick < tu;
+        const below = meta.quoteIs0 ? meta.tick >= tu : meta.tick < tl;
+        rawItems.push({
+          dexKey: dexKey === "pancake" ? "pcs-v3" : "uni-v3",
+          dexName: dex.name, npm: dex.npm, meta,
+          tokenId: tid.toString(),
+          valueUsd: valQuote * quoteUsd,
+          feesUsd: feeQuote * quoteUsd,
+          inRange, below, tickLower: tl, tickUpper: tu,
         });
       } catch {}
     }
   }
+
+  // 2) Uniswap v4 BSC
+  const v4TokenIds = await discoverV4TokenIds(owner, knownV4Ids, provider).catch(() => []);
+  if (v4TokenIds.length) {
+    const pm = new ethers.Contract(V4_PM, V4_PM_ABI, provider);
+    const sv = new ethers.Contract(V4_SV, V4_SV_ABI, provider);
+    const Q128 = 1n << 128n, Q256 = 1n << 256n;
+    for (const tidStr of v4TokenIds) {
+      try {
+        const tid = BigInt(tidStr);
+        const [[k, info], liq] = await Promise.all([
+          pm.getPoolAndPositionInfo(tid),
+          pm.getPositionLiquidity(tid),
+        ]);
+        if (liq === 0n) continue;
+        const { tickLower: tl, tickUpper: tu } = decodeV4Ticks(info);
+        const poolId = ethers.keccak256(ab.encode(
+          ["address", "address", "uint24", "int24", "address"],
+          [k.currency0, k.currency1, Number(k.fee), Number(k.tickSpacing), k.hooks]
+        )).toLowerCase();
+        const meta = await getMeta(poolId);
+        const [raw0, raw1] = v3Amounts(liq, meta.tick, tl, tu);
+        const a0 = raw0 / 10 ** meta.dec0, a1 = raw1 / 10 ** meta.dec1;
+        let f0 = 0, f1 = 0;
+        try {
+          const salt = ethers.zeroPadValue(ethers.toBeHex(tid), 32);
+          const [pInfo, fgIn] = await Promise.all([
+            sv.getPositionInfo(poolId, V4_PM, tl, tu, salt),
+            sv.getFeeGrowthInside(poolId, tl, tu),
+          ]);
+          const d0 = (fgIn.feeGrowthInside0X128 - pInfo.feeGrowthInside0LastX128 + Q256) % Q256;
+          const d1 = (fgIn.feeGrowthInside1X128 - pInfo.feeGrowthInside1LastX128 + Q256) % Q256;
+          f0 = Number((d0 * liq) / Q128) / 10 ** meta.dec0;
+          f1 = Number((d1 * liq) / Q128) / 10 ** meta.dec1;
+        } catch {}
+        const p10 = Math.pow(1.0001, meta.tick) * 10 ** (meta.dec0 - meta.dec1);
+        const quoteUsd = STABLES.has(meta.quote) ? 1.0 : bnbUsd;
+        const basePriceInQuote = meta.quoteIs0 ? (1 / p10) : p10;
+        const valQuote = meta.quoteIs0 ? (a0 + a1 * basePriceInQuote) : (a1 + a0 * basePriceInQuote);
+        const feeQuote = meta.quoteIs0 ? (f0 + f1 * basePriceInQuote) : (f1 + f0 * basePriceInQuote);
+        const inRange = meta.tick >= tl && meta.tick < tu;
+        const below = meta.quoteIs0 ? meta.tick >= tu : meta.tick < tl;
+        rawItems.push({
+          dexKey: "uni-v4", dexName: "Uniswap v4", npm: V4_PM, meta,
+          tokenId: tidStr,
+          valueUsd: valQuote * quoteUsd,
+          feesUsd: feeQuote * quoteUsd,
+          inRange, below, tickLower: tl, tickUpper: tu,
+        });
+      } catch {}
+    }
+  }
+
+  // Group multi-slice ladders by (dexKey, pool) so 1 ladder = 1 row (matching Elysium/RH/Solana)
+  const grouped = new Map();
+  for (const it of rawItems) {
+    const gk = `${it.dexKey}:${it.meta.pool}`;
+    if (!grouped.has(gk)) {
+      grouped.set(gk, {
+        id: `bnb-${it.dexKey}-${it.tokenId}`,
+        dex: it.dexKey, dexName: it.dexName, npm: it.npm,
+        pool: it.meta.pool, symbol: it.meta.baseSymbol, token: it.meta.base,
+        quoteSymbol: it.meta.quoteSymbol,
+        lpFeePct: Number((it.meta.fee / 10000).toFixed(4)),
+        positions: [], posCount: 0, inRangeCount: 0, ofPool: 1, nth: 1,
+        valueUsd: 0, feesUsd: 0, pnlUsd: 0, depositUsd: 0, pnlPct: 0,
+        tick: it.meta.tick, tickLower: it.tickLower, tickUpper: it.tickUpper,
+        _belowCount: 0,
+      });
+    }
+    const g = grouped.get(gk);
+    g.positions.push({ tokenId: it.tokenId, tickLower: it.tickLower, tickUpper: it.tickUpper, valueUsd: Number(it.valueUsd.toFixed(2)), feesUsd: Number(it.feesUsd.toFixed(2)), inRange: it.inRange });
+    g.posCount = g.positions.length;
+    if (it.inRange) g.inRangeCount += 1;
+    if (it.below) g._belowCount += 1;
+    g.valueUsd += it.valueUsd;
+    g.feesUsd += it.feesUsd;
+    g.tickLower = Math.min(g.tickLower, it.tickLower);
+    g.tickUpper = Math.max(g.tickUpper, it.tickUpper);
+  }
+  const rows = [...grouped.values()].map((g) => {
+    const belowAll = g._belowCount === g.posCount;
+    delete g._belowCount;
+    g.valueUsd = Number(g.valueUsd.toFixed(2));
+    g.feesUsd = Number(g.feesUsd.toFixed(2));
+    g.depositUsd = g.valueUsd;
+    g.state = g.inRangeCount > 0 ? "in" : (belowAll ? "below" : "above");
+    return g;
+  });
+
   const valueUsd = rows.reduce((s, r) => s + r.valueUsd, 0);
   const feesUsd = rows.reduce((s, r) => s + r.feesUsd, 0);
   return {
-    ok: true, chain: "bnb", wallet: owner.toLowerCase(), rows,
+    ok: true, chain: "bnb", wallet: owner.toLowerCase(), rows, v4TokenIds,
     valueUsd: Number(valueUsd.toFixed(2)), netUsd: Number(valueUsd.toFixed(2)),
     feesUsd: Number(feesUsd.toFixed(2)), pnlUsd: 0, depositUsd: Number(valueUsd.toFixed(2)),
     bnbUsd,
@@ -431,7 +596,8 @@ async function main() {
 
   if (action === "portfolio") {
     const owner = a.owner || getSigner(provider).address;
-    return done(await cmdPortfolio(owner, provider));
+    const knownV4Ids = String(a["v4-ids"] || "").split(",").map((x) => x.trim()).filter(Boolean);
+    return done(await cmdPortfolio(owner, provider, knownV4Ids));
   }
 
   if (action === "plan") {
@@ -584,23 +750,36 @@ async function main() {
     const to = String(a.to || "ask").toLowerCase();
     if (!ids.length) throw new Error("--ids diperlukan");
     if (to !== "ask" && to !== "bid") throw new Error("--to ask atau bid");
-    const npmRead = new ethers.Contract(meta.dex.npm, NPM_ABI, provider);
+    const depositIs0 = to === "ask" ? !meta.quoteIs0 : meta.quoteIs0;
+    const depositToken = depositIs0 ? meta.token0 : meta.token1;
     const olds = [];
-    for (const id of ids) {
-      const pos = await npmRead.positions(BigInt(id));
-      const w = Math.max(meta.tickSpacing, Number(pos.tickUpper) - Number(pos.tickLower));
-      const sa = Math.pow(1.0001, Number(pos.tickLower) / 2);
-      const sb = Math.pow(1.0001, Number(pos.tickUpper) / 2);
-      const L = Number(pos.liquidity);
-      const depositIs0 = to === "ask" ? !meta.quoteIs0 : meta.quoteIs0;
-      const weight = depositIs0 ? L * (1 / sa - 1 / sb) : L * (sb - sa);
-      olds.push({ width: w, weight });
+    if (meta.isV4) {
+      const pmRead = new ethers.Contract(V4_PM, V4_PM_ABI, provider);
+      for (const id of ids) {
+        const tid = BigInt(id);
+        const [[, info], liq] = await Promise.all([pmRead.getPoolAndPositionInfo(tid), pmRead.getPositionLiquidity(tid)]);
+        const { tickLower: tl, tickUpper: tu } = decodeV4Ticks(info);
+        const w = Math.max(meta.tickSpacing, tu - tl);
+        const sa = Math.pow(1.0001, tl / 2), sb = Math.pow(1.0001, tu / 2);
+        const L = Number(liq);
+        const weight = depositIs0 ? L * (1 / sa - 1 / sb) : L * (sb - sa);
+        olds.push({ width: w, weight });
+      }
+    } else {
+      const npmRead = new ethers.Contract(meta.dex.npm, NPM_ABI, provider);
+      for (const id of ids) {
+        const pos = await npmRead.positions(BigInt(id));
+        const w = Math.max(meta.tickSpacing, Number(pos.tickUpper) - Number(pos.tickLower));
+        const sa = Math.pow(1.0001, Number(pos.tickLower) / 2);
+        const sb = Math.pow(1.0001, Number(pos.tickUpper) / 2);
+        const L = Number(pos.liquidity);
+        const weight = depositIs0 ? L * (1 / sa - 1 / sb) : L * (sb - sa);
+        olds.push({ width: w, weight });
+      }
     }
     // Mirrored Bid-Ask: smallest slice closest to spot, largest slice furthest away (makin naik/turun makin gede)
     olds.sort((x, y) => x.weight - y.weight);
     const totalW = olds.reduce((s, o) => s + o.weight, 0) || olds.reduce((s, _, i) => s + (i + 1), 0);
-    const depositIs0 = to === "ask" ? !meta.quoteIs0 : meta.quoteIs0;
-    const depositToken = depositIs0 ? meta.token0 : meta.token1;
     const sp = meta.tickSpacing;
     const makeRanges = (curTick) => {
       let edge = depositIs0 ? alignUp(curTick + 1, sp) : alignDown(curTick, sp);
@@ -618,54 +797,106 @@ async function main() {
         note: `Simulasi flip → ${to} (${ranges.length} slice mirrored bid-ask 1:2:...:n) di ${meta.dex.name} lolos` });
     }
 
-    const npm = new ethers.Contract(meta.dex.npm, NPM_ABI, signer);
     const deadline = Math.floor(Date.now() / 1000) + 600;
     const txs = [];
-    const ercDep = new ethers.Contract(depositToken, ERC20_ABI, signer);
-    const balBefore = await ercDep.balanceOf(signer.address);
-    for (const id of ids) {
-      const tid = BigInt(id);
-      const pos = await npm.positions(tid);
-      if (pos.liquidity > 0n) {
-        progress(`Flip: remove liquidity NFT #${id}…`);
-        const txD = await npm.decreaseLiquidity({ tokenId: tid, liquidity: pos.liquidity, amount0Min: 0n, amount1Min: 0n, deadline });
-        await txD.wait();
-        txs.push(txD.hash);
+    const ercDep = depositToken === ZERO ? null : new ethers.Contract(depositToken, ERC20_ABI, signer);
+    const readDepBal = async () => ercDep ? ercDep.balanceOf(signer.address) : provider.getBalance(signer.address);
+    const balBefore = await readDepBal();
+    if (meta.isV4) {
+      const acts = [], params = [];
+      for (const id of ids) {
+        acts.push(0x03); // BURN_POSITION
+        params.push(v4Act.burn(BigInt(id), 0n, 0n));
       }
-      progress(`Flip: collect NFT #${id} (tanpa swap)…`);
-      const txC = await npm.collect({ tokenId: tid, recipient: signer.address, amount0Max: (1n << 128n) - 1n, amount1Max: (1n << 128n) - 1n });
-      await txC.wait();
-      txs.push(txC.hash);
-      try { const txB = await npm.burn(tid); await txB.wait(); } catch {}
+      acts.push(0x11); // TAKE_PAIR
+      params.push(v4Act.takePair(meta.token0, meta.token1, signer.address));
+      progress(`Flip: close ${ids.length} NFT di Uniswap v4 BSC (tanpa swap)…`);
+      const pm = new ethers.Contract(V4_PM, V4_PM_ABI, signer);
+      const txB = await pm.modifyLiquidities(packV4(acts, params), deadline);
+      await txB.wait();
+      txs.push(txB.hash);
+    } else {
+      const npm = new ethers.Contract(meta.dex.npm, NPM_ABI, signer);
+      for (const id of ids) {
+        const tid = BigInt(id);
+        const pos = await npm.positions(tid);
+        if (pos.liquidity > 0n) {
+          progress(`Flip: remove liquidity NFT #${id}…`);
+          const txD = await npm.decreaseLiquidity({ tokenId: tid, liquidity: pos.liquidity, amount0Min: 0n, amount1Min: 0n, deadline });
+          await txD.wait();
+          txs.push(txD.hash);
+        }
+        progress(`Flip: collect NFT #${id} (tanpa swap)…`);
+        const txC = await npm.collect({ tokenId: tid, recipient: signer.address, amount0Max: (1n << 128n) - 1n, amount1Max: (1n << 128n) - 1n });
+        await txC.wait();
+        txs.push(txC.hash);
+        try { const txB = await npm.burn(tid); await txB.wait(); } catch {}
+      }
     }
-    const balAfter = await ercDep.balanceOf(signer.address);
+    let balAfter = await readDepBal();
+    for (let i = 0; i < 6 && balAfter <= balBefore; i++) {
+      await new Promise((r) => setTimeout(r, 1500));
+      balAfter = await readDepBal();
+    }
     const received = balAfter > balBefore ? balAfter - balBefore : balAfter;
     if (received <= 0n) throw new Error(`Close nggak balikin ${to === "ask" ? meta.baseSymbol : meta.quoteSymbol} untuk di-flip`);
-    const alw = await ercDep.allowance(signer.address, meta.dex.npm);
-    if (alw < received) {
-      progress(`Approve ${to === "ask" ? meta.baseSymbol : meta.quoteSymbol} untuk ${meta.dex.name}…`);
-      const txA = await ercDep.approve(meta.dex.npm, ethers.MaxUint256);
-      await txA.wait();
-    }
     const freshSlot = await readSlot0(meta.pool, provider);
     const ranges = makeRanges(freshSlot.tick);
     const minted = [];
-    for (const r of ranges) {
-      const amt = BigInt(Math.floor(Number(received) * r.share));
-      if (amt <= 0n) continue;
-      progress(`Mint flip → ${to} slice ${r.slice}/${ranges.length} di ${meta.dex.name}…`);
-      const txM = await npm.mint({
-        token0: meta.token0, token1: meta.token1, fee: meta.fee,
-        tickLower: r.tickLower, tickUpper: r.tickUpper,
-        amount0Desired: depositIs0 ? amt : 0n,
-        amount1Desired: depositIs0 ? 0n : amt,
-        amount0Min: 0n, amount1Min: 0n, recipient: signer.address, deadline,
-      });
+    if (meta.isV4) {
+      await ensureV4Approval(depositToken, received, signer);
+      const acts = [], params = [];
+      const max128 = (1n << 128n) - 1n;
+      for (const r of ranges) {
+        const amt = BigInt(Math.floor(Number(received) * r.share));
+        if (amt <= 0n) continue;
+        const sa = Math.pow(1.0001, r.tickLower / 2), sb = Math.pow(1.0001, r.tickUpper / 2);
+        const Lf = depositIs0 ? Number(amt) / (1 / sa - 1 / sb) : Number(amt) / (sb - sa);
+        const L = BigInt(Math.max(1, Math.floor(Lf * (1 - 1e-6))));
+        acts.push(0x02); // MINT_POSITION
+        params.push(v4Act.mint(meta.v4Key, r.tickLower, r.tickUpper, L, depositIs0 ? max128 : 0n, depositIs0 ? 0n : max128, signer.address));
+      }
+      acts.push(0x0d); // SETTLE_PAIR
+      params.push(v4Act.settlePair(meta.token0, meta.token1));
+      if (depositToken === ZERO) {
+        acts.push(0x14); // SWEEP
+        params.push(v4Act.sweep(ZERO, signer.address));
+      }
+      progress(`Mint flip → ${to} ${ranges.length} slice atomic di Uniswap v4 BSC…`);
+      const pm = new ethers.Contract(V4_PM, V4_PM_ABI, signer);
+      const txM = await pm.modifyLiquidities(packV4(acts, params), deadline, { value: depositToken === ZERO ? received : 0n });
       const rc = await txM.wait();
       txs.push(txM.hash);
       for (const lg of rc.logs || []) {
-        if (lg.address.toLowerCase() === meta.dex.npm && lg.topics?.[0] === ethers.id("Transfer(address,address,uint256)") && lg.topics.length === 4) {
+        if (lg.address.toLowerCase() === V4_PM && lg.topics?.[0] === ethers.id("Transfer(address,address,uint256)") && lg.topics.length === 4) {
           minted.push(BigInt(lg.topics[3]).toString());
+        }
+      }
+    } else {
+      const npm = new ethers.Contract(meta.dex.npm, NPM_ABI, signer);
+      const alw = await ercDep.allowance(signer.address, meta.dex.npm);
+      if (alw < received) {
+        progress(`Approve ${to === "ask" ? meta.baseSymbol : meta.quoteSymbol} untuk ${meta.dex.name}…`);
+        const txA = await ercDep.approve(meta.dex.npm, ethers.MaxUint256);
+        await txA.wait();
+      }
+      for (const r of ranges) {
+        const amt = BigInt(Math.floor(Number(received) * r.share));
+        if (amt <= 0n) continue;
+        progress(`Mint flip → ${to} slice ${r.slice}/${ranges.length} di ${meta.dex.name}…`);
+        const txM = await npm.mint({
+          token0: meta.token0, token1: meta.token1, fee: meta.fee,
+          tickLower: r.tickLower, tickUpper: r.tickUpper,
+          amount0Desired: depositIs0 ? amt : 0n,
+          amount1Desired: depositIs0 ? 0n : amt,
+          amount0Min: 0n, amount1Min: 0n, recipient: signer.address, deadline,
+        });
+        const rc = await txM.wait();
+        txs.push(txM.hash);
+        for (const lg of rc.logs || []) {
+          if (lg.address.toLowerCase() === meta.dex.npm && lg.topics?.[0] === ethers.id("Transfer(address,address,uint256)") && lg.topics.length === 4) {
+            minted.push(BigInt(lg.topics[3]).toString());
+          }
         }
       }
     }
