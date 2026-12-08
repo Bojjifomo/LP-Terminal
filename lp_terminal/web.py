@@ -141,6 +141,10 @@ def _fetch_pools_live(cid: str, cfg: dict, force: bool = True) -> dict:
             out = eng.pool_rows(force=force)
             out.setdefault("t", time.time())
             return out
+    elif cid == "solana":
+        out = engines.solana_pools(cfg, force=force)
+        if out is not None:
+            return out
     data = ADAPTERS[cid].pools(cfg, force=force)
     rows = data.get("rows") or []
     return {
@@ -214,6 +218,8 @@ def _fetch_portfolio_live(cid: str, w: str, cfg: dict, force: bool = True) -> di
         if eng is not None:
             eng.Handler.cfg = cfg
             pf = engines.normalize_rh_portfolio(eng.portfolio_of(w, force=force))
+    elif cid == "solana" and w:
+        pf = engines.solana_portfolio(w, cfg, balances_fn=ad.balances)
     if pf is None:
         pf = ad.portfolio(w, cfg, force=force)
     bal = pf.get("balances") or {}
@@ -360,6 +366,8 @@ def run_trade_action(chain_id: str, action: str, params: dict) -> dict:
             res = engines.execute_elysium(action, params, wallet, cfg, STORES["elysium"])
         elif cid == "rh":
             res = engines.execute_rh(action, params, wallet, cfg)
+        elif cid == "solana":
+            res = engines.execute_solana(action, params, wallet, cfg)
         else:
             res = ad.execute(action, params, wallet, cfg, prac, on_step=lambda m: feed.step(aid, m))
         status = "simulated" if res.get("dryRun") else ("done" if res.get("ok") else "failed")
@@ -506,6 +514,14 @@ class Handler(BaseHTTPRequestHandler):
                     eng = engines.ensure_rh()
                     if eng and eng.STATE.get("book"):
                         return self._json({"rows": eng.STATE["book"].search(term)})
+                elif ch == "solana":
+                    with _CACHE_LOCK:
+                        cached = (_POOL_CACHE.get("solana") or {}).get("rows") or []
+                    if not cached:
+                        disk = _jload(DATA / "solana" / "pools_cache.json", None)
+                        cached = (disk or {}).get("rows") or []
+                        _refresh_pools_bg("solana")
+                    return self._json({"rows": engines.solana_search(term, cached, load_chain_config("solana"))})
                 rows = get_pools(ch, False).get("rows") or []
                 t_low = term.lower()
                 hit = [r for r in rows if not t_low or t_low in f"{r.get('symbol')} {r.get('token')} {r.get('pool')}".lower()]

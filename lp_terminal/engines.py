@@ -119,6 +119,15 @@ def ladder_plan(chain_id: str, body: dict, cfg: dict) -> dict:
         import rh_terminal.node as r_node
         args = r_node.ladder_args(pool, usd, slices, top, bottom, eng.STATE["ix"].eth_usd())
         return r_node.run("open_ladder.mjs", args + ["--plan"], timeout=90)
+    if chain_id == "solana":
+        d_web, _ = ensure_solana()
+        if d_web is None:
+            return {"ok": False, "error": "engine solana offline"}
+        import dlmm_terminal.node as d_node
+        sol_usd = _last_sol_usd() or 150.0
+        sol_amt = float(body.get("sol") or (usd / sol_usd))
+        args = d_node.ladder_args(pool, sol_amt, slices, abs(bottom), top, str(body.get("strategy") or "spot"))
+        return d_node.run("open_ladder.mjs", args + ["--plan"], timeout=90)
     return {"ok": False, "error": f"ladder plan belum tersedia di {chain_id}"}
 
 
@@ -335,11 +344,291 @@ def execute_rh(action: str, body: dict, wallet: str, cfg: dict) -> dict:
     return {"ok": False, "error": f"aksi RH '{action}' belum didukung"}
 
 
+_SOL_USD_CACHE: dict[str, float] = {}
+
+
+def _last_sol_usd() -> float | None:
+    return _SOL_USD_CACHE.get("v")
+
+
+def _sync_solana_env() -> None:
+    load_env(reload=True)
+    if os.environ.get("SOLANA_PRIVATE_KEY") and not os.environ.get("DLMM_PRIVATE_KEY"):
+        os.environ["DLMM_PRIVATE_KEY"] = os.environ["SOLANA_PRIVATE_KEY"]
+    if os.environ.get("SOLANA_WALLET") and not os.environ.get("DLMM_WALLET"):
+        os.environ["DLMM_WALLET"] = os.environ["SOLANA_WALLET"]
+    if os.environ.get("HELIUS_API_KEY") and not os.environ.get("SOLANA_RPC_URL"):
+        os.environ["SOLANA_RPC_URL"] = f"https://mainnet.helius-rpc.com/?api-key={os.environ['HELIUS_API_KEY'].strip()}"
+
+
+def ensure_solana():
+    """Return (dlmm_terminal.web, dlmm_cfg) for real Meteora DLMM pools, PING, portfolio, and executors."""
+    if _offline():
+        return None, None
+    _sync_solana_env()
+    import dlmm_terminal.web as d_web
+    import dlmm_terminal.settings as d_settings
+    cfg_path = Path(d_web.__file__).resolve().parent / "config.json"
+    base_cfg = json.loads(cfg_path.read_text())
+    try:
+        dlmm_cfg = d_settings.apply(base_cfg, d_settings.load())
+    except Exception:
+        dlmm_cfg = base_cfg
+    d_web.Handler.cfg = dlmm_cfg
+    return d_web, dlmm_cfg
+
+
+def _normalize_dlmm_row(r: dict) -> dict:
+    """Convert a dlmm_terminal pool row into the unified LP-Terminal app.js row schema."""
+    fees = r.get("fees") or {}
+    fp = r.get("feePctDay") or {}
+    pool = r.get("pool") or ""
+    if r.get("solUsd"):
+        _SOL_USD_CACHE["v"] = float(r["solUsd"])
+    return {
+        "chain": "solana",
+        "pool": pool,
+        "token": r.get("tokenMint") or "",
+        "quote": "So11111111111111111111111111111111111111112",
+        "symbol": r.get("symbol") or (r.get("name") or "").split("-")[0],
+        "quoteSymbol": "SOL",
+        "dex": f"DLMM {r.get('binStep') or 0}bp",
+        "binStep": r.get("binStep"),
+        "lpFeePct": r.get("baseFeePct"),
+        "tvlUsd": r.get("tvlUsd"),
+        "mcapUsd": r.get("mcapUsd"),
+        "priceUsd": r.get("priceUsd"),
+        "volMcap24h": r.get("volMcap24h"),
+        "feePace24h": fp.get("24h"),
+        "ageHours": r.get("poolAgeHours"),
+        "vol": {"5m": 0, "1h": r.get("vol1h") or 0, "6h": 0, "24h": r.get("vol24") or 0},
+        "fees": {"5m": 0, "1h": fees.get("1h") or 0, "6h": fees.get("4h") or 0, "24h": fees.get("24h") or 0},
+        "feePctDay": {"5m": None, "1h": fp.get("1h"), "6h": fp.get("4h"), "24h": fp.get("24h")},
+        "swaps": {"1h": None},
+        "chg": {"5m": r.get("chg5m"), "1h": r.get("priceChg1h"), "6h": r.get("priceChg6h"), "24h": r.get("priceChg24h")},
+        "txns": {},
+        "verdict": r.get("verdict") or {"level": "WAIT", "score": 0, "reasons": [], "info": []},
+        "icon": r.get("icon"),
+        "solUsd": r.get("solUsd"),
+        "url": f"https://app.meteora.ag/dlmm/{pool}",
+    }
+
+
+def solana_pools(cfg: dict, force: bool = False) -> dict | None:
+    """Fetch Meteora DLMM pools with DexScreener mcap/vol/age enrichment and working PING ranking."""
+    d_web, dlmm_cfg = ensure_solana()
+    if d_web is None:
+        return None
+    from .adapters.base import mark_clones, rank_ping
+    from .core import filters as core_filters
+
+    min_tvl = float((cfg.get("gates") or {}).get("minTvlUsd") or 2000)
+    raw = d_web.pool_rows(dlmm_cfg, min_tvl=min(min_tvl, 2000), force=force)
+    rows = [_normalize_dlmm_row(r) for r in (raw.get("rows") or [])]
+    if raw.get("solUsd"):
+        _SOL_USD_CACHE["v"] = float(raw["solUsd"])
+    mark_clones(rows)
+    ping_rows = rank_ping(rows, cfg)
+    rows.sort(key=lambda r: ((r.get("feePctDay") or {}).get("1h") or -1), reverse=True)
+    sol_usd = raw.get("solUsd") or _last_sol_usd()
+    return {
+        "chain": "solana",
+        "t": raw.get("t") or time.time(),
+        "rows": rows[: int(cfg.get("scan", {}).get("maxPools") or 200)],
+        "ping": [{"pool": r["pool"], "symbol": r["symbol"], "rank": r["pingRank"]} for r in ping_rows],
+        "pingCfg": cfg["ping"],
+        "sizeUsd": core_filters.planned_size_usd(cfg),
+        "maxPositionUsd": core_filters.max_position_usd(cfg),
+        "ethUsd": sol_usd,
+        "solUsd": sol_usd,
+        "index": {"pools": len(rows), "coverageHours": 24.0, "swaps": len(rows)},
+    }
+
+
+def solana_search(term: str, cached_rows: list[dict], cfg: dict) -> list[dict]:
+    """Fast Solana search: instant in-memory filter + on-demand Meteora token_pools lookup for base58 mints."""
+    t_low = term.lower()
+    hit = [r for r in cached_rows if not t_low or t_low in f"{r.get('symbol')} {r.get('token')} {r.get('pool')}".lower()]
+    if term and 32 <= len(term) <= 44 and " " not in term:
+        d_web, dlmm_cfg = ensure_solana()
+        if d_web is not None:
+            try:
+                tp = d_web.token_pools(dlmm_cfg, term)
+                seen = {r.get("pool") for r in hit}
+                for r in (tp.get("rows") or []):
+                    nr = _normalize_dlmm_row(r)
+                    if nr["pool"] not in seen:
+                        hit.append(nr)
+                        seen.add(nr["pool"])
+            except Exception:
+                pass
+    return hit[:50]
+
+
+def solana_portfolio(wallet: str, cfg: dict, balances_fn=None) -> dict | None:
+    """Real on-chain Meteora DLMM portfolio via dlmm_terminal, normalized to unified app.js USD schema."""
+    d_web, dlmm_cfg = ensure_solana()
+    if d_web is None or not wallet:
+        return None
+    pf = d_web.portfolio(wallet, dlmm_cfg)
+    sol_usd = _last_sol_usd() or 150.0
+    bal_extra = balances_fn(wallet) if callable(balances_fn) else {}
+    wallet_sol = pf.get("walletSol") if pf.get("walletSol") is not None else bal_extra.get("native")
+    wallet_usdc = bal_extra.get("quote")
+
+    # Group positions by pool so multi-slice ladders show as clean rows matching Elysium/RH
+    by_pool: dict[str, dict] = {}
+    for r in (pf.get("rows") or []):
+        pid = r.get("pool") or ""
+        g = by_pool.get(pid)
+        pos_id = r.get("position") or ""
+        if g is None:
+            val_sol = float(r.get("poolBalancesSol") or 0)
+            fee_sol = float(r.get("poolUnclaimedSol") or 0)
+            pnl_sol = float(r.get("poolPnlSol") if r.get("poolPnlSol") is not None else (r.get("pnlSol") or 0))
+            dep_sol = float(r.get("poolDepositSol") or 0)
+            state = "below" if r.get("below") else ("in" if r.get("inRange") else "above")
+            g = {
+                "id": f"sol-{pid[:10]}",
+                "pool": pid,
+                "symbol": r.get("symbol") or pid[:6],
+                "quoteSymbol": "SOL",
+                "binStep": r.get("binStep"),
+                "positions": [{"tokenId": pos_id}] if pos_id else [],
+                "posCount": 1 if pos_id else 0,
+                "ofPool": 1,
+                "nth": 1,
+                "valueUsd": round(val_sol * sol_usd, 2),
+                "feesUsd": round(fee_sol * sol_usd, 2),
+                "pnlUsd": round(pnl_sol * sol_usd, 2),
+                "depositUsd": round(dep_sol * sol_usd, 2),
+                "pnlPct": r.get("poolPnlPct") if r.get("poolPnlPct") is not None else r.get("pnlPct"),
+                "state": state,
+                "heldHours": round(float(r["heldMin"]) / 60, 2) if r.get("heldMin") is not None else None,
+                "rangeMin": r.get("rangeMin"),
+                "rangeMax": r.get("rangeMax"),
+                "price": r.get("price"),
+                "events": r.get("events") or [],
+            }
+            by_pool[pid] = g
+        elif pos_id:
+            g["positions"].append({"tokenId": pos_id})
+            g["posCount"] = len(g["positions"])
+
+    rows = list(by_pool.values())
+    val_usd = round(float(pf.get("valueSol") or 0) * sol_usd, 2)
+    fee_usd = round(float(pf.get("unclaimedSol") or 0) * sol_usd, 2)
+    pnl_usd = round(float(pf.get("pnlSol") or 0) * sol_usd, 2)
+    dep_usd = round(float(pf.get("depositSol") or 0) * sol_usd, 2)
+    return {
+        "chain": "solana",
+        "t": pf.get("t") or time.time(),
+        "wallet": wallet,
+        "rows": rows,
+        "valueUsd": val_usd,
+        "netUsd": val_usd,
+        "feesUsd": fee_usd,
+        "pnlUsd": pnl_usd,
+        "depositUsd": dep_usd,
+        "balances": {
+            "usdc": wallet_usdc,
+            "hype": wallet_sol,
+            "whype": 0,
+            "quote": wallet_usdc,
+            "native": wallet_sol,
+            "quoteSymbol": "USDC",
+            "nativeSymbol": "SOL",
+        },
+        "partial": False,
+        "solUsd": sol_usd,
+    }
+
+
+def execute_solana(action: str, body: dict, wallet: str, cfg: dict) -> dict:
+    """Dispatch Solana DLMM trade commands through dlmm_terminal's real Meteora SDK executors."""
+    d_web, dlmm_cfg = ensure_solana()
+    if d_web is None:
+        return {"ok": True, "dryRun": True, "practice": True, "chain": "solana", "action": action, "note": "offline practice"}
+    if practice_mode():
+        return {"ok": True, "dryRun": True, "practice": True, "chain": "solana", "action": action,
+                "note": f"Simulasi {action} di Solana DLMM lolos (LP_PRACTICE_MODE=true)"}
+    import dlmm_terminal.node as d_node
+    _sync_solana_env()
+    tw = d_node.trade_wallet()
+    if not tw.get("ok"):
+        _sync_solana_env()
+        tw = d_node.trade_wallet(force=True)
+    if not tw.get("ok"):
+        if not d_node.key_configured():
+            return {"ok": False, "error": "belum ada SOLANA_PRIVATE_KEY / DLMM_PRIVATE_KEY di LP-Terminal/.env"}
+        return {"ok": False, "error": f"Solana executor/key gagal: {tw.get('error') or 'unknown error'}"}
+    w = tw["pubkey"]
+
+    def _resolve_positions() -> tuple[str, list[str]]:
+        pool = str(body.get("pool") or "")
+        pos_ids = [str(x) for x in (body.get("positions") or body.get("ids") or []) if x]
+        if (not pool or not pos_ids) and (body.get("id") or pool):
+            pf = solana_portfolio(w, cfg) or {}
+            gid = str(body.get("id") or "")
+            for r in pf.get("rows") or []:
+                if (gid and r.get("id") == gid) or (pool and r.get("pool") == pool):
+                    pool = pool or r["pool"]
+                    pos_ids = pos_ids or [str(p["tokenId"]) for p in r.get("positions") or [] if p.get("tokenId")]
+                    break
+        return pool, pos_ids
+
+    if action == "open":
+        pos = cfg["position"]
+        sol_usd = _last_sol_usd() or 150.0
+        sol_amt = float(body.get("sol") or (float(body["usd"]) / sol_usd))
+        args = d_node.ladder_args(
+            str(body["pool"]), sol_amt, int(body.get("slices") or pos["ladderSlices"]),
+            abs(float(body.get("bottom") or pos["rangeBottomPct"])), float(body.get("top") or 0),
+            str(body.get("strategy") or "spot"),
+        )
+        return d_node.run("open_ladder.mjs", args, timeout=900)
+
+    if action in ("close", "claim"):
+        pool, pos_ids = _resolve_positions()
+        if not pool or not pos_ids:
+            return {"ok": False, "error": "posisi Solana tidak ketemu (refresh portfolio dulu)"}
+        results = [d_node.run("close_position.mjs", ["--pool", pool, "--position", pid], timeout=300) for pid in pos_ids]
+        ok = all(r.get("ok") for r in results)
+        return {"ok": ok, "results": results, "error": next((r.get("error") for r in results if not r.get("ok")), None)}
+
+    if action in ("closeswap", "reenter"):
+        pool, pos_ids = _resolve_positions()
+        if not pool or not pos_ids:
+            return {"ok": False, "error": "posisi Solana tidak ketemu (refresh portfolio dulu)"}
+        pos = cfg["position"]
+        args = ["--pool", pool, "--positions", ",".join(pos_ids),
+                "--maxloss", str(float(body.get("maxloss") or cfg["trade"]["maxLossPct"]))]
+        if action == "reenter":
+            args += ["--reopen", "--slices", str(int(body.get("slices") or len(pos_ids) or pos["ladderSlices"])),
+                     "--bottom", str(abs(float(body.get("bottom") or pos["rangeBottomPct"]))),
+                     "--top", str(float(body.get("top") or 0)), "--strategy", str(body.get("strategy") or "spot")]
+        return d_node.run("reenter.mjs", args, timeout=1500)
+
+    if action == "swap":
+        mint = str(body.get("mint") or body.get("token") or "").strip()
+        if not mint:
+            return {"ok": False, "error": "mint token Solana kosong"}
+        args = ["--mint", mint, "--maxloss", str(float(body.get("maxloss") or cfg["trade"]["maxLossPct"]))]
+        if body.get("pool"):
+            args += ["--pool", str(body["pool"])]
+        return d_node.run("sell.mjs", args, timeout=300)
+
+    if action == "cleanup":
+        return d_node.run("cleanup.mjs", ["--maxloss", str(float(body.get("maxloss") or cfg["trade"]["maxLossPct"]))], timeout=600)
+
+    return {"ok": False, "error": f"aksi Solana '{action}' belum didukung"}
+
+
 def start_background_boot() -> None:
-    """Warm up Elysium & RH on-chain swap indexes in background threads so server startup is instant."""
+    """Warm up Elysium, RH, and Solana engines in background threads so server startup is instant."""
     if _offline():
         return
-    for fn, name in ((ensure_elysium, "elysium"), (ensure_rh, "rh")):
+    for fn, name in ((ensure_elysium, "elysium"), (ensure_rh, "rh"), (ensure_solana, "solana")):
         def _run(f=fn, n=name):
             try:
                 f()

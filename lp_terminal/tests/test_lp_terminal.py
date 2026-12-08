@@ -246,6 +246,44 @@ class TestWebServer(unittest.TestCase):
         self.assertFalse(lp_res.get("ok"))
         web.feed.clear()
 
+    def test_solana_dlmm_normalization_and_ping_detection(self):
+        from lp_terminal import engines, web
+        from lp_terminal.adapters.base import rank_ping
+        raw_row = {
+            "pool": "PoolSol1234567890",
+            "name": "WIF-SOL",
+            "symbol": "WIF",
+            "tokenMint": "MintWif11111111111111111111111111111111111",
+            "binStep": 80,
+            "baseFeePct": 0.8,
+            "tvlUsd": 85000,
+            "mcapUsd": 1500000,
+            "priceUsd": 0.15,
+            "poolAgeHours": 12.0,
+            "volMcap24h": 1.2,
+            "vol1h": 45000,
+            "vol24": 1800000,
+            "fees": {"1h": 360, "4h": 1200, "24h": 6500},
+            "feePctDay": {"1h": 10.1, "4h": 8.4, "24h": 7.6},
+            "chg5m": 0.5,
+            "priceChg1h": 2.0,
+            "priceChg6h": 4.0,
+            "priceChg24h": 15.0,
+            "solUsd": 150.0,
+            "verdict": {"level": "OPEN", "score": 2, "reasons": [], "info": []},
+        }
+        norm = engines._normalize_dlmm_row(raw_row)
+        self.assertEqual(norm["symbol"], "WIF")
+        self.assertEqual(norm["mcapUsd"], 1500000)
+        cfg = web.load_chain_config("solana")
+        pinged = rank_ping([norm], cfg)
+        self.assertEqual(len(pinged), 1)
+        self.assertEqual(pinged[0]["pingRank"], 1)
+        # Fast search matches by symbol without blocking
+        hits = engines.solana_search("wif", [norm], cfg)
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0]["pool"], "PoolSol1234567890")
+
 
 if __name__ == "__main__":
     unittest.main()
