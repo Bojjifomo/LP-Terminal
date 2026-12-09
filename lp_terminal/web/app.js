@@ -77,7 +77,11 @@ const short = a => a ? a.slice(0, 6) + "…" + a.slice(-4) : "";
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const EXPLORER = ({ elysium: "https://elysium.kinetiq.xyz/explorer", rh: "https://explorer.robinhoodchain.com", solana: "https://solscan.io", bnb: "https://bscscan.com" })[window.__lpChain] || "https://elysium.kinetiq.xyz/explorer";
 const txLink = h => h ? `<a href="${EXPLORER}/tx/${h}" target="_blank" rel="noopener">${h.slice(0, 10)}… ↗</a>` : "";
-const qchip = r => `<span class="qchip ${esc(r.quoteSymbol)}">${esc(r.quoteSymbol)}</span>${r.dex ? `<span class="dex">${esc(r.dex === "v4" ? "v4" : r.venue === "elysiumswap" ? "ES" : (r.dex.includes("v3") || r.dex.includes("v4") || r.dex.includes("DLMM")) ? r.dex : "uni")}</span>` : ""}`;
+const qchip = r => {
+  const d = typeof r.dex === "string" ? r.dex : (r.dex && typeof r.dex === "object" ? String(r.dex.name || r.dex.id || "") : String(r.dex || ""));
+  const lbl = d === "v4" ? "v4" : r.venue === "elysiumswap" ? "ES" : (d.includes("v3") || d.includes("v4") || d.includes("DLMM")) ? d : "uni";
+  return `<span class="qchip ${esc(r.quoteSymbol)}">${esc(r.quoteSymbol)}</span>${d ? `<span class="dex">${esc(lbl)}</span>` : ""}`;
+};
 const HRS = { "5m": 1 / 12, "1h": 1, "6h": 6, "24h": 24 };
 
 // Gate / flag reasons, from the server's terse form to something readable.
