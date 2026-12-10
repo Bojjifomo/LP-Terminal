@@ -504,7 +504,14 @@ def _normalize_dlmm_row(r: dict) -> dict:
         "swaps": {"1h": None},
         "chg": {"5m": r.get("chg5m"), "1h": r.get("priceChg1h"), "6h": r.get("priceChg6h"), "24h": r.get("priceChg24h")},
         "txns": {},
-        "verdict": r.get("verdict") or {"level": "WAIT", "score": 0, "reasons": [], "info": []},
+        "verdict": {
+            "level": str((r.get("verdict") or {}).get("level") or "WAIT"),
+            "score": int((r.get("verdict") or {}).get("score") or 0),
+            "reasons": list((r.get("verdict") or {}).get("reasons") or []),
+            "info": list((r.get("verdict") or {}).get("info") or []),
+            "gatesFailed": list((r.get("verdict") or {}).get("gatesFailed") or []),
+            "flags": list((r.get("verdict") or {}).get("flags") or []),
+        },
         "icon": r.get("icon"),
         "solUsd": r.get("solUsd"),
         "url": f"https://app.meteora.ag/dlmm/{pool}",
@@ -1219,7 +1226,7 @@ def bnb_search(term: str, cached_rows: list[dict], cfg: dict) -> list[dict]:
             for item in (j.get("data") if isinstance(j, dict) else []):
                 row = _parse_gt_bsc_pool(item, now)
                 if row and row["pool"] not in seen:
-                    row["verdict"] = {"level": "OPEN", "score": 0, "reasons": [], "info": []}
+                    row["verdict"] = {"level": "OPEN", "score": 0, "reasons": [], "info": [], "gatesFailed": [], "flags": []}
                     hit.append(row)
                     seen.add(row["pool"])
         except Exception:

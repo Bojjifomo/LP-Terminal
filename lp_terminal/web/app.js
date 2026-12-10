@@ -129,9 +129,33 @@ async function getJson(url, opt, timeoutMs) {
   if (!r.ok) throw new Error(j.error || r.status);
   return j;
 }
+function safeRow(r) {
+  if (!r || typeof r !== "object") return r;
+  const v = (r.verdict && typeof r.verdict === "object") ? r.verdict : {};
+  r.verdict = {
+    ...v,
+    level: String(v.level || "WAIT"),
+    score: Number(v.score || 0),
+    reasons: Array.isArray(v.reasons) ? v.reasons : [],
+    info: Array.isArray(v.info) ? v.info : [],
+    gatesFailed: Array.isArray(v.gatesFailed) ? v.gatesFailed : [],
+    flags: Array.isArray(v.flags) ? v.flags : [],
+  };
+  r.vol = (r.vol && typeof r.vol === "object") ? r.vol : {};
+  r.fees = (r.fees && typeof r.fees === "object") ? r.fees : {};
+  r.feePctDay = (r.feePctDay && typeof r.feePctDay === "object") ? r.feePctDay : {};
+  r.swaps = (r.swaps && typeof r.swaps === "object") ? r.swaps : {};
+  r.chg = (r.chg && typeof r.chg === "object") ? r.chg : {};
+  r.txns = (r.txns && typeof r.txns === "object") ? r.txns : {};
+  r.pool = String(r.pool || "");
+  r.symbol = String(r.symbol || "?");
+  r.quoteSymbol = String(r.quoteSymbol || "");
+  return r;
+}
 async function loadPools(force) {
   try {
     const d = await getJson(`/api/pools${force ? "?force=1" : ""}`);
+    d.rows = Array.isArray(d.rows) ? d.rows.map(safeRow) : [];
     const fresh = state.data && d.ping && (d.ping.new || []).length;
     state.data = d;
     state.loadedAt = Date.now();
@@ -155,9 +179,10 @@ const findRow = pool => (state.data && state.data.rows.find(x => x.pool === pool
 async function runSearch(q) {
   if (!q) { state.search = null; renderPools(); return; }
   $("#searchInfo").classList.remove("hidden");
-  $("#searchInfo").innerHTML = `<span class="muted">🔎 Cari "${esc(q)}" di semua pool v3 + v4 Elysium…</span>`;
+  $("#searchInfo").innerHTML = `<span class="muted">🔎 Cari "${esc(q)}" di semua pool…</span>`;
   try {
-    state.search = { q, rows: (await getJson(`/api/search?q=${encodeURIComponent(q)}`)).rows };
+    const res = await getJson(`/api/search?q=${encodeURIComponent(q)}`);
+    state.search = { q, rows: (Array.isArray(res.rows) ? res.rows : []).map(safeRow) };
   } catch (e) { state.search = { q, rows: [], error: e.message }; }
   renderPools();
 }
@@ -305,8 +330,8 @@ function renderPools() {
   const size = d.sizeUsd, cards = [];
   const fresh = new Set((d.ping && d.ping.new) || []);
   $("#pools tbody").innerHTML = rows.map(r => {
-    const v = r.verdict, pg = pingOf(r.pool);
-    const reasons = [...v.reasons.filter(x => !x.ok), ...v.info].slice(0, 2).map(x => nice(x.text)).join(" · ") || (v.gatesFailed.length ? "" : "gates pass");
+    const v = r.verdict || {}, pg = pingOf(r.pool);
+    const reasons = [...(v.reasons || []).filter(x => !x.ok), ...(v.info || [])].slice(0, 2).map(x => nice(x.text)).join(" · ") || ((v.gatesFailed || []).length ? "" : "gates pass");
     const fee1hPct = r.tvlUsd && r.fees["1h"] != null ? r.fees["1h"] / r.tvlUsd * 100 : null;
     const icon = r.icon ? `<img src="${esc(r.icon)}" alt="" loading="lazy">` : `<span class="ph"></span>`;
     const rank = (pg ? `<span class="rank ${fresh.has(r.pool) ? "new" : ""}" title="PING #${pg.rank}">📡#${pg.rank}</span>` : "")
@@ -337,11 +362,11 @@ function renderDetail(r, keepChart) {
   state.sel = r.pool;
   document.querySelectorAll("#pools tr, .pcard").forEach(tr => tr.classList.toggle("sel", tr.dataset.pool === r.pool));
   if (!keepChart && isPhone()) document.body.classList.add("sheet");
-  const v = r.verdict, size = state.data.sizeUsd;
+  const v = r.verdict || {}, size = state.data.sizeUsd;
   const label = { OPEN: "Semua gate lolos, nggak ada flag.", CAREFUL: "Gate lolos, tapi ada flag: cek dulu.",
-    WAIT: "Belum: ada gate yang belum lolos (bisa berubah).", SKIP: "Skip: fee LP 0% / hook, atau fee tier honeypot." }[v.level];
-  const li = [...v.reasons.map(x => `<li class="${x.ok ? "" : x.flag ? "flag" : "bad"}">${esc(nice(x.text))}</li>`),
-    ...v.info.map(x => `<li class="info ${x.ok ? "" : "bad"}">${esc(x.text)}</li>`)].join("");
+    WAIT: "Belum: ada gate yang belum lolos (bisa berubah).", SKIP: "Skip: fee LP 0% / hook, atau fee tier honeypot." }[v.level] || "";
+  const li = [...(v.reasons || []).map(x => `<li class="${x.ok ? "" : x.flag ? "flag" : "bad"}">${esc(nice(x.text))}</li>`),
+    ...(v.info || []).map(x => `<li class="info ${x.ok ? "" : "bad"}">${esc(x.text)}</li>`)].join("");
   const old = keepChart ? $("#detail .chart") : null;
   const pg = pingOf(r.pool);
   const tx = r.txns && r.txns.h1 ? `${r.txns.h1.buys} buy / ${r.txns.h1.sells} sell (1 jam)` : "";
@@ -529,12 +554,12 @@ function openZap(r, size) {
     const top = parseFloat($("#zTop").value) || 0, slices = parseInt($("#zSlices").value, 10) || 5;
     $("#zAlt").textContent = ["USDC", "USDT", "USDG"].includes(r.quoteSymbol) ? r.quoteSymbol : (ethUsd() ? `≈ ${fmtEth(sz / ethUsd())} HYPE` : (r.quoteSymbol || ""));
     const sizePct = r.tvlUsd ? sz / r.tvlUsd * 100 : null;
-    const gateFails = r.verdict.gatesFailed.map(nice);
+    const gateFails = ((r.verdict && r.verdict.gatesFailed) || []).map(nice);
     const warn = [];
     if (sz > maxUsd + 1e-9) warn.push(`⛔ ${fmtUsd(sz)} di atas cap loss budget ${fmtUsd(maxUsd)}`);
     if (sizePct != null && sizePct > 25) warn.push(`⚠ Size ${sizePct.toFixed(0)}% dari TVL pool: lu bakal jadi bagian besar likuiditasnya`);
     if (bottom <= top) warn.push("⛔ bottom harus lebih dalam dari mulai");
-    const flags = r.verdict.flags.map(f => "⚠ " + nice(f));
+    const flags = ((r.verdict && r.verdict.flags) || []).map(f => "⚠ " + nice(f));
     $("#zBody").innerHTML = `<div class="vbox ${gateFails.length ? "WAIT" : flags.length ? "CAREFUL" : "OPEN"}" style="margin:0 0 10px">
         <span class="lv">${gateFails.length ? "GATE ✗" : flags.length ? "CAREFUL" : "OPEN"}</span>
         ${gateFails.length ? esc(gateFails.join(" · ")) : `Gate lolos · ${fmtPct(sizePct, 2)} dari TVL`}</div>
