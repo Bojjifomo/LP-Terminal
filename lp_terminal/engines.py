@@ -585,45 +585,74 @@ def solana_portfolio(wallet: str, cfg: dict, balances_fn=None) -> dict | None:
     for r in (pf.get("rows") or []):
         pid = r.get("pool") or ""
         g = by_pool.get(pid)
-        pos_id = r.get("position") or ""
+        pos_id = str(r.get("position") or "")
+        in_rng = bool(r.get("inRange"))
         if g is None:
             val_sol = float(r.get("poolBalancesSol") or 0)
             fee_sol = float(r.get("poolUnclaimedSol") or 0)
             pnl_sol = float(r.get("poolPnlSol") if r.get("poolPnlSol") is not None else (r.get("pnlSol") or 0))
             dep_sol = float(r.get("poolDepositSol") or 0)
-            state = "below" if r.get("below") else ("in" if r.get("inRange") else "above")
+            state = "below" if r.get("below") else ("in" if in_rng else "above")
+            raw_pnl_pct = r.get("poolPnlPct") if r.get("poolPnlPct") is not None else r.get("pnlPct")
+            try:
+                pnl_pct = round(float(raw_pnl_pct), 2) if raw_pnl_pct not in (None, "") else (round(pnl_sol / dep_sol * 100.0, 2) if dep_sol > 0 else 0.0)
+            except Exception:
+                pnl_pct = 0.0
+            r_min = float(r["rangeMin"]) if r.get("rangeMin") not in (None, "") else None
+            r_max = float(r["rangeMax"]) if r.get("rangeMax") not in (None, "") else None
+            px = float(r["price"]) if r.get("price") not in (None, "") else None
+            range_pct = round(((px - r_min) / (r_max - r_min)) * 100.0, 2) if (px is not None and r_min is not None and r_max is not None and r_max > r_min) else None
+            width_pct = round(((r_max - r_min) / r_min) * 100.0, 2) if (r_min and r_max and r_min > 0) else None
+            edge_pct = round(min(abs(px - r_min) / px, abs(r_max - px) / px) * 100.0, 2) if (state == "in" and px and r_min is not None and r_max is not None and px > 0) else None
+            mcap = float(r["mcapUsd"]) if r.get("mcapUsd") not in (None, "") else None
+            cap_lo = round(mcap * (r_min / px), 2) if (mcap and px and r_min and px > 0) else None
+            cap_hi = round(mcap * (r_max / px), 2) if (mcap and px and r_max and px > 0) else None
+            bstep = r.get("binStep")
+            fee_pct = r.get("baseFeePct") if r.get("baseFeePct") is not None else r.get("lpFeePct")
             g = {
                 "id": f"sol-{pid[:10]}",
                 "pool": pid,
                 "symbol": r.get("symbol") or pid[:6],
                 "quoteSymbol": "SOL",
-                "binStep": r.get("binStep"),
-                "positions": [{"tokenId": pos_id}] if pos_id else [],
-                "posCount": 1 if pos_id else 0,
+                "dex": f"DLMM {bstep}bp" if bstep else "DLMM",
+                "binStep": bstep,
+                "lpFeePct": round(float(fee_pct), 2) if fee_pct not in (None, "") else 0,
+                "positions": [{"tokenId": pos_id or pid[:8]}],
+                "posCount": 1,
+                "inRangeCount": 1 if in_rng else 0,
                 "ofPool": 1,
                 "nth": 1,
                 "valueUsd": round(val_sol * sol_usd, 2),
                 "feesUsd": round(fee_sol * sol_usd, 2),
                 "pnlUsd": round(pnl_sol * sol_usd, 2),
                 "depositUsd": round(dep_sol * sol_usd, 2),
-                "pnlPct": r.get("poolPnlPct") if r.get("poolPnlPct") is not None else r.get("pnlPct"),
+                "pnlPct": pnl_pct,
                 "state": state,
-                "heldHours": round(float(r["heldMin"]) / 60, 2) if r.get("heldMin") is not None else None,
-                "rangeMin": r.get("rangeMin"),
-                "rangeMax": r.get("rangeMax"),
-                "price": r.get("price"),
+                "heldHours": round(float(r["heldMin"]) / 60, 2) if r.get("heldMin") not in (None, "") else None,
+                "rangeMin": r_min,
+                "rangeMax": r_max,
+                "price": px,
+                "rangePct": range_pct,
+                "widthPct": width_pct,
+                "edgePct": edge_pct,
+                "mcapUsd": mcap,
+                "capLo": cap_lo,
+                "capHi": cap_hi,
                 "events": r.get("events") or [],
             }
             by_pool[pid] = g
         elif pos_id:
             g["positions"].append({"tokenId": pos_id})
             g["posCount"] = len(g["positions"])
+            if in_rng:
+                g["inRangeCount"] = int(g.get("inRangeCount") or 0) + 1
 
     rows = list(by_pool.values())
     val_usd = round(float(pf.get("valueSol") or 0) * sol_usd, 2)
     fee_usd = round(float(pf.get("unclaimedSol") or 0) * sol_usd, 2)
     pnl_usd = round(float(pf.get("pnlSol") or 0) * sol_usd, 2)
     dep_usd = round(float(pf.get("depositSol") or 0) * sol_usd, 2)
+    wallet_usd = round(float(wallet_sol or 0) * sol_usd + float(wallet_usdc or 0), 2) if (wallet_sol is not None or wallet_usdc is not None) else None
     return {
         "chain": "solana",
         "t": pf.get("t") or time.time(),
@@ -634,6 +663,7 @@ def solana_portfolio(wallet: str, cfg: dict, balances_fn=None) -> dict | None:
         "feesUsd": fee_usd,
         "pnlUsd": pnl_usd,
         "depositUsd": dep_usd,
+        "walletUsd": wallet_usd,
         "balances": {
             "usdc": wallet_usdc,
             "hype": wallet_sol,
@@ -645,6 +675,7 @@ def solana_portfolio(wallet: str, cfg: dict, balances_fn=None) -> dict | None:
         },
         "partial": False,
         "solUsd": sol_usd,
+        "ethUsd": sol_usd,
     }
 
 
@@ -979,6 +1010,12 @@ def bnb_portfolio(wallet: str, cfg: dict) -> dict | None:
     if isinstance(res.get("v4TokenIds"), list):
         _save_bnb_v4_ids(wallet, res["v4TokenIds"], replace=True)
     _enrich_bnb_portfolio(res)
+    bnb_px = float(res.get("bnbUsd") or 0)
+    if bnb_px > 0:
+        res.setdefault("ethUsd", bnb_px)
+    bal = res.get("balances") or {}
+    if res.get("walletUsd") is None and bal:
+        res["walletUsd"] = round(float(bal.get("usdc") or 0) + (float(bal.get("hype") or 0) + float(bal.get("whype") or 0)) * (bnb_px or 600.0), 2)
     res.setdefault("t", time.time())
     return res
 

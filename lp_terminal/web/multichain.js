@@ -3,10 +3,10 @@
 (function () {
   const VALID = ["elysium", "rh", "solana", "bnb"];
   const META = {
-    elysium: { native: "HYPE", unitBtn: "H HYPE", quotes: ["USDC", "HYPE"], tight: true },
-    rh: { native: "ETH", unitBtn: "Ξ ETH", quotes: ["USDG", "ETH"], tight: true },
-    solana: { native: "SOL", unitBtn: "◎ SOL", quotes: ["USDC", "SOL"], tight: false },
-    bnb: { native: "BNB", unitBtn: "◈ BNB", quotes: ["USDT"], tight: true },
+    elysium: { name: "Elysium", native: "HYPE", unitBtn: "H HYPE", defaultUnit: "usd", quotes: ["USDC", "HYPE"], tight: true, hasDexFilter: true, dexDesc: "USDC/HYPE v3+v4" },
+    rh: { name: "Robinhood", native: "ETH", unitBtn: "Ξ ETH", defaultUnit: "usd", quotes: ["USDG", "ETH"], tight: true, hasDexFilter: true, dexDesc: "USDG/ETH v3+v4" },
+    solana: { name: "Solana", native: "SOL", unitBtn: "◎ SOL", defaultUnit: "eth", quotes: ["SOL", "USDC"], tight: false, hasDexFilter: false, dexDesc: "Meteora DLMM" },
+    bnb: { name: "BNB Chain", native: "BNB", unitBtn: "◈ BNB", defaultUnit: "usd", quotes: ["USDT"], tight: true, hasDexFilter: true, dexDesc: "PancakeSwap/Uniswap v3+v4 USDT" },
   };
   let chain = "elysium";
   try {
@@ -14,6 +14,7 @@
     if (VALID.includes(saved)) chain = saved;
   } catch (e) {}
   window.__lpChain = chain;
+  window.__lpChainMeta = META[chain] || META.elysium;
   document.documentElement.dataset.chain = chain;
 
   // Attach ?chain=<active> and X-LP-Chain header to every /api/* fetch call
@@ -43,6 +44,10 @@
     if (unitBtn) unitBtn.textContent = m.unitBtn;
     const tabTight = document.getElementById("tabTight");
     if (tabTight) tabTight.classList.toggle("hidden", !m.tight);
+    const dexSel = document.getElementById("dex");
+    if (dexSel && dexSel.closest("label")) {
+      dexSel.closest("label").classList.toggle("hidden", !m.hasDexFilter);
+    }
     const qSel = document.getElementById("quote");
     if (qSel) {
       qSel.innerHTML = `<option value="">semua</option>` + m.quotes.map(q => `<option value="${q}">${q}</option>`).join("");

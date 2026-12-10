@@ -43,9 +43,13 @@ const tiny = a => {
   const digits = Math.round(a * Math.pow(10, z + 3)).toString().slice(0, 3);
   return "0.0" + String(z).split("").map(d => SUB[+d]).join("") + digits;
 };
+const chainId = () => window.__lpChain || "elysium";
+const chainMeta = () => window.__lpChainMeta || { name: "Elysium", native: "HYPE", defaultUnit: "usd", dexDesc: "v3+v4" };
+const toNum = v => (v == null || v === "" || typeof v === "boolean") ? NaN : Number(v);
 const fmtUsd = v => {
-  if (v == null || !isFinite(v)) return "--";
-  const a = Math.abs(v), s = v < 0 ? "-" : "";
+  const n = toNum(v);
+  if (!isFinite(n)) return "--";
+  const a = Math.abs(n), s = n < 0 ? "-" : "";
   if (a >= 1e9) return s + "$" + (a / 1e9).toFixed(2) + "B";
   if (a >= 1e6) return s + "$" + (a / 1e6).toFixed(2) + "M";
   if (a >= 1e3) return s + "$" + (a / 1e3).toFixed(a >= 1e5 ? 1 : 2) + "k";
@@ -54,25 +58,49 @@ const fmtUsd = v => {
   return s + "$" + tiny(a);
 };
 const fmtEth = v => {
-  if (v == null || !isFinite(v)) return "--";
-  const a = Math.abs(v), s = v < 0 ? "-" : "";
-  if (a >= 1e4) return s + "H" + (a / 1e3).toFixed(1) + "k";
-  if (a >= 10) return s + "H" + a.toFixed(1);
-  if (a >= 0.01) return s + "H" + a.toFixed(3);
-  if (a === 0) return "H0";
-  return s + "H" + tiny(a);
+  const n = toNum(v);
+  if (!isFinite(n)) return "--";
+  const a = Math.abs(n), s = n < 0 ? "-" : "";
+  const cid = chainId(), sym = chainMeta().native || "HYPE";
+  const numStr = a >= 1e4 ? (a / 1e3).toFixed(1) + "k"
+    : a >= 100 ? a.toFixed(1)
+    : a >= 1 ? a.toFixed(2)
+    : a >= 0.001 ? a.toFixed(3)
+    : a === 0 ? "0" : tiny(a);
+  return cid === "elysium" ? `${s}H${numStr}` : `${s}${numStr} ${sym}`;
 };
-const fmtNum = v => v == null || !isFinite(v) ? "--" : Math.abs(v) >= 1e6 ? (v / 1e6).toFixed(2) + "M" : Math.abs(v) >= 1e3 ? v.toLocaleString("en-US", { maximumFractionDigits: 0 }) : Math.abs(v) >= 1 ? v.toFixed(2) : v.toPrecision(3);
-const fmtPct = (v, d = 1, sign = false) => v == null || !isFinite(v) ? "--" : (sign && v > 0 ? "+" : "") + v.toFixed(d) + "%";
-const ethUsd = () => (state.data && state.data.ethUsd) || (state.pf && state.pf.ethUsd) || null;
-// Every dollar amount goes through mU, so the $ / H switch changes the whole page.
+const fmtNum = v => {
+  const n = toNum(v);
+  if (!isFinite(n)) return "--";
+  return Math.abs(n) >= 1e6 ? (n / 1e6).toFixed(2) + "M" : Math.abs(n) >= 1e3 ? n.toLocaleString("en-US", { maximumFractionDigits: 0 }) : Math.abs(n) >= 1 ? n.toFixed(2) : n.toPrecision(3);
+};
+const fmtPct = (v, d = 1, sign = false) => {
+  const n = toNum(v);
+  if (!isFinite(n)) return "--";
+  return (sign && n > 0 ? "+" : "") + n.toFixed(d) + "%";
+};
+const ethUsd = () => {
+  const d = state.data || {}, pf = state.pf || {}, cid = chainId();
+  if (cid === "solana") return toNum(d.solUsd || pf.solUsd || d.ethUsd || pf.ethUsd) || null;
+  if (cid === "bnb") return toNum(d.bnbUsd || pf.bnbUsd || d.ethUsd || pf.ethUsd) || null;
+  return toNum(d.hypeUsd || d.ethUsd || pf.ethUsd) || null;
+};
+// Every dollar amount goes through mU, so the $ / native switch changes the whole page.
 const mU = usd => {
-  if (usd == null || !isFinite(usd)) return "--";
-  return state.unit === "eth" && ethUsd() ? fmtEth(usd / ethUsd()) : fmtUsd(usd);
+  const n = toNum(usd);
+  if (!isFinite(n)) return "--";
+  return state.unit === "eth" && ethUsd() ? fmtEth(n / ethUsd()) : fmtUsd(n);
 };
-const mAlt = usd => usd == null || !ethUsd() ? "" : state.unit === "eth" ? fmtUsd(usd) : fmtEth(usd / ethUsd());
-const cls = v => v == null ? "muted" : v > 0 ? "pos" : v < 0 ? "neg" : "muted";
-const age = h => h == null ? "--" : h < 1 ? Math.round(h * 60) + "m" : h < 48 ? h.toFixed(1) + "h" : (h / 24).toFixed(1) + "d";
+const mAlt = usd => {
+  const n = toNum(usd);
+  return !isFinite(n) || !ethUsd() ? "" : state.unit === "eth" ? fmtUsd(n) : fmtEth(n / ethUsd());
+};
+const cls = v => { const n = toNum(v); return !isFinite(n) ? "muted" : n > 0 ? "pos" : n < 0 ? "neg" : "muted"; };
+const age = h => {
+  const n = toNum(h);
+  if (!isFinite(n)) return "--";
+  return n < 1 ? Math.round(n * 60) + "m" : n < 48 ? n.toFixed(1) + "h" : (n / 24).toFixed(1) + "d";
+};
 const short = a => a ? a.slice(0, 6) + "…" + a.slice(-4) : "";
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const EXPLORER = ({ elysium: "https://elysium.kinetiq.xyz/explorer", rh: "https://explorer.robinhoodchain.com", solana: "https://solscan.io", bnb: "https://bscscan.com" })[window.__lpChain] || "https://elysium.kinetiq.xyz/explorer";
@@ -253,14 +281,21 @@ function rowsView() {
 
 // ---------- render: top ----------
 function renderTop() {
-  const d = state.data;
+  const d = state.data, cid = chainId(), cm = chainMeta();
+  const natPx = ethUsd();
+  $("#stEth").innerHTML = `${esc(cm.native)} <b>${fmtUsd(natPx)}</b>`;
   if (d) {
-    $("#stEth").innerHTML = `HYPE <b>${fmtUsd(d.hypeUsd || d.ethUsd)}</b>`;
     $("#stCap").textContent = `max ${mU(d.maxPositionUsd)} / posisi`;
     const ix = d.index || {};
     const chip = $("#idxChip");
     const lag = ix.lagBlocks != null ? ` · lag ${ix.lagBlocks} blk` : "";
-    chip.textContent = `⛓ ${ix.pools || 0} pool · v4 ${ix.poolsV4 || 0} · v3 ${ix.poolsV3 || 0} · ${(ix.coverageHours || 0).toFixed(1)}h${lag}`;
+    if (cid === "solana") {
+      chip.textContent = `◎ ${ix.pools || (d.rows || []).length} DLMM pool · ${(ix.coverageHours || 24).toFixed(0)}h`;
+    } else if (cid === "bnb") {
+      chip.textContent = `◈ ${ix.pools || (d.rows || []).length} BSC pool · v3+v4`;
+    } else {
+      chip.textContent = `⛓ ${ix.pools || 0} pool · v4 ${ix.poolsV4 || 0} · v3 ${ix.poolsV3 || 0} · ${(ix.coverageHours || 0).toFixed(1)}h${lag}`;
+    }
     chip.classList.toggle("err", !!ix.error || ix.phase === "backfill");
     chip.title = ix.error ? `Index error: ${ix.error}` : `Head ${ix.head || "?"} / chain ${ix.chainHead || "?"} · retry ${ix.retries || 0}. Klik = refresh.`;
     const line = $("#idxLine");
@@ -277,8 +312,8 @@ function renderTop() {
     $("#stNet").innerHTML = `posisi <b>${mU(pf.valueUsd)}</b>`;
     $("#stFees").innerHTML = `fees unclaimed <b>${mU(pf.feesUsd)}</b>`;
     $("#stWallet").innerHTML = `wallet <b>${mU(pf.walletUsd)}</b>`;
-    $("#posCount").textContent = pf.rows.length;
-    $("#posCount").classList.toggle("hidden", !pf.rows.length);
+    $("#posCount").textContent = (pf.rows || []).length;
+    $("#posCount").classList.toggle("hidden", !(pf.rows || []).length);
   }
   tickAge();
 }
@@ -305,7 +340,7 @@ function renderSearchInfo() {
   const el = $("#searchInfo"), s = state.search;
   el.classList.toggle("hidden", !s);
   if (!s) return;
-  el.innerHTML = `<span class="muted">🔎 <b>${esc(s.q)}</b>: ${s.rows.length} pool USDC/HYPE v3+v4${s.error ? ` · <span class="neg">${esc(s.error)}</span>` : ""} · semua pool, tanpa filter TVL</span>
+  el.innerHTML = `<span class="muted">🔎 <b>${esc(s.q)}</b>: ${s.rows.length} pool ${esc(chainMeta().dexDesc || "")}${s.error ? ` · <span class="neg">${esc(s.error)}</span>` : ""} · semua pool, tanpa filter TVL</span>
     <span class="spacer"></span><button class="btn" id="clearSearch">✕ balik ke daftar</button>`;
   $("#clearSearch").onclick = () => { $("#q").value = ""; runSearch(""); };
 }
@@ -1038,6 +1073,34 @@ function depthBox(p) {
 }
 
 // ---------- portfolio ----------
+function safePfRow(p) {
+  if (!p || typeof p !== "object") return p;
+  const numOrNull = v => { const n = toNum(v); return isFinite(n) ? n : null; };
+  const numOr0 = v => { const n = toNum(v); return isFinite(n) ? n : 0; };
+  p.valueUsd = numOr0(p.valueUsd);
+  p.feesUsd = numOr0(p.feesUsd);
+  p.depositUsd = numOr0(p.depositUsd);
+  p.pnlUsd = numOr0(p.pnlUsd);
+  p.pnlPct = numOrNull(p.pnlPct);
+  p.heldHours = numOrNull(p.heldHours);
+  p.rangePct = numOrNull(p.rangePct);
+  p.edgePct = numOrNull(p.edgePct);
+  p.widthPct = numOrNull(p.widthPct);
+  p.mcapUsd = numOrNull(p.mcapUsd);
+  p.capLo = numOrNull(p.capLo);
+  p.capHi = numOrNull(p.capHi);
+  p.poolFeeDay1h = numOrNull(p.poolFeeDay1h);
+  p.poolFeeDay24h = numOrNull(p.poolFeeDay24h);
+  p.poolApy24h = numOrNull(p.poolApy24h);
+  p.poolVol24h = numOrNull(p.poolVol24h);
+  p.poolTvlUsd = numOrNull(p.poolTvlUsd);
+  p.lpFeePct = numOrNull(p.lpFeePct);
+  p.positions = Array.isArray(p.positions) && p.positions.length ? p.positions : [{ tokenId: String(p.id || p.pool || "?").slice(0, 10) }];
+  p.posCount = Number(p.posCount || p.positions.length || 1);
+  p.inRangeCount = Number(p.inRangeCount || 0);
+  p.events = Array.isArray(p.events) ? p.events : [];
+  return p;
+}
 let pfSeq = 0;
 async function loadPortfolio(force) {
   const w = $("#wallet").value.trim();
@@ -1055,6 +1118,7 @@ async function loadPortfolio(force) {
     pf = { error: e.message };
   }
   if (seq !== pfSeq) return;
+  if (pf && Array.isArray(pf.rows)) pf.rows = pf.rows.map(safePfRow);
   state.pf = pf;
   renderPortfolio();
   renderTop();
@@ -1136,14 +1200,17 @@ function renderPortfolio() {
   const armed = Object.values((pf.auto && pf.auto.rules) || {}).filter(r => r.status === "armed").length;
   const warn = pf.stale ? `<span class="warn">⚠ refresh gagal (${esc(pf.stale)}), ini data terakhir</span>`
     : pf.partial ? `<span class="warn" title="${esc((pf.warnings || []).join("\n"))}">⚠ sebagian posisi gagal dibaca, auto nunggu baca berikutnya</span>` : "";
-  const qSym = b.quoteSymbol || "USDC", nSym = b.nativeSymbol || "HYPE";
+  const qSym = b.quoteSymbol || "USDC", nSym = b.nativeSymbol || chainMeta().native || "HYPE";
+  const walletLine = chainId() === "solana"
+    ? `${b.hype != null ? Number(b.hype).toFixed(4) : "--"} SOL${b.usdc ? " · " + Number(b.usdc).toFixed(2) + " USDC" : ""}`
+    : `${b.usdc != null ? Number(b.usdc).toFixed(2) : "--"} ${esc(qSym)} · ${b.hype != null ? Number(b.hype).toFixed(4) : "--"} ${esc(nSym)}${b.whype ? " · " + Number(b.whype).toFixed(4) + " W" + esc(nSym) : ""}`;
   $("#pfSummary").innerHTML = `<span>nilai <b>${mU(pf.valueUsd)}</b>${pf.valueHype != null ? ` <span class="muted">${fmtEth(pf.valueHype)}</span>` : ""}</span>
     <span>fees unclaimed <b class="pos">${mU(pf.feesUsd)}</b></span>
     <span>PnL <b class="big ${cls(pf.pnlUsd)}">${pf.pnlUsd > 0 ? "+" : ""}${mU(pf.pnlUsd)}</b> <span class="${cls(pnlPct)}">${fmtPct(pnlPct, 2, true)}</span></span>
     <span>deposit <b>${mU(pf.depositUsd)}</b></span>
-    <span>wallet <b>${b.usdc != null ? Number(b.usdc).toFixed(2) : "--"} ${esc(qSym)} · ${b.hype != null ? Number(b.hype).toFixed(4) : "--"} ${esc(nSym)}${b.whype ? " · " + Number(b.whype).toFixed(4) + " W" + esc(nSym) : ""}</b></span>
+    <span>wallet <b>${walletLine}</b></span>
     <span><button class="btn mini" id="autoCfg" title="Batas auto, rule yang nyala, dan log">⚙ Auto</button> <button class="btn mini ${g.paused ? "danger" : ""}" id="autoPause" title="Jeda / lanjutkan semua rule auto">${g.paused ? "▶ lanjutkan auto" : `⏸ jeda auto (${armed} nyala)`}</button></span>
-    <span class="muted">dicek ${new Date(pf.t * 1000).toLocaleTimeString()}</span>${warn}`;
+    <span class="muted">dicek ${new Date((pf.t || Date.now() / 1000) * 1000).toLocaleTimeString()}</span>${warn}`;
   renderRiskRadar(pf);
   const lefts = pf.leftovers || [];
   $("#pfLeft").classList.toggle("hidden", !lefts.length);
@@ -1153,10 +1220,11 @@ function renderPortfolio() {
   const ap = $("#autoPause");
   if (ap) ap.onclick = () => setAutoGlobal({ paused: !g.paused });
   if ($("#autoCfg")) $("#autoCfg").onclick = openAutoSettings;
-  $("#pfEmpty").classList.toggle("hidden", pf.rows.length > 0);
-  if (!pf.rows.length) $("#pfEmpty").textContent = "Nggak ada posisi v3/v4 terbuka di wallet ini.";
+  $("#pfEmpty").classList.toggle("hidden", (pf.rows || []).length > 0);
+  if (!(pf.rows || []).length) $("#pfEmpty").textContent = chainId() === "solana" ? "Nggak ada posisi Meteora DLMM terbuka di wallet ini." : "Nggak ada posisi v3/v4 terbuka di wallet ini.";
   const cards = [];
-  $("#positions tbody").innerHTML = pf.rows.map(p => {
+  const fmtPosId = id => { const s = String(id || ""); return s.length > 14 ? short(s) : "#" + s; };
+  $("#positions tbody").innerHTML = (pf.rows || []).map(p => {
     const ev = p.events || [];
     const exit = ev.find(e => e.kind === "close"), alerts = ev.filter(e => e.kind === "alert").map(e => e.msg);
     const status = exit ? `<span class="badge WAIT">EXIT</span> <span class="neg">${esc(exit.msg)}</span>`
@@ -1166,19 +1234,24 @@ function renderPortfolio() {
       : `<span class="badge CAREFUL">OOR</span> <span class="warn">${p.state === "above" ? "di atas range, fee berhenti" : "di bawah range, pegang token"}</span>`;
     const pg = pingOf(p.pool), busy = state.busy[p.id], note = state.note[p.id];
     const head = `${esc(p.symbol)}${p.ofPool > 1 ? `<span class="nth">#${p.nth}</span>` : ""}${qchip(p)}${kindChip(p)}${pg ? `<span class="rank">📡#${pg.rank}</span>` : ""}`;
-    const sub = `NFT #${p.positions[0].tokenId}${p.posCount > 1 ? "–" + p.positions[p.posCount - 1].tokenId + " · " + p.inRangeCount + "/" + p.posCount + " in range" : ""} · ${age(p.heldHours)} · fee ${p.lpFeePct}%`;
+    const firstId = p.positions[0].tokenId, lastId = p.positions[p.positions.length - 1].tokenId;
+    const idLabel = chainId() === "solana"
+      ? `DLMM ${fmtPosId(firstId)}${p.posCount > 1 ? ` (+${p.posCount - 1}) · ${p.inRangeCount}/${p.posCount} in range` : ""}`
+      : `NFT ${fmtPosId(firstId)}${p.posCount > 1 ? "–" + lastId + " · " + p.inRangeCount + "/" + p.posCount + " in range" : ""}`;
+    const sub = `${idLabel} · ${age(p.heldHours)}${p.lpFeePct != null ? " · fee " + p.lpFeePct + "%" : ""}`;
     const poolRow = (state.data && state.data.rows || []).find(x => x.pool && p.pool && x.pool.toLowerCase() === p.pool.toLowerCase());
-    const d24 = p.poolFeeDay24h != null ? p.poolFeeDay24h : (poolRow && poolRow.feePctDay ? poolRow.feePctDay["24h"] : null);
-    const d1 = p.poolFeeDay1h != null ? p.poolFeeDay1h : (poolRow && poolRow.feePctDay ? poolRow.feePctDay["1h"] : null);
-    const apy24 = p.poolApy24h != null ? p.poolApy24h : (d24 != null ? d24 * 365 : null);
+    const d24 = toNum(p.poolFeeDay24h != null ? p.poolFeeDay24h : (poolRow && poolRow.feePctDay ? poolRow.feePctDay["24h"] : null));
+    const d1 = toNum(p.poolFeeDay1h != null ? p.poolFeeDay1h : (poolRow && poolRow.feePctDay ? poolRow.feePctDay["1h"] : null));
+    const hasD24 = isFinite(d24), hasD1 = isFinite(d1);
+    const apy24 = hasD24 ? (isFinite(toNum(p.poolApy24h)) ? toNum(p.poolApy24h) : d24 * 365) : NaN;
     const v24 = p.poolVol24h != null ? p.poolVol24h : (poolRow && poolRow.volUsd ? poolRow.volUsd["24h"] : null);
     const tvl = p.poolTvlUsd != null ? p.poolTvlUsd : (poolRow ? poolRow.tvlUsd : null);
-    const apyRef = d24 != null ? d24 : d1;
+    const apyRef = hasD24 ? d24 : (hasD1 ? d1 : null);
     const apyCls = apyRef == null ? "muted" : apyRef >= 4 ? "pos" : apyRef >= 1 ? "warn" : "neg";
-    const fmtApy = v => v == null ? "--" : (v >= 1000 ? Math.round(v).toLocaleString() : v.toFixed(0)) + "% APY";
-    const apyTip = `Real-time pool yield · 24h: ${d24 != null ? d24.toFixed(2) + "%/hari (" + fmtApy(apy24) + ")" : "--"} · 1h: ${d1 != null ? d1.toFixed(2) + "%/hari" : "--"}${v24 != null ? " · Vol 24h " + fmtUsd(v24) : ""}${tvl != null ? " · TVL " + fmtUsd(tvl) : ""}`;
-    const apyLine = (d24 != null || d1 != null)
-      ? `<span class="sub" title="${esc(apyTip)}">pool 24h <b class="${apyCls}">${d24 != null ? d24.toFixed(2) + "%/d" : "--"}</b>${apy24 != null ? ` <span class="muted">(${fmtApy(apy24)})</span>` : ""}${d1 != null ? ` · 1h <b class="${d1 >= 4 ? "pos" : d1 >= 1 ? "warn" : "neg"}">${d1.toFixed(2)}%/d</b>` : ""}</span>`
+    const fmtApy = v => !isFinite(v) ? "--" : (v >= 1000 ? Math.round(v).toLocaleString() : v.toFixed(0)) + "% APY";
+    const apyTip = `Real-time pool yield · 24h: ${hasD24 ? d24.toFixed(2) + "%/hari (" + fmtApy(apy24) + ")" : "--"} · 1h: ${hasD1 ? d1.toFixed(2) + "%/hari" : "--"}${v24 != null ? " · Vol 24h " + fmtUsd(v24) : ""}${tvl != null ? " · TVL " + fmtUsd(tvl) : ""}`;
+    const apyLine = (hasD24 || hasD1)
+      ? `<span class="sub" title="${esc(apyTip)}">pool 24h <b class="${apyCls}">${hasD24 ? d24.toFixed(2) + "%/d" : "--"}</b>${isFinite(apy24) ? ` <span class="muted">(${fmtApy(apy24)})</span>` : ""}${hasD1 ? ` · 1h <b class="${d1 >= 4 ? "pos" : d1 >= 1 ? "warn" : "neg"}">${d1.toFixed(2)}%/d</b>` : ""}</span>`
       : "";
     const dep = `${p.depositEst ? "≈" : ""}${mU(p.depositUsd)}`;
     const pnl = `<span class="big ${cls(p.pnlUsd)}">${p.pnlUsd > 0 ? "+" : ""}${mU(p.pnlUsd)}</span><span class="sub"><span class="${cls(p.pnlPct)}">${fmtPct(p.pnlPct, 2, true)}</span> · ${mAlt(p.pnlUsd)}</span>
@@ -1489,7 +1562,7 @@ async function openSettings() {
 // ---------- wiring ----------
 function setUnit(u) {
   state.unit = u;
-  store.set("unit", u);
+  try { localStorage.setItem("lpterm.unit." + chainId(), u); } catch (e) {}
   document.querySelectorAll("#unit button").forEach(b => b.classList.toggle("on", b.dataset.u === u));
   renderTop();
   if (state.data) renderPools();
@@ -1845,12 +1918,17 @@ document.querySelectorAll("#bottomnav button").forEach(b => b.onclick = () => {
   state.win = store.get("win", "1h");
   document.querySelectorAll("#win button").forEach(x => x.classList.toggle("on", x.dataset.w === state.win));
   state.sort = store.get("sort", state.sort);
-  try { if (localStorage.getItem("elyterm.dex") != null) $("#dex").value = localStorage.getItem("elyterm.dex"); } catch (e) {}
+  try {
+    if (!chainMeta().hasDexFilter) $("#dex").value = "";
+    else if (localStorage.getItem("elyterm.dex") != null) $("#dex").value = localStorage.getItem("elyterm.dex");
+  } catch (e) {}
   applyCols();
   const f = store.get("filters", null);
   if (f) { $("#hideSkip").checked = f.skip !== false; $("#quote").value = f.quote || ""; }
   $("#tvl").value = store.get("tvl", "2000");
-  state.unit = store.get("unit", "usd");
+  let savedUnit = null;
+  try { savedUnit = localStorage.getItem("lpterm.unit." + chainId()); } catch (e) {}
+  state.unit = (savedUnit === "usd" || savedUnit === "eth") ? savedUnit : (chainMeta().defaultUnit || "usd");
   document.querySelectorAll("#unit button").forEach(b => b.classList.toggle("on", b.dataset.u === state.unit));
   state.mode = store.get("mode", "all");
   document.querySelectorAll("#mode button").forEach(b => b.classList.toggle("on", b.dataset.m === state.mode));
