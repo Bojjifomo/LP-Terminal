@@ -12,7 +12,7 @@ import urllib.parse
 from pathlib import Path
 
 from ...core import filters, tight
-from ..base import BaseAdapter, http_json, mark_clones, rank_ping, run_node
+from ..base import BaseAdapter, http_json, mark_clones, ping_payload, rank_ping, run_node
 from . import kyber
 
 ZERO = "0x" + "0" * 40
@@ -185,7 +185,7 @@ class EvmAdapter(BaseAdapter):
             "chain": self.chain_id,
             "t": now,
             "rows": rows[: int(cfg["scan"].get("maxPools") or 200)],
-            "ping": [{"pool": r["pool"], "symbol": r["symbol"], "rank": r["pingRank"]} for r in ping_rows],
+            "ping": ping_payload(ping_rows, cfg),
             "sizeUsd": size_usd,
             "maxPositionUsd": filters.max_position_usd(cfg),
         }
@@ -201,7 +201,8 @@ class EvmAdapter(BaseAdapter):
             nat_hex = _rpc_call(self.meta, "eth_getBalance", [wallet, "latest"])
             native = int(nat_hex, 16) / 1e18
             quote_raw = _erc20_balance(self.meta, c["usdc"], wallet)
-            quote = quote_raw / 1e6
+            q_dec = _erc20_decimals(self.meta, c["usdc"])
+            quote = quote_raw / (10 ** q_dec)
             return {
                 "ok": True, "wallet": wallet, "native": round(native, 6), "quote": round(quote, 4),
                 "nativeSymbol": self.meta["nativeSymbol"], "quoteSymbol": self.meta["defaultQuote"],
@@ -271,7 +272,8 @@ class EvmAdapter(BaseAdapter):
             return {**out, "kyber": None, "error": f"KyberSwap belum mendukung {self.meta['name']}; eksekusi pakai pool Uniswap v4"}
         try:
             k = kyber.quote(slug, addr, q_addr, sell_raw)
-            got = k["amountOut"] / 1e6
+            q_dec = int(self.meta["contracts"].get("quoteDecimals") or 6)
+            got = k["amountOut"] / (10 ** q_dec)
             worst = got * (1 - slippage / 100)
             out.update(kyber={"out": got, "min": worst, "dexes": k["dexes"], "gasUsd": k["gasUsd"]},
                        outUsd=got, minUsd=worst)

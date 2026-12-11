@@ -34,19 +34,40 @@ async function main() {
     done({ ok: false, error: "Dependensi Solana belum terinstall: jalankan `cd lp_terminal/executors/solana && npm install`" });
     return;
   }
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const resilientFetch = async (input, init, maxTries = 4) => {
+    let lastErr;
+    for (let attempt = 0; attempt < maxTries; attempt++) {
+      try {
+        let reqInit = init;
+        if (attempt > 0) {
+          const hdrs = new Headers(init?.headers || {});
+          hdrs.set("connection", "close");
+          reqInit = { ...(init || {}), headers: hdrs };
+        }
+        return await fetch(input, reqInit);
+      } catch (err) {
+        lastErr = err;
+        const msg = `${err?.code || ""} ${err?.cause?.code || ""} ${err?.message || ""} ${err?.cause?.message || ""}`;
+        if (attempt + 1 >= maxTries || !/GOAWAY|fetch failed|UND_ERR_|ECONNRESET|ETIMEDOUT|socket hang up/i.test(msg)) throw err;
+        await sleep(250 * (2 ** attempt));
+      }
+    }
+    throw lastErr;
+  };
   const rpc = process.env.SOLANA_RPC_URL || (process.env.HELIUS_API_KEY ? `https://mainnet.helius-rpc.com/?api-key=${process.env.HELIUS_API_KEY}` : "https://api.mainnet-beta.solana.com");
-  const conn = new web3.Connection(rpc, "confirmed");
+  const conn = new web3.Connection(rpc, { commitment: "confirmed", fetch: resilientFetch });
   const kp = web3.Keypair.fromSecretKey(pk.startsWith("[") ? Uint8Array.from(JSON.parse(pk)) : bs58.decode(pk));
 
   if (action === "swap") {
     const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
     const slipBps = Math.max(1, Math.round(Number(params.slippage || 1) * 100));
     progress(`quote Jupiter ${params.token} → USDC (slippage ${slipBps} bps)…`);
-    const qRes = await fetch(`https://lite-api.jup.ag/swap/v1/quote?inputMint=${params.token}&outputMint=${USDC}&amount=${params.amountRaw}&slippageBps=${slipBps}`);
+    const qRes = await resilientFetch(`https://lite-api.jup.ag/swap/v1/quote?inputMint=${params.token}&outputMint=${USDC}&amount=${params.amountRaw}&slippageBps=${slipBps}`);
     const quote = await qRes.json();
     if (!quote || !quote.outAmount) throw new Error(quote?.error || "Jupiter: no route");
     progress(`build tx Jupiter…`);
-    const sRes = await fetch("https://lite-api.jup.ag/swap/v1/swap", {
+    const sRes = await resilientFetch("https://lite-api.jup.ag/swap/v1/swap", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ quoteResponse: quote, userPublicKey: kp.publicKey.toBase58(), wrapAndUnwrapSol: true, dynamicComputeUnitLimit: true, prioritizationFeeLamports: "auto" }),

@@ -351,7 +351,8 @@ export function planSame(key, currentTick, depositRaw, depositIsC0, olds) {
       weight: depositIsC0 ? L * (1 / sa - 1 / sb) : L * (sb - sa) };
   }).filter(o => o.width > 0);
   if (!list.length) throw new Error("no previous range to copy");
-  list.sort((a, b) => depositIsC0 ? a.lo - b.lo : b.hi - a.hi);
+  // Mirrored Bid-Ask weighting: smallest slice closest to spot, largest slice furthest away (makin naik/turun makin gede)
+  list.sort((a, b) => a.weight - b.weight);
   let total = list.reduce((a, o) => a + o.weight, 0);
   if (!(total > 0)) { list.forEach(o => { o.weight = 1; }); total = list.length; }
   let edge = depositIsC0 ? Math.ceil((currentTick + 1) / sp) * sp : Math.floor(currentTick / sp) * sp;

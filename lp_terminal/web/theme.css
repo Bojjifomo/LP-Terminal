@@ -512,3 +512,21 @@ tbody tr.sel {
     gap: 6px;
   }
 }
+
+/* Collapsible Auto Rules drawer on mobile portfolio cards */
+.mob-auto {
+  margin-top: 8px;
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+}
+.mob-auto > summary {
+  list-style: none;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  padding: 4px 0;
+  user-select: none;
+}
+.mob-auto > summary::-webkit-details-marker { display: none; }
+.mob-auto[open] > summary { color: var(--fg); margin-bottom: 6px; }

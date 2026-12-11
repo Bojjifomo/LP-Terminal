@@ -200,7 +200,7 @@ def get_pools(chain_id: str, force: bool = False) -> dict:
             hit = _POOL_CACHE.get(cid)
         if hit is None:
             disk = _jload(DATA / cid / "pools_cache.json", None)
-            if isinstance(disk, dict) and disk.get("rows"):
+            if isinstance(disk, dict) and disk.get("rows") and isinstance(disk.get("ping"), dict):
                 with _CACHE_LOCK:
                     _POOL_CACHE[cid] = disk
                 hit = disk
@@ -311,6 +311,9 @@ def get_portfolio(chain_id: str, wallet_override: str = "", force: bool = False)
             _PF_CACHE[ckey] = pf
         if w:
             _jsave(DATA / cid / "pf_cache.json", {"wallet": w.lower(), "data": pf})
+    with _CACHE_LOCK:
+        cached_pools = _POOL_CACHE.get(cid)
+    engines.enrich_portfolio_apy(cid, pf, cached_pools)
     return {
         **pf,
         "auto": STORES[cid].view(),
@@ -326,7 +329,7 @@ def get_overview(force: bool = False) -> dict:
     """Multi-chain ALL overview: aggregates live positions, fees, PnL, and wallet balances across all 3 chains."""
     init_runtime()
     by_chain = {}
-    tot_net = tot_fees = tot_pnl = tot_dep = 0.0
+    tot_net = tot_fees = tot_pnl = tot_dep = tot_wallet = 0.0
     tot_pos = 0
 
     def _one(cid: str):
@@ -334,6 +337,10 @@ def get_overview(force: bool = False) -> dict:
             pf = get_portfolio(cid, "", force=force)
             b = pf.get("balances") or {}
             net_val = pf.get("valueUsd") if pf.get("valueUsd") is not None else pf.get("netUsd")
+            w_usd = pf.get("walletUsd")
+            if w_usd is None and b:
+                nat_px = float(pf.get("solUsd") or pf.get("bnbUsd") or pf.get("ethUsd") or 0)
+                w_usd = float(b.get("usdc") or 0) + (float(b.get("hype") or 0) + float(b.get("whype") or 0)) * nat_px
             return cid, {
                 "name": chains.CHAINS[cid]["name"], "short": chains.CHAINS[cid]["short"],
                 "icon": chains.CHAINS[cid]["icon"], "wallet": ADAPTERS[cid].wallet_from_env(),
@@ -342,12 +349,13 @@ def get_overview(force: bool = False) -> dict:
                 "feesUsd": round(float(pf.get("feesUsd") or 0), 2),
                 "pnlUsd": round(float(pf.get("pnlUsd") or 0), 2),
                 "depositUsd": round(float(pf.get("depositUsd") or 0), 2),
+                "walletUsd": round(float(w_usd or 0), 2),
                 "quote": b.get("usdc"), "quoteSymbol": b.get("quoteSymbol") or chains.CHAINS[cid]["defaultQuote"],
                 "native": b.get("hype"), "nativeSymbol": b.get("nativeSymbol") or chains.CHAINS[cid]["nativeSymbol"],
             }
         except Exception as exc:
             return cid, {"name": chains.CHAINS[cid]["name"], "short": chains.CHAINS[cid]["short"],
-                         "count": 0, "netUsd": 0, "feesUsd": 0, "pnlUsd": 0, "depositUsd": 0, "error": str(exc)[:120]}
+                         "count": 0, "netUsd": 0, "feesUsd": 0, "pnlUsd": 0, "depositUsd": 0, "walletUsd": 0, "error": str(exc)[:120]}
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(chains.CHAIN_ORDER)) as ex:
         for cid, info in ex.map(_one, chains.CHAIN_ORDER):
@@ -356,14 +364,18 @@ def get_overview(force: bool = False) -> dict:
             tot_fees += float(info.get("feesUsd") or 0)
             tot_pnl += float(info.get("pnlUsd") or 0)
             tot_dep += float(info.get("depositUsd") or 0)
+            tot_wallet += float(info.get("walletUsd") or 0)
             tot_pos += int(info.get("count") or 0)
 
+    tot_cap = tot_net + tot_wallet
     return {
         "t": time.time(),
         "totalNetUsd": round(tot_net, 2),
         "totalFeesUsd": round(tot_fees, 2),
         "totalPnlUsd": round(tot_pnl, 2),
         "totalDepositUsd": round(tot_dep, 2),
+        "totalWalletUsd": round(tot_wallet, 2),
+        "deployedPct": round(tot_net / tot_cap * 100, 1) if tot_cap > 0 else 0.0,
         "totalPnlPct": round(tot_pnl / tot_dep * 100, 2) if tot_dep else None,
         "totalPosCount": tot_pos,
         "byChain": by_chain,
@@ -445,6 +457,10 @@ def _chain_auto_loop(chain_id: str) -> None:
 
                 auto.run_once(store, pf.get("rows") or [], bool(pf.get("partial")), time.time(), _exec,
                               say=lambda txt: notify.send(f"[{ad.meta['short']}] {txt}"))
+                if chain_id == "elysium":
+                    eng = engines.ensure_elysium()
+                    if eng is not None and hasattr(eng, "retry_leftovers"):
+                        eng.retry_leftovers(w, cfg)
             finally:
                 feed.task_end(tkey)
         except Exception as exc:
@@ -575,8 +591,10 @@ class Handler(BaseHTTPRequestHandler):
                         return self._json(eng._tight_view(q.get("width"), q.get("target")))
                 ad = ADAPTERS[ch]
                 if not isinstance(ad, EvmAdapter):
-                    return self._json({"ok": False, "error": "Tight range hanya untuk EVM (Elysium / RH)"}, 400)
-                tv = ad.tight_view(load_chain_config(ch), float(q.get("width") or 2), float(q.get("target") or 5))
+                    return self._json({"ok": False, "error": "Tight range hanya untuk EVM (Elysium / RH / BNB)"}, 400)
+                cfg = load_chain_config(ch)
+                ad._pools_cache = {"t": time.time(), "data": get_pools(ch, False)}
+                tv = ad.tight_view(cfg, float(q.get("width") or 2), float(q.get("target") or 5))
                 tv.update(auto=STORES[ch].view(), log=STORES[ch].log_tail(12), autoCheckSec=60, practice=practice_mode())
                 return self._json(tv)
             if u.path == "/api/auto":
@@ -584,22 +602,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({**st.view(), "chain": ch, "log": st.log_tail(25), "autoCheckSec": 60,
                                    "practice": practice_mode(), "tpChoices": list(TP_CHOICES)})
             if u.path == "/api/series":
-                pid = (q.get("pool") or "").lower()
-                if ch == "elysium":
-                    eng = engines.ensure_elysium()
-                    if eng and eng.STATE.get("ix"):
-                        return self._json({"pool": pid, "points": eng.STATE["ix"].series(pid)})
-                elif ch == "rh":
-                    eng = engines.ensure_rh()
-                    if eng and eng.STATE.get("ix") and hasattr(eng.STATE["ix"], "series"):
-                        return self._json({"pool": pid, "points": eng.STATE["ix"].series(pid)})
-                return self._json({"pool": pid, "points": []})
+                return self._json(engines.series_for(ch, q.get("pool") or ""))
             if u.path == "/api/depth":
-                if ch == "elysium":
-                    eng = engines.ensure_elysium()
-                    if eng is not None:
-                        return self._json(eng.depth_of((q.get("wallet") or "").strip(), q.get("id") or ""))
-                return self._json({"ok": True, "bins": [], "t": time.time()})
+                w = (q.get("wallet") or ADAPTERS[ch].wallet_from_env() or "").strip()
+                return self._json(engines.depth_for(ch, w, q.get("id") or "", get_portfolio))
             if u.path == "/api/lptape":
                 if ch == "elysium":
                     eng = engines.ensure_elysium()
@@ -701,6 +707,11 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/watchlist":
                 return self._json({"ok": True, "rows": toggle_watchlist(ch, str(body.get("pool") or ""), str(body.get("symbol") or ""))})
             if u.path == "/api/decide":
+                rec = {**(body if isinstance(body, dict) else {}), "ts": time.time(), "chain": ch}
+                dp = DATA / ch / "decisions.jsonl"
+                dp.parent.mkdir(parents=True, exist_ok=True)
+                with dp.open("a", encoding="utf-8") as fh:
+                    fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
                 return self._json({"ok": True})
             if u.path == "/api/narrative":
                 tok = str(body.get("mint") or body.get("token") or "")
@@ -719,13 +730,24 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 return self._json(rev)
             if u.path == "/api/settings":
+                if body.get("reset"):
+                    p = DATA / ch / "settings.json"
+                    if p.is_file():
+                        p.unlink()
+                    with _CACHE_LOCK:
+                        _POOL_CACHE.pop(ch, None)
+                    return self._json({"ok": True, "overlay": {}, "cfg": load_chain_config(ch, True)})
                 changes = body.get("changes") if "changes" in body else body
                 ov = settings.save_overlay(DATA / ch / "settings.json", load_chain_config(ch, False), changes or {})
+                with _CACHE_LOCK:
+                    _POOL_CACHE.pop(ch, None)
                 return self._json({"ok": True, "overlay": ov, "cfg": load_chain_config(ch, True)})
             if u.path == "/api/settings/reset":
                 p = DATA / ch / "settings.json"
                 if p.is_file():
                     p.unlink()
+                with _CACHE_LOCK:
+                    _POOL_CACHE.pop(ch, None)
                 return self._json({"ok": True, "cfg": load_chain_config(ch, True)})
             if u.path == "/api/auto/global":
                 g = STORES[ch].set_global(body)

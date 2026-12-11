@@ -43,9 +43,13 @@ const tiny = a => {
   const digits = Math.round(a * Math.pow(10, z + 3)).toString().slice(0, 3);
   return "0.0" + String(z).split("").map(d => SUB[+d]).join("") + digits;
 };
+const chainId = () => window.__lpChain || "elysium";
+const chainMeta = () => window.__lpChainMeta || { name: "Elysium", native: "HYPE", defaultUnit: "usd", dexDesc: "v3+v4" };
+const toNum = v => (v == null || v === "" || typeof v === "boolean") ? NaN : Number(v);
 const fmtUsd = v => {
-  if (v == null || !isFinite(v)) return "--";
-  const a = Math.abs(v), s = v < 0 ? "-" : "";
+  const n = toNum(v);
+  if (!isFinite(n)) return "--";
+  const a = Math.abs(n), s = n < 0 ? "-" : "";
   if (a >= 1e9) return s + "$" + (a / 1e9).toFixed(2) + "B";
   if (a >= 1e6) return s + "$" + (a / 1e6).toFixed(2) + "M";
   if (a >= 1e3) return s + "$" + (a / 1e3).toFixed(a >= 1e5 ? 1 : 2) + "k";
@@ -54,30 +58,58 @@ const fmtUsd = v => {
   return s + "$" + tiny(a);
 };
 const fmtEth = v => {
-  if (v == null || !isFinite(v)) return "--";
-  const a = Math.abs(v), s = v < 0 ? "-" : "";
-  if (a >= 1e4) return s + "H" + (a / 1e3).toFixed(1) + "k";
-  if (a >= 10) return s + "H" + a.toFixed(1);
-  if (a >= 0.01) return s + "H" + a.toFixed(3);
-  if (a === 0) return "H0";
-  return s + "H" + tiny(a);
+  const n = toNum(v);
+  if (!isFinite(n)) return "--";
+  const a = Math.abs(n), s = n < 0 ? "-" : "";
+  const cid = chainId(), sym = chainMeta().native || "HYPE";
+  const numStr = a >= 1e4 ? (a / 1e3).toFixed(1) + "k"
+    : a >= 100 ? a.toFixed(1)
+    : a >= 1 ? a.toFixed(2)
+    : a >= 0.001 ? a.toFixed(3)
+    : a === 0 ? "0" : tiny(a);
+  return cid === "elysium" ? `${s}H${numStr}` : `${s}${numStr} ${sym}`;
 };
-const fmtNum = v => v == null || !isFinite(v) ? "--" : Math.abs(v) >= 1e6 ? (v / 1e6).toFixed(2) + "M" : Math.abs(v) >= 1e3 ? v.toLocaleString("en-US", { maximumFractionDigits: 0 }) : Math.abs(v) >= 1 ? v.toFixed(2) : v.toPrecision(3);
-const fmtPct = (v, d = 1, sign = false) => v == null || !isFinite(v) ? "--" : (sign && v > 0 ? "+" : "") + v.toFixed(d) + "%";
-const ethUsd = () => (state.data && state.data.ethUsd) || (state.pf && state.pf.ethUsd) || null;
-// Every dollar amount goes through mU, so the $ / H switch changes the whole page.
+const fmtNum = v => {
+  const n = toNum(v);
+  if (!isFinite(n)) return "--";
+  return Math.abs(n) >= 1e6 ? (n / 1e6).toFixed(2) + "M" : Math.abs(n) >= 1e3 ? n.toLocaleString("en-US", { maximumFractionDigits: 0 }) : Math.abs(n) >= 1 ? n.toFixed(2) : n.toPrecision(3);
+};
+const fmtPct = (v, d = 1, sign = false) => {
+  const n = toNum(v);
+  if (!isFinite(n)) return "--";
+  return (sign && n > 0 ? "+" : "") + n.toFixed(d) + "%";
+};
+const ethUsd = () => {
+  const d = state.data || {}, pf = state.pf || {}, cid = chainId();
+  if (cid === "solana") return toNum(d.solUsd || pf.solUsd || d.ethUsd || pf.ethUsd) || null;
+  if (cid === "bnb") return toNum(d.bnbUsd || pf.bnbUsd || d.ethUsd || pf.ethUsd) || null;
+  return toNum(d.hypeUsd || d.ethUsd || pf.ethUsd) || null;
+};
+// Every dollar amount goes through mU, so the $ / native switch changes the whole page.
 const mU = usd => {
-  if (usd == null || !isFinite(usd)) return "--";
-  return state.unit === "eth" && ethUsd() ? fmtEth(usd / ethUsd()) : fmtUsd(usd);
+  const n = toNum(usd);
+  if (!isFinite(n)) return "--";
+  return state.unit === "eth" && ethUsd() ? fmtEth(n / ethUsd()) : fmtUsd(n);
 };
-const mAlt = usd => usd == null || !ethUsd() ? "" : state.unit === "eth" ? fmtUsd(usd) : fmtEth(usd / ethUsd());
-const cls = v => v == null ? "muted" : v > 0 ? "pos" : v < 0 ? "neg" : "muted";
-const age = h => h == null ? "--" : h < 1 ? Math.round(h * 60) + "m" : h < 48 ? h.toFixed(1) + "h" : (h / 24).toFixed(1) + "d";
+const mAlt = usd => {
+  const n = toNum(usd);
+  return !isFinite(n) || !ethUsd() ? "" : state.unit === "eth" ? fmtUsd(n) : fmtEth(n / ethUsd());
+};
+const cls = v => { const n = toNum(v); return !isFinite(n) ? "muted" : n > 0 ? "pos" : n < 0 ? "neg" : "muted"; };
+const age = h => {
+  const n = toNum(h);
+  if (!isFinite(n)) return "--";
+  return n < 1 ? Math.round(n * 60) + "m" : n < 48 ? n.toFixed(1) + "h" : (n / 24).toFixed(1) + "d";
+};
 const short = a => a ? a.slice(0, 6) + "…" + a.slice(-4) : "";
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const EXPLORER = "https://elysium.kinetiq.xyz/explorer";
+const EXPLORER = ({ elysium: "https://elysium.kinetiq.xyz/explorer", rh: "https://explorer.robinhoodchain.com", solana: "https://solscan.io", bnb: "https://bscscan.com" })[window.__lpChain] || "https://elysium.kinetiq.xyz/explorer";
 const txLink = h => h ? `<a href="${EXPLORER}/tx/${h}" target="_blank" rel="noopener">${h.slice(0, 10)}… ↗</a>` : "";
-const qchip = r => `<span class="qchip ${esc(r.quoteSymbol)}">${esc(r.quoteSymbol)}</span>${r.dex ? `<span class="dex">${esc(r.dex === "v4" ? "v4" : r.venue === "elysiumswap" ? "ES" : "uni")}</span>` : ""}`;
+const qchip = r => {
+  const d = typeof r.dex === "string" ? r.dex : (r.dex && typeof r.dex === "object" ? String(r.dex.name || r.dex.id || "") : String(r.dex || ""));
+  const lbl = d === "v4" ? "v4" : r.venue === "elysiumswap" ? "ES" : (d.includes("v3") || d.includes("v4") || d.includes("DLMM")) ? d : "uni";
+  return `<span class="qchip ${esc(r.quoteSymbol)}">${esc(r.quoteSymbol)}</span>${d ? `<span class="dex">${esc(lbl)}</span>` : ""}`;
+};
 const HRS = { "5m": 1 / 12, "1h": 1, "6h": 6, "24h": 24 };
 
 // Gate / flag reasons, from the server's terse form to something readable.
@@ -125,9 +157,33 @@ async function getJson(url, opt, timeoutMs) {
   if (!r.ok) throw new Error(j.error || r.status);
   return j;
 }
+function safeRow(r) {
+  if (!r || typeof r !== "object") return r;
+  const v = (r.verdict && typeof r.verdict === "object") ? r.verdict : {};
+  r.verdict = {
+    ...v,
+    level: String(v.level || "WAIT"),
+    score: Number(v.score || 0),
+    reasons: Array.isArray(v.reasons) ? v.reasons : [],
+    info: Array.isArray(v.info) ? v.info : [],
+    gatesFailed: Array.isArray(v.gatesFailed) ? v.gatesFailed : [],
+    flags: Array.isArray(v.flags) ? v.flags : [],
+  };
+  r.vol = (r.vol && typeof r.vol === "object") ? r.vol : {};
+  r.fees = (r.fees && typeof r.fees === "object") ? r.fees : {};
+  r.feePctDay = (r.feePctDay && typeof r.feePctDay === "object") ? r.feePctDay : {};
+  r.swaps = (r.swaps && typeof r.swaps === "object") ? r.swaps : {};
+  r.chg = (r.chg && typeof r.chg === "object") ? r.chg : {};
+  r.txns = (r.txns && typeof r.txns === "object") ? r.txns : {};
+  r.pool = String(r.pool || "");
+  r.symbol = String(r.symbol || "?");
+  r.quoteSymbol = String(r.quoteSymbol || "");
+  return r;
+}
 async function loadPools(force) {
   try {
     const d = await getJson(`/api/pools${force ? "?force=1" : ""}`);
+    d.rows = Array.isArray(d.rows) ? d.rows.map(safeRow) : [];
     const fresh = state.data && d.ping && (d.ping.new || []).length;
     state.data = d;
     state.loadedAt = Date.now();
@@ -151,9 +207,10 @@ const findRow = pool => (state.data && state.data.rows.find(x => x.pool === pool
 async function runSearch(q) {
   if (!q) { state.search = null; renderPools(); return; }
   $("#searchInfo").classList.remove("hidden");
-  $("#searchInfo").innerHTML = `<span class="muted">🔎 Cari "${esc(q)}" di semua pool v3 + v4 Elysium…</span>`;
+  $("#searchInfo").innerHTML = `<span class="muted">🔎 Cari "${esc(q)}" di semua pool…</span>`;
   try {
-    state.search = { q, rows: (await getJson(`/api/search?q=${encodeURIComponent(q)}`)).rows };
+    const res = await getJson(`/api/search?q=${encodeURIComponent(q)}`);
+    state.search = { q, rows: (Array.isArray(res.rows) ? res.rows : []).map(safeRow) };
   } catch (e) { state.search = { q, rows: [], error: e.message }; }
   renderPools();
 }
@@ -224,14 +281,21 @@ function rowsView() {
 
 // ---------- render: top ----------
 function renderTop() {
-  const d = state.data;
+  const d = state.data, cid = chainId(), cm = chainMeta();
+  const natPx = ethUsd();
+  $("#stEth").innerHTML = `${esc(cm.native)} <b>${fmtUsd(natPx)}</b>`;
   if (d) {
-    $("#stEth").innerHTML = `HYPE <b>${fmtUsd(d.hypeUsd || d.ethUsd)}</b>`;
     $("#stCap").textContent = `max ${mU(d.maxPositionUsd)} / posisi`;
     const ix = d.index || {};
     const chip = $("#idxChip");
     const lag = ix.lagBlocks != null ? ` · lag ${ix.lagBlocks} blk` : "";
-    chip.textContent = `⛓ ${ix.pools || 0} pool · v4 ${ix.poolsV4 || 0} · v3 ${ix.poolsV3 || 0} · ${(ix.coverageHours || 0).toFixed(1)}h${lag}`;
+    if (cid === "solana") {
+      chip.textContent = `◎ ${ix.pools || (d.rows || []).length} DLMM pool · ${(ix.coverageHours || 24).toFixed(0)}h`;
+    } else if (cid === "bnb") {
+      chip.textContent = `◈ ${ix.pools || (d.rows || []).length} BSC pool · v3+v4`;
+    } else {
+      chip.textContent = `⛓ ${ix.pools || 0} pool · v4 ${ix.poolsV4 || 0} · v3 ${ix.poolsV3 || 0} · ${(ix.coverageHours || 0).toFixed(1)}h${lag}`;
+    }
     chip.classList.toggle("err", !!ix.error || ix.phase === "backfill");
     chip.title = ix.error ? `Index error: ${ix.error}` : `Head ${ix.head || "?"} / chain ${ix.chainHead || "?"} · retry ${ix.retries || 0}. Klik = refresh.`;
     const line = $("#idxLine");
@@ -248,8 +312,8 @@ function renderTop() {
     $("#stNet").innerHTML = `posisi <b>${mU(pf.valueUsd)}</b>`;
     $("#stFees").innerHTML = `fees unclaimed <b>${mU(pf.feesUsd)}</b>`;
     $("#stWallet").innerHTML = `wallet <b>${mU(pf.walletUsd)}</b>`;
-    $("#posCount").textContent = pf.rows.length;
-    $("#posCount").classList.toggle("hidden", !pf.rows.length);
+    $("#posCount").textContent = (pf.rows || []).length;
+    $("#posCount").classList.toggle("hidden", !(pf.rows || []).length);
   }
   tickAge();
 }
@@ -276,7 +340,7 @@ function renderSearchInfo() {
   const el = $("#searchInfo"), s = state.search;
   el.classList.toggle("hidden", !s);
   if (!s) return;
-  el.innerHTML = `<span class="muted">🔎 <b>${esc(s.q)}</b>: ${s.rows.length} pool USDC/HYPE v3+v4${s.error ? ` · <span class="neg">${esc(s.error)}</span>` : ""} · semua pool, tanpa filter TVL</span>
+  el.innerHTML = `<span class="muted">🔎 <b>${esc(s.q)}</b>: ${s.rows.length} pool ${esc(chainMeta().dexDesc || "")}${s.error ? ` · <span class="neg">${esc(s.error)}</span>` : ""} · semua pool, tanpa filter TVL</span>
     <span class="spacer"></span><button class="btn" id="clearSearch">✕ balik ke daftar</button>`;
   $("#clearSearch").onclick = () => { $("#q").value = ""; runSearch(""); };
 }
@@ -301,15 +365,16 @@ function renderPools() {
   const size = d.sizeUsd, cards = [];
   const fresh = new Set((d.ping && d.ping.new) || []);
   $("#pools tbody").innerHTML = rows.map(r => {
-    const v = r.verdict, pg = pingOf(r.pool);
-    const reasons = [...v.reasons.filter(x => !x.ok), ...v.info].slice(0, 2).map(x => nice(x.text)).join(" · ") || (v.gatesFailed.length ? "" : "gates pass");
+    const v = r.verdict || {}, pg = pingOf(r.pool);
+    const reasons = [...(v.reasons || []).filter(x => !x.ok), ...(v.info || [])].slice(0, 2).map(x => nice(x.text)).join(" · ") || ((v.gatesFailed || []).length ? "" : "gates pass");
     const fee1hPct = r.tvlUsd && r.fees["1h"] != null ? r.fees["1h"] / r.tvlUsd * 100 : null;
     const icon = r.icon ? `<img src="${esc(r.icon)}" alt="" loading="lazy">` : `<span class="ph"></span>`;
     const rank = (pg ? `<span class="rank ${fresh.has(r.pool) ? "new" : ""}" title="PING #${pg.rank}">📡#${pg.rank}</span>` : "")
       + (r.clone ? `<span class="rank clone" title="Kloningan: ${r.clone.others} token lain pakai simbol ini${r.clone.original ? ", yang paling tua " + esc(r.clone.original) : ""}">🧬</span>` : "");
     const star = `<button class="star ${watched(r.pool) ? "on" : ""}" data-star="${r.pool}" title="watchlist">${watched(r.pool) ? "★" : "☆"}</button>`;
     const sub = `${r.lpFeePct}%${r.dynamicFee ? " dyn" : ""} · ${age(r.ageHours)} · <span class="${cls(r.chg["24h"])}">${fmtPct(r.chg["24h"], 0, true)} 24h</span>${r.traders1h ? " · " + r.traders1h + " trader" : ""}${r.feeApr ? " · APR " + fmtPct(r.feeApr, 0) : ""}`;
-    const zap = `<div class="zap"><button data-zap="${size / 2}">⚡${mU(size / 2)}</button><button data-zap="${size}">⚡${mU(size)}</button><button class="edit" data-zap="ask">✏️</button></div>`;
+    const zapAmt = u => (chainId() === "solana" && ethUsd()) ? fmtEth(u / ethUsd()) : mU(u);
+    const zap = `<div class="zap"><button data-zap="${size / 2}">⚡${zapAmt(size / 2)}</button><button data-zap="${size}">⚡${zapAmt(size)}</button><button class="edit" data-zap="ask">✏️</button></div>`;
     cards.push(`<div class="pcard ${r.pool === state.sel ? "sel" : ""}" data-pool="${r.pool}">
       <div class="pc1">${star}${icon}<b class="psym">${esc(r.symbol)}</b>${qchip(r)}${rank}<span class="spacer"></span><span class="badge ${v.level}">${v.level}</span></div>
       <div class="pc2"><span class="col-tvl"><small>TVL</small>${mU(r.tvlUsd)}</span><span class="col-fees"><small>fee ${w}</small><b class="pos">${fmtPct(r.feePctDay[w], 1)}</b>/hr</span>
@@ -333,11 +398,11 @@ function renderDetail(r, keepChart) {
   state.sel = r.pool;
   document.querySelectorAll("#pools tr, .pcard").forEach(tr => tr.classList.toggle("sel", tr.dataset.pool === r.pool));
   if (!keepChart && isPhone()) document.body.classList.add("sheet");
-  const v = r.verdict, size = state.data.sizeUsd;
+  const v = r.verdict || {}, size = state.data.sizeUsd;
   const label = { OPEN: "Semua gate lolos, nggak ada flag.", CAREFUL: "Gate lolos, tapi ada flag: cek dulu.",
-    WAIT: "Belum: ada gate yang belum lolos (bisa berubah).", SKIP: "Skip: fee LP 0% / hook, atau fee tier honeypot." }[v.level];
-  const li = [...v.reasons.map(x => `<li class="${x.ok ? "" : x.flag ? "flag" : "bad"}">${esc(nice(x.text))}</li>`),
-    ...v.info.map(x => `<li class="info ${x.ok ? "" : "bad"}">${esc(x.text)}</li>`)].join("");
+    WAIT: "Belum: ada gate yang belum lolos (bisa berubah).", SKIP: "Skip: fee LP 0% / hook, atau fee tier honeypot." }[v.level] || "";
+  const li = [...(v.reasons || []).map(x => `<li class="${x.ok ? "" : x.flag ? "flag" : "bad"}">${esc(nice(x.text))}</li>`),
+    ...(v.info || []).map(x => `<li class="info ${x.ok ? "" : "bad"}">${esc(x.text)}</li>`)].join("");
   const old = keepChart ? $("#detail .chart") : null;
   const pg = pingOf(r.pool);
   const tx = r.txns && r.txns.h1 ? `${r.txns.h1.buys} buy / ${r.txns.h1.sells} sell (1 jam)` : "";
@@ -348,7 +413,7 @@ function renderDetail(r, keepChart) {
       <span class="muted">fee ${r.lpFeePct}%${r.dynamicFee ? " (dinamis)" : ""} · spacing ${r.tickSpacing}</span>
       <span class="addr" title="copy CA token" data-copy="${r.token}">CA ${short(r.token)} ⧉</span>
       <span class="spacer"></span>
-      <a href="https://dexscreener.com/elysium/${r.pool}" target="_blank" rel="noopener">dex ↗</a>
+      <a href="https://dexscreener.com/${({elysium:'elysium',rh:'robinhood',solana:'solana',bnb:'bsc'}[window.__lpChain]||'elysium')}/${r.pool}" target="_blank" rel="noopener">dex ↗</a>
       <a href="${EXPLORER}/token/${r.token}" target="_blank" rel="noopener">explorer ↗</a></div>
     <div class="stats">
       <div><label class="muted">harga</label><b>${mU(r.priceUsd)}</b><span class="${cls(r.chg["1h"])}">${fmtPct(r.chg["1h"], 1, true)} 1j</span></div>
@@ -361,8 +426,8 @@ function renderDetail(r, keepChart) {
     <div class="pinfo">Fee ${mU(r.fees["5m"])} / 5m · ${mU(r.fees["1h"])} / jam · ${mU(r.fees["24h"])} / 24j · ${r.swaps["1h"] ?? "--"} swap 1 jam · ${r.traders1h || 0} trader${tx ? " · " + tx : ""}${r.hookName ? " · hook " + esc(r.hookName) : (r.hooks && r.hooks !== "0x0000000000000000000000000000000000000000" ? " · hook " + short(r.hooks) : "")}${r.sizeVsTvlPct != null ? ` · size ${r.sizeVsTvlPct}% dari TVL` : ""}</div>
     ${pg ? `<div class="pinfo">📡 <b>PING #${pg.rank}</b></div>` : ""}
     <div class="zapbig">
-      <button data-zap="${size / 2}">⚡ ${mU(size / 2)} · ${ladderLabel()}</button>
-      <button data-zap="${size}">⚡ ${mU(size)} · ${ladderLabel()}</button>
+      <button data-zap="${size / 2}">⚡ ${(chainId() === "solana" && ethUsd()) ? fmtEth(size / 2 / ethUsd()) : mU(size / 2)} · ${ladderLabel()}</button>
+      <button data-zap="${size}">⚡ ${(chainId() === "solana" && ethUsd()) ? fmtEth(size / ethUsd()) : mU(size)} · ${ladderLabel()}</button>
       <button class="edit" data-zap="ask">✏️ custom</button>
       ${(r.hooks && r.hooks !== "0x0000000000000000000000000000000000000000") || r.dynamicFee ? "" : `<button class="edit" data-tightopen="${r.pool}" title="Range sempit dua sisi di sekitar harga sekarang: sebagian quote ditukar ke token saat buka">🎯 tight</button>`}
     </div>
@@ -419,8 +484,8 @@ const trade = {
   ready() { return !!(this.info && this.info.enabled && (this.info.local || this.info.pin)); },
   why() {
     const t = this.info || {};
-    if (!t.enabled) return t.error ? `Key error: ${t.error}` : "Read-only: isi ELYSIUM_PRIVATE_KEY di elysium_terminal/.env";
-    if (!t.local && !t.pin) return "Trading cuma dari Mac yang jalanin server (atau set ELYSIUM_WEB_PIN buat dari HP)";
+    if (!t.enabled) return t.error ? `Key error: ${t.error}` : `Read-only: isi private key ${(window.__lpChain || "elysium").toUpperCase()} di LP-Terminal/.env`;
+    if (!t.local && !t.pin) return "Trading cuma dari Mac yang jalanin server (atau set LP_WEB_PIN di .env buat dari HP)";
     return "";
   },
   async call(url, body) {
@@ -453,7 +518,7 @@ function paintWallet() {
   if (bar) {
     bar.classList.toggle("live", live);
     bar.textContent = live
-      ? "LIVE — tombol mengirim transaksi beneran ke Elysium."
+      ? `LIVE — tombol mengirim transaksi beneran ke ${({ elysium: "Elysium", rh: "Robinhood", solana: "Solana", bnb: "BNB Chain" }[window.__lpChain] || "chain ini")}.`
       : "PRACTICE — tombol cuma simulasi (eth_call). Nggak ada yang dikirim.";
   }
 }
@@ -467,11 +532,12 @@ async function quoteFunds(r) {
   try { b = await getJson("/api/balances", null, 15000); } catch (e) { return null; }
   if (!b || !b.ok) return null;
   const gas = b.gasReserveHype || 0.01;
+  const isStable = ["USDC", "USDT", "USDG"].includes(r.quoteSymbol);
   let have;
-  if (r.quoteSymbol === "USDC") have = b.usdc;
+  if (isStable) have = b.usdc;
   else if (r.quoteSymbol === "WHYPE") have = (b.whype || 0) + Math.max(0, (b.hype || 0) - gas);   // v3 WHYPE pools take native HYPE too
   else have = Math.max(0, (b.hype || 0) - gas);
-  const px = r.quoteSymbol === "USDC" ? 1 : (r.quoteUsd || ethUsd());
+  const px = isStable ? 1 : (r.quoteUsd || ethUsd());
   return have == null ? null : { have, sym: r.quoteSymbol === "WHYPE" ? "HYPE/WHYPE" : r.quoteSymbol, usd: px ? have * px : null, px };
 }
 const fundsLine = (f, sz) => {
@@ -499,10 +565,13 @@ function openZap(r, size) {
   $("#modalCard").classList.remove("wide");
   const d = state.data, maxUsd = d.maxPositionUsd, pos = posCfg();
   const exec = state.cfg && state.cfg.executor;
+  const solPx = (chainId() === "solana" && r.quoteSymbol === "SOL") ? ethUsd() : null;
+  const isSolZap = !!(solPx && solPx > 0);
+  const initInput = isSolZap ? +(size / solPx).toFixed(3) : +size.toFixed(2);
   $("#modalCard").innerHTML = `
     <h3>⚡ Zap ${esc(r.symbol)} ${qchip(r)} <span class="muted">fee ${r.lpFeePct}% · ladder ${esc(r.quoteSymbol)}-only</span></h3>
     <div class="acts">
-      <label>$ <input id="zSize" value="${+size.toFixed(2)}"></label>
+      <label>${isSolZap ? "SOL" : "$"} <input id="zSize" value="${initInput}"></label>
       <label>slices <input id="zSlices" value="${pos.ladderSlices || 5}" style="width:50px"></label>
       <label>mulai −% <input id="zTop" value="${pos.rangeTopPct || 0}" style="width:50px"></label>
       <label>bottom −% <input id="zBottom" value="${Math.abs(pos.rangeBottomPct || 60)}" style="width:55px"></label>
@@ -513,28 +582,30 @@ function openZap(r, size) {
     <div id="zLadder" class="muted">Plan ladder…</div>
     <div class="acts">
       <button class="btn go" id="zOpen" ${trade.ready() ? "" : "disabled"} title="${esc(trade.why())}">${trade.ready() ? (practice() ? "🧪 Simulasi ladder" : "⚡ Buka ladder") : "🔒 " + esc(trade.why())}</button>
-      <a class="btn" href="https://dexscreener.com/elysium/${r.pool}" target="_blank" rel="noopener">DexScreener ↗</a>
+      <a class="btn" href="https://dexscreener.com/${({elysium:'elysium',rh:'robinhood',solana:'solana',bnb:'bsc'}[window.__lpChain]||'elysium')}/${r.pool}" target="_blank" rel="noopener">DexScreener ↗</a>
       <button class="btn" id="zSkip">Log: skip</button>
       <span class="spacer"></span><button class="btn" id="zClose">Tutup</button>
     </div><div class="res" id="zMsg">${exec ? `⚠ Executor: ${esc(exec)}` : ""}</div>`;
   $("#modal").classList.remove("hidden");
   let cur = null, planTimer = null, planSeq = 0, funds = null;
   const draw = () => {
-    const sz = parseFloat($("#zSize").value) || 0, bottom = parseFloat($("#zBottom").value) || 60;
+    const rawSz = parseFloat($("#zSize").value) || 0;
+    const sz = isSolZap ? rawSz * solPx : rawSz;
+    const bottom = parseFloat($("#zBottom").value) || 60;
     const top = parseFloat($("#zTop").value) || 0, slices = parseInt($("#zSlices").value, 10) || 5;
-    $("#zAlt").textContent = r.quoteSymbol === "USDC" ? "USDC" : (ethUsd() ? `≈ ${fmtEth(sz / ethUsd())} HYPE` : (r.quoteSymbol || ""));
+    $("#zAlt").textContent = isSolZap ? `≈ ${fmtUsd(sz)}` : (["USDC", "USDT", "USDG"].includes(r.quoteSymbol) ? r.quoteSymbol : (ethUsd() ? `≈ ${fmtEth(sz / ethUsd())}` : (r.quoteSymbol || "")));
     const sizePct = r.tvlUsd ? sz / r.tvlUsd * 100 : null;
-    const gateFails = r.verdict.gatesFailed.map(nice);
+    const gateFails = ((r.verdict && r.verdict.gatesFailed) || []).map(nice);
     const warn = [];
     if (sz > maxUsd + 1e-9) warn.push(`⛔ ${fmtUsd(sz)} di atas cap loss budget ${fmtUsd(maxUsd)}`);
     if (sizePct != null && sizePct > 25) warn.push(`⚠ Size ${sizePct.toFixed(0)}% dari TVL pool: lu bakal jadi bagian besar likuiditasnya`);
     if (bottom <= top) warn.push("⛔ bottom harus lebih dalam dari mulai");
-    const flags = r.verdict.flags.map(f => "⚠ " + nice(f));
+    const flags = ((r.verdict && r.verdict.flags) || []).map(f => "⚠ " + nice(f));
     $("#zBody").innerHTML = `<div class="vbox ${gateFails.length ? "WAIT" : flags.length ? "CAREFUL" : "OPEN"}" style="margin:0 0 10px">
         <span class="lv">${gateFails.length ? "GATE ✗" : flags.length ? "CAREFUL" : "OPEN"}</span>
         ${gateFails.length ? esc(gateFails.join(" · ")) : `Gate lolos · ${fmtPct(sizePct, 2)} dari TVL`}</div>
       ${[...warn, ...flags].map(x => `<div class="warn">${esc(x)}</div>`).join("")}`;
-    cur = { sz, bottom, top, slices, gateFails, flags, over: sz > maxUsd + 1e-9 };
+    cur = { sz, rawSz, bottom, top, slices, gateFails, flags, over: sz > maxUsd + 1e-9 };
     paintFunds();
     clearTimeout(planTimer);
     planTimer = setTimeout(loadPlan, 350);
@@ -542,7 +613,9 @@ function openZap(r, size) {
   async function loadPlan() {
     const seq = ++planSeq;
     $("#zLadder").innerHTML = '<span class="muted">Plan ladder (baca harga pool dari chain)…</span>';
-    const p = await post("/api/ladder/plan", { pool: r.pool, usd: cur.sz, slices: cur.slices, top: cur.top, bottom: cur.bottom }).catch(e => ({ ok: false, error: e.message }));
+    const planBody = { pool: r.pool, usd: cur.sz, slices: cur.slices, top: cur.top, bottom: cur.bottom };
+    if (isSolZap) planBody.sol = cur.rawSz;
+    const p = await post("/api/ladder/plan", planBody).catch(e => ({ ok: false, error: e.message }));
     if (seq !== planSeq) return;
     if (!p.ok) { $("#zLadder").innerHTML = `<span class="neg">${esc(p.error || "plan gagal")}</span>`; cur.plan = null; return; }
     const pl = p.plan, mx = Math.max(...pl.slices.map(s => s.amount));
@@ -552,7 +625,7 @@ function openZap(r, size) {
       <table class="ladder"><tr><th>#</th><th>range (di bawah harga)</th><th class="r">${unit}</th><th></th></tr>
       ${pl.slices.map((s, i) => `<tr><td>${i + 1}</td><td>−${s.nearPct.toFixed(1)}% → −${s.farPct.toFixed(1)}%</td>
         <td class="r">${s.amount.toPrecision(5)}</td><td><span class="lbar" style="width:${Math.round(s.amount / mx * 120)}px"></span></td></tr>`).join("")}</table>
-      <div class="muted">Range nempel ke grid tick pool (spacing ${r.tickSpacing}), jadi angkanya sedikit beda dari yang diminta.</div>`;
+      <div class="muted">Range nempel ke grid tick pool (spacing ${pl.tickSpacing || r.tickSpacing || "?"}), jadi angkanya sedikit beda dari yang diminta.</div>`;
   }
   draw();
   ["#zSize", "#zBottom", "#zTop", "#zSlices"].forEach(s => { $(s).oninput = draw; });
@@ -576,12 +649,15 @@ function openZap(r, size) {
     if (!trade.ready() || !cur.plan) return;
     const over = [...cur.gateFails, ...(cur.over ? ["di atas cap loss budget"] : [])];
     if (over.length && !confirm(`Entry check bilang jangan:\n${over.join("\n")}\n\nTetap buka? (dicatat sebagai override)`)) return;
-    if (!practice() && !confirm(`Buka ladder ${r.symbol}/${r.quoteSymbol}?\n${fmtUsd(cur.sz)} · ${cur.plan.slices.length} slice · harga → −${cur.plan.realEnd.toFixed(1)}%\nWallet ${short(trade.info.wallet)}. Ini kirim transaksi beneran.`)) return;
+    const szLabel = isSolZap ? `${cur.rawSz} SOL (${fmtUsd(cur.sz)})` : fmtUsd(cur.sz);
+    if (!practice() && !confirm(`Buka ladder ${r.symbol}/${r.quoteSymbol}?\n${szLabel} · ${cur.plan.slices.length} slice · harga → −${cur.plan.realEnd.toFixed(1)}%\nWallet ${short(trade.info.wallet)}. Ini kirim transaksi beneran.`)) return;
     const btn = $("#zOpen");
     btn.disabled = true;
     try {
       $("#zMsg").textContent = practice() ? "Simulasi di chain…" : "Approve (kalau perlu) + simulasi + kirim… (±10–60 detik)";
-      const s = await trade.call("/api/trade/open", { pool: r.pool, symbol: r.symbol, usd: cur.sz, slices: cur.slices, top: cur.top, bottom: cur.bottom, override: over.length > 0 });
+      const openBody = { pool: r.pool, symbol: r.symbol, usd: cur.sz, slices: cur.slices, top: cur.top, bottom: cur.bottom, override: over.length > 0 };
+      if (isSolZap) openBody.sol = cur.rawSz;
+      const s = await trade.call("/api/trade/open", openBody);
       $("#zMsg").innerHTML = s.ok ? `${stepsHtml(s)}<br>${s.dryRun ? "✓ Simulasi lolos." : `✓ Ladder kebuka${(s.positions || []).length ? ": posisi #" + s.positions.join(", #") : ""}.`}${practiceNote(s)}`
         : `<span class="neg">✗ ${esc(s.error || "gagal")}</span>`;
       if (s.ok && !s.dryRun) setTimeout(() => loadPortfolio(true), 4000);
@@ -637,14 +713,23 @@ async function act(p, url, body, confirmMsg, okText) {
 }
 const closePos = p => act(p, "/api/trade/close", { ids: idsOf(p) },
   `Close ${posName(p)} (${p.posCount} NFT)?\nTarik 100% likuiditas + klaim fee, satu transaksi.\nToken yang keluar TIDAK dijual (pakai Close+swap kalau mau).`, s => s.dryRun ? "Close." : "closed");
-const claimPos = p => act(p, "/api/trade/claim", { ids: idsOf(p) },
+const claimPos = p => act(p, "/api/trade/claim", { ids: idsOf(p), feesUsd: p.feesUsd || 0 },
   `Claim fee ${posName(p)} (${mU(p.feesUsd)})?\nLikuiditas tetap di tempat, cuma fee yang diambil.`, () => "fee diklaim");
 const shapeWord = p => p.posCount > 1 ? `${p.posCount} slice, lebar tiap slice sama seperti sekarang` : `1 range, lebar ${p.widthPct != null ? p.widthPct.toFixed(2) + "%" : "sama"}`;
+function swapCostNote(p) {
+  const fees = Number(p.feesUsd || 0), val = Number(p.valueUsd || 0), lpFee = Number(p.lpFeePct || 0.3);
+  if (p.state === "above") return `\n✓ Posisi 100% ${p.quoteSymbol} — tidak ada token yang perlu di-swap (biaya swap ≈ $0).`;
+  const tokenFrac = p.state === "below" ? 1.0 : 0.5;
+  const estPct = lpFee + 0.4; // pool fee + ~0.4% price impact/slippage
+  const estUsd = val * tokenFrac * (estPct / 100);
+  const warn = fees < estUsd ? `\n⚠ PERINGATAN: fee terkumpul (${fmtUsd(fees)}) masih LEBIH KECIL dari estimasi biaya swap (~${fmtUsd(estUsd)})!` : "";
+  return `\n📊 Fee terkumpul: ${fmtUsd(fees)} · Umur: ${age(p.heldHours)} · Est. biaya swap: ~${fmtUsd(estUsd)} (~${estPct.toFixed(1)}%)${warn}`;
+}
 const swapPos = p => act(p, "/api/trade/closeswap", {},
-  `CLOSE + SWAP ${posName(p)}\nClose, lalu jual token yang keluar ke ${p.quoteSymbol} (batal kalau > max loss di bawah harga pool).\n\nLanjut?`,
+  `CLOSE + SWAP ${posName(p)}\nClose, lalu jual token yang keluar ke ${p.quoteSymbol} (batal kalau > max loss di bawah harga pool).${swapCostNote(p)}\n\nLanjut?`,
   s => s.dryRun ? "Close lolos; jual token baru jalan kalau live." : "closed + swapped");
 const reenterPos = p => act(p, "/api/trade/reenter", {},
-  `RE-ENTRY ${posName(p)}\n1) Close (fee ikut)\n2) Jual token yang keluar ke ${p.quoteSymbol} (batal kalau > max loss di bawah harga pool)\n3) Buka lagi dengan bentuk yang sama: ${shapeWord(p)}, ${p.quoteSymbol} saja, tepat di bawah harga sekarang\n\nTidak ada token yang dibeli. Lanjut?`,
+  `RE-ENTRY ${posName(p)}\n1) Close (fee ikut)\n2) Jual token yang keluar ke ${p.quoteSymbol} (batal kalau > max loss di bawah harga pool)\n3) Buka lagi dengan bentuk yang sama: ${shapeWord(p)}, ${p.quoteSymbol} saja, tepat di bawah harga sekarang${swapCostNote(p)}\n\nTidak ada token yang dibeli. Lanjut?`,
   s => s.noop ? "Range sudah tepat di bawah harga dengan bentuk yang sama: tidak ada yang diubah." : s.dryRun ? `Close lolos; range baru ${shapeWord(p)}, ${p.quoteSymbol} saja, baru jalan kalau live.` : "re-entry selesai, range sama di harga sekarang");
 async function cleanupWallet(btn) {
   if (!guard()) return;
@@ -676,10 +761,14 @@ function flipBtn(p, dis) {
 }
 const flipPos = p => {
   const to = flipTo(p);
-  return act(p, "/api/trade/flip", {},
+  const isSol = window.__lpChain === "solana";
+  const descAsk = isSol
+    ? `3) Dibuka lagi full ${p.symbol} di ATAS harga sekarang pakai natural Meteora BidAsk (range bin sama seperti sebelumnya)`
+    : `3) Dibuka lagi full ${p.symbol} di ATAS harga sekarang (${shapeWord(p)}, bobot terbalik Bid-Ask: makin naik makin gede 1:2:...:n)`;
+  return act(p, "/api/trade/flip", { to },
     to === "ask"
-      ? `FLIP → ASK ${posName(p)}\n1) Close (fee ikut)\n2) ${p.symbol} yang keluar TIDAK dijual\n3) Dibuka lagi bentuk yang sama (${shapeWord(p)}), ${p.symbol} saja, tepat di ATAS harga sekarang\n\nTokennya kejual jadi ${p.quoteSymbol} kalau harga balik naik. Kalau harga terus turun, lu tetap pegang token. Lanjut?`
-      : `FLIP → BID ${posName(p)}\n1) Close (fee ikut)\n2) ${p.quoteSymbol} yang keluar dibuka lagi bentuk yang sama, tepat di BAWAH harga sekarang\n\nLanjut?`,
+      ? `FLIP → ASK ${posName(p)}\n1) Close (fee ikut)\n2) ${p.symbol} yang keluar TIDAK dijual\n${descAsk}\n\nTokennya kejual jadi ${p.quoteSymbol} bertahap saat harga balik naik. Lanjut?`
+      : `FLIP → BID ${posName(p)}\n1) Close (fee ikut)\n2) ${p.quoteSymbol} yang keluar dibuka lagi di BAWAH harga sekarang (${isSol ? "natural Meteora BidAsk, range sama" : "mirrored Bid-Ask 1:2:...:n, makin turun makin gede"})\n\nLanjut?`,
     s => s.notReady ? "belum ketembus on-chain, nggak dikirim" : s.dryRun ? `Close lolos; flip → ${to} baru jalan kalau live.` : `flip → ${to} selesai`);
 };
 
@@ -1004,6 +1093,38 @@ function depthBox(p) {
 }
 
 // ---------- portfolio ----------
+function safePfRow(p) {
+  if (!p || typeof p !== "object") return p;
+  const numOrNull = v => { const n = toNum(v); return isFinite(n) ? n : null; };
+  const numOr0 = v => { const n = toNum(v); return isFinite(n) ? n : 0; };
+  p.valueUsd = numOr0(p.valueUsd);
+  p.feesUsd = numOr0(p.feesUsd);
+  p.depositUsd = numOr0(p.depositUsd);
+  p.pnlUsd = numOr0(p.pnlUsd);
+  p.pnlPct = numOrNull(p.pnlPct);
+  p.heldHours = numOrNull(p.heldHours);
+  p.rangePct = numOrNull(p.rangePct);
+  p.edgePct = numOrNull(p.edgePct);
+  p.widthPct = numOrNull(p.widthPct);
+  p.mcapUsd = numOrNull(p.mcapUsd);
+  p.capLo = numOrNull(p.capLo);
+  p.capHi = numOrNull(p.capHi);
+  p.poolFeeDay1h = numOrNull(p.poolFeeDay1h);
+  p.poolFeeDay24h = numOrNull(p.poolFeeDay24h);
+  p.poolApy24h = numOrNull(p.poolApy24h);
+  p.poolVol24h = numOrNull(p.poolVol24h);
+  p.poolTvlUsd = numOrNull(p.poolTvlUsd);
+  p.claimedUsd = numOr0(p.claimedUsd);
+  p.realizedDayPct = numOrNull(p.realizedDayPct);
+  p.feePerHourUsd = numOrNull(p.feePerHourUsd);
+  p.breakevenHours = numOrNull(p.breakevenHours);
+  p.lpFeePct = numOrNull(p.lpFeePct);
+  p.positions = Array.isArray(p.positions) && p.positions.length ? p.positions : [{ tokenId: String(p.id || p.pool || "?").slice(0, 10) }];
+  p.posCount = Number(p.posCount || p.positions.length || 1);
+  p.inRangeCount = Number(p.inRangeCount || 0);
+  p.events = Array.isArray(p.events) ? p.events : [];
+  return p;
+}
 let pfSeq = 0;
 async function loadPortfolio(force) {
   const w = $("#wallet").value.trim();
@@ -1021,6 +1142,7 @@ async function loadPortfolio(force) {
     pf = { error: e.message };
   }
   if (seq !== pfSeq) return;
+  if (pf && Array.isArray(pf.rows)) pf.rows = pf.rows.map(safePfRow);
   state.pf = pf;
   renderPortfolio();
   renderTop();
@@ -1064,10 +1186,14 @@ function loadAllOverview() {
       return `<button class="ov-pill ${act}" onclick="window.__lpSwitchChain && window.__lpSwitchChain('${cid}')" title="Pindah ke ${esc(c.name || cid)}">${esc(c.icon || "")} <b>${esc(c.short || cid.toUpperCase())}</b> ${c.count || 0} pos · ${fmtUsd(c.netUsd || 0)}</button>`;
     }).join(" ");
     el.classList.remove("hidden");
+    const capInfo = ov.totalWalletUsd != null
+      ? `<span>idle <b>${fmtUsd(ov.totalWalletUsd)}</b> <span class="muted">(${ov.deployedPct ?? 0}% deployed)</span></span>`
+      : "";
     el.innerHTML = `<span class="muted">🌐 <b>ALL 4 CHAINS</b></span>
       <span>posisi <b>${fmtUsd(ov.totalNetUsd)}</b> (${ov.totalPosCount || 0})</span>
       <span>fees <b class="pos">${fmtUsd(ov.totalFeesUsd)}</b></span>
       <span>PnL <b class="${cls(ov.totalPnlUsd)}">${ov.totalPnlUsd > 0 ? "+" : ""}${fmtUsd(ov.totalPnlUsd)}</b></span>
+      ${capInfo}
       <span class="spacer"></span>${pills}`;
   }).catch(() => {});
 }
@@ -1082,6 +1208,11 @@ function renderRiskRadar(pf) {
     if (p.state === "below") alerts.push(`<span class="rchip">🔴 <b>${esc(name)}</b> keluar range bawah</span>`);
     else if (p.state === "above" && (p.posCount || 1) <= 1) alerts.push(`<span class="rchip warn">🟠 <b>${esc(name)}</b> di atas range (fee stop)</span>`);
     else if (p.edgePct != null && p.edgePct <= 5) alerts.push(`<span class="rchip warn">⚡ <b>${esc(name)}</b> mepet tepi (${p.edgePct.toFixed(1)}%)</span>`);
+    if (p.poolFeeDay24h != null && p.poolFeeDay24h < 2) {
+      alerts.push(`<span class="rchip warn">📉 <b>${esc(name)}</b> pool sepi (${p.poolFeeDay24h.toFixed(1)}%/d)</span>`);
+    } else if (p.poolFeeDay1h != null && p.poolFeeDay1h < 1) {
+      alerts.push(`<span class="rchip warn">📉 <b>${esc(name)}</b> 1h sepi (${p.poolFeeDay1h.toFixed(1)}%/d)</span>`);
+    }
     for (const ev of (p.events || [])) {
       alerts.push(`<span class="rchip ${ev.kind === "close" ? "" : "warn"}">⚠ <b>${esc(name)}</b>: ${esc(ev.msg)}</span>`);
     }
@@ -1102,14 +1233,17 @@ function renderPortfolio() {
   const armed = Object.values((pf.auto && pf.auto.rules) || {}).filter(r => r.status === "armed").length;
   const warn = pf.stale ? `<span class="warn">⚠ refresh gagal (${esc(pf.stale)}), ini data terakhir</span>`
     : pf.partial ? `<span class="warn" title="${esc((pf.warnings || []).join("\n"))}">⚠ sebagian posisi gagal dibaca, auto nunggu baca berikutnya</span>` : "";
-  const qSym = b.quoteSymbol || "USDC", nSym = b.nativeSymbol || "HYPE";
+  const qSym = b.quoteSymbol || "USDC", nSym = b.nativeSymbol || chainMeta().native || "HYPE";
+  const walletLine = chainId() === "solana"
+    ? `${b.hype != null ? Number(b.hype).toFixed(4) : "--"} SOL${b.usdc ? " · " + Number(b.usdc).toFixed(2) + " USDC" : ""}`
+    : `${b.usdc != null ? Number(b.usdc).toFixed(2) : "--"} ${esc(qSym)} · ${b.hype != null ? Number(b.hype).toFixed(4) : "--"} ${esc(nSym)}${b.whype ? " · " + Number(b.whype).toFixed(4) + " W" + esc(nSym) : ""}`;
   $("#pfSummary").innerHTML = `<span>nilai <b>${mU(pf.valueUsd)}</b>${pf.valueHype != null ? ` <span class="muted">${fmtEth(pf.valueHype)}</span>` : ""}</span>
     <span>fees unclaimed <b class="pos">${mU(pf.feesUsd)}</b></span>
     <span>PnL <b class="big ${cls(pf.pnlUsd)}">${pf.pnlUsd > 0 ? "+" : ""}${mU(pf.pnlUsd)}</b> <span class="${cls(pnlPct)}">${fmtPct(pnlPct, 2, true)}</span></span>
     <span>deposit <b>${mU(pf.depositUsd)}</b></span>
-    <span>wallet <b>${b.usdc != null ? Number(b.usdc).toFixed(2) : "--"} ${esc(qSym)} · ${b.hype != null ? fmtEth(b.hype) : "--"} ${esc(nSym)}${b.whype ? " · " + Number(b.whype).toFixed(4) + " W" + esc(nSym) : ""}</b></span>
+    <span>wallet <b>${walletLine}</b></span>
     <span><button class="btn mini" id="autoCfg" title="Batas auto, rule yang nyala, dan log">⚙ Auto</button> <button class="btn mini ${g.paused ? "danger" : ""}" id="autoPause" title="Jeda / lanjutkan semua rule auto">${g.paused ? "▶ lanjutkan auto" : `⏸ jeda auto (${armed} nyala)`}</button></span>
-    <span class="muted">dicek ${new Date(pf.t * 1000).toLocaleTimeString()}</span>${warn}`;
+    <span class="muted">dicek ${new Date((pf.t || Date.now() / 1000) * 1000).toLocaleTimeString()}</span>${warn}`;
   renderRiskRadar(pf);
   const lefts = pf.leftovers || [];
   $("#pfLeft").classList.toggle("hidden", !lefts.length);
@@ -1119,10 +1253,12 @@ function renderPortfolio() {
   const ap = $("#autoPause");
   if (ap) ap.onclick = () => setAutoGlobal({ paused: !g.paused });
   if ($("#autoCfg")) $("#autoCfg").onclick = openAutoSettings;
-  $("#pfEmpty").classList.toggle("hidden", pf.rows.length > 0);
-  if (!pf.rows.length) $("#pfEmpty").textContent = "Nggak ada posisi v3/v4 terbuka di wallet ini.";
+  $("#pfEmpty").classList.toggle("hidden", (pf.rows || []).length > 0);
+  if (!(pf.rows || []).length) $("#pfEmpty").textContent = chainId() === "solana" ? "Nggak ada posisi Meteora DLMM terbuka di wallet ini." : "Nggak ada posisi v3/v4 terbuka di wallet ini.";
   const cards = [];
-  $("#positions tbody").innerHTML = pf.rows.map(p => {
+  const fmtPosId = id => { const s = String(id || ""); return s.length > 14 ? short(s) : "#" + s; };
+  const rulesMap = (pf.auto && pf.auto.rules) || {};
+  $("#positions tbody").innerHTML = (pf.rows || []).map(p => {
     const ev = p.events || [];
     const exit = ev.find(e => e.kind === "close"), alerts = ev.filter(e => e.kind === "alert").map(e => e.msg);
     const status = exit ? `<span class="badge WAIT">EXIT</span> <span class="neg">${esc(exit.msg)}</span>`
@@ -1132,10 +1268,31 @@ function renderPortfolio() {
       : `<span class="badge CAREFUL">OOR</span> <span class="warn">${p.state === "above" ? "di atas range, fee berhenti" : "di bawah range, pegang token"}</span>`;
     const pg = pingOf(p.pool), busy = state.busy[p.id], note = state.note[p.id];
     const head = `${esc(p.symbol)}${p.ofPool > 1 ? `<span class="nth">#${p.nth}</span>` : ""}${qchip(p)}${kindChip(p)}${pg ? `<span class="rank">📡#${pg.rank}</span>` : ""}`;
-    const sub = `NFT #${p.positions[0].tokenId}${p.posCount > 1 ? "–" + p.positions[p.posCount - 1].tokenId + " · " + p.inRangeCount + "/" + p.posCount + " in range" : ""} · ${age(p.heldHours)} · fee ${p.lpFeePct}%`;
+    const firstId = p.positions[0].tokenId, lastId = p.positions[p.positions.length - 1].tokenId;
+    const idLabel = chainId() === "solana"
+      ? `DLMM ${fmtPosId(firstId)}${p.posCount > 1 ? ` (+${p.posCount - 1}) · ${p.inRangeCount}/${p.posCount} in range` : ""}`
+      : `NFT ${fmtPosId(firstId)}${p.posCount > 1 ? "–" + lastId + " · " + p.inRangeCount + "/" + p.posCount + " in range" : ""}`;
+    const sub = `${idLabel} · ${age(p.heldHours)}${p.lpFeePct != null ? " · fee " + p.lpFeePct + "%" : ""}`;
+    const poolRow = (state.data && state.data.rows || []).find(x => x.pool && p.pool && x.pool.toLowerCase() === p.pool.toLowerCase());
+    const d24 = toNum(p.poolFeeDay24h != null ? p.poolFeeDay24h : (poolRow && poolRow.feePctDay ? poolRow.feePctDay["24h"] : null));
+    const d1 = toNum(p.poolFeeDay1h != null ? p.poolFeeDay1h : (poolRow && poolRow.feePctDay ? poolRow.feePctDay["1h"] : null));
+    const hasD24 = isFinite(d24), hasD1 = isFinite(d1);
+    const apy24 = hasD24 ? (isFinite(toNum(p.poolApy24h)) ? toNum(p.poolApy24h) : d24 * 365) : NaN;
+    const v24 = p.poolVol24h != null ? p.poolVol24h : (poolRow && poolRow.volUsd ? poolRow.volUsd["24h"] : null);
+    const tvl = p.poolTvlUsd != null ? p.poolTvlUsd : (poolRow ? poolRow.tvlUsd : null);
+    const apyRef = hasD24 ? d24 : (hasD1 ? d1 : null);
+    const apyCls = apyRef == null ? "muted" : apyRef >= 4 ? "pos" : apyRef >= 1 ? "warn" : "neg";
+    const fmtApy = v => !isFinite(v) ? "--" : (v >= 1000 ? Math.round(v).toLocaleString() : v.toFixed(0)) + "% APY";
+    const apyTip = `Real-time pool yield · 24h: ${hasD24 ? d24.toFixed(2) + "%/hari (" + fmtApy(apy24) + ")" : "--"} · 1h: ${hasD1 ? d1.toFixed(2) + "%/hari" : "--"}${v24 != null ? " · Vol 24h " + fmtUsd(v24) : ""}${tvl != null ? " · TVL " + fmtUsd(tvl) : ""}`;
+    const apyLine = (hasD24 || hasD1)
+      ? `<span class="sub" title="${esc(apyTip)}">pool 24h <b class="${apyCls}">${hasD24 ? d24.toFixed(2) + "%/d" : "--"}</b>${isFinite(apy24) ? ` <span class="muted">(${fmtApy(apy24)})</span>` : ""}${hasD1 ? ` · 1h <b class="${d1 >= 4 ? "pos" : d1 >= 1 ? "warn" : "neg"}">${d1.toFixed(2)}%/d</b>` : ""}</span>`
+      : "";
+    const realLine = p.realizedDayPct != null
+      ? `<span class="sub">earned <b class="${p.realizedDayPct >= 4 ? "pos" : p.realizedDayPct >= 1 ? "warn" : "muted"}">${p.realizedDayPct.toFixed(2)}%/d</b>${p.breakevenHours != null ? ` · <span class="warn" title="Perkiraan jam fee menutup IL/loss saat ini">BE ≈ ${p.breakevenHours < 48 ? p.breakevenHours.toFixed(1) + "h" : (p.breakevenHours / 24).toFixed(1) + "d"}</span>` : ""}</span>`
+      : "";
     const dep = `${p.depositEst ? "≈" : ""}${mU(p.depositUsd)}`;
     const pnl = `<span class="big ${cls(p.pnlUsd)}">${p.pnlUsd > 0 ? "+" : ""}${mU(p.pnlUsd)}</span><span class="sub"><span class="${cls(p.pnlPct)}">${fmtPct(p.pnlPct, 2, true)}</span> · ${mAlt(p.pnlUsd)}</span>
-      <span class="sub">nilai ${mU(p.valueUsd)} · fee <span class="pos">${mU(p.feesUsd)}</span>${p.claimedUsd ? ` · claimed ${mU(p.claimedUsd)}` : ""} · deposit <span ${p.depositEst ? `title="Posisi ini tidak dibuka dari terminal: deposit dihitung dari likuiditas seolah satu sisi, jadi bisa kegedean."` : ""}>${dep}</span></span>`;
+      <span class="sub">nilai ${mU(p.valueUsd)} · fee <span class="pos">${mU(p.feesUsd)}</span>${p.claimedUsd ? ` · claimed ${mU(p.claimedUsd)}` : ""} · deposit <span ${p.depositEst ? `title="Posisi ini tidak dibuka dari terminal: deposit dihitung dari likuiditas seolah satu sisi, jadi bisa kegedean."` : ""}>${dep}</span></span>${realLine}`;
     const dis = busy ? "disabled" : "";
     const btns = `<button class="btn ${exit ? "danger" : ""}" data-act="close" data-id="${p.id}" ${dis}>${exit ? "Exit → close" : "Close"}</button>
       <button class="btn" data-act="claim" data-id="${p.id}" ${p.feesUsd > 0 && !busy ? "" : "disabled"}>Claim</button>
@@ -1143,12 +1300,14 @@ function renderPortfolio() {
       <button class="btn ${state.depthOpen[p.id] ? "on" : ""}" data-act="depth" data-id="${p.id}" title="Liquidity depth pool di sekitar posisi ini">📊 Depth</button>
       <button class="btn go" data-act="reenter" data-id="${p.id}" ${dis} title="Close + jual token ke ${esc(p.quoteSymbol)} + buka lagi range yang sama (${esc(p.quoteSymbol)} saja) di harga sekarang">Re-entry</button>${flipBtn(p, dis)}`;
     const res = busy ? `<div class="res rowres muted">⏳ ${esc(busy)}</div>` : note ? `<div class="res rowres ${note.ok ? "" : "neg"}">${note.html}</div>` : "";
-    cards.push(`<div class="lcard"><div class="lc1"><div><b class="psym">${head}</b><div class="sub">${sub}</div></div>
+    const rRule = rulesMap[p.id];
+    const mobAutoLbl = rRule && rRule.status === "armed" ? "⚙ Auto rules · nyala ▾" : "⚙ Auto rules (off) ▾";
+    cards.push(`<div class="lcard"><div class="lc1"><div><b class="psym">${head}</b><div class="sub">${sub}</div>${apyLine}${realLine}</div>
       <div class="r"><div class="pnlbig ${cls(p.pnlUsd)}">${p.pnlUsd > 0 ? "+" : ""}${mU(p.pnlUsd)}</div><div class="sub"><span class="${cls(p.pnlPct)}">${fmtPct(p.pnlPct, 2, true)}</span></div></div></div>
       <div class="lc2"><span><small>nilai</small>${mU(p.valueUsd)}</span><span><small>fee</small>${mU(p.feesUsd)}</span><span><small>deposit</small>${dep}</span><span><small>mcap</small>${mU(p.mcapUsd)}</span></div>
-      ${rangeStrip(p)}${depthBox(p)}<div class="lc3">${status}</div><div class="lbtns">${btns}</div>${res}${autoCell(p)}</div>`);
-    return `<tr class="${busy ? "busy" : ""}"><td><span class="sym">${head}</span><span class="sub">${sub}</span></td><td class="r">${pnl}</td><td>${rangeStrip(p)}</td><td>${status}</td>
-      <td>${btns}${res}${autoCell(p)}<a href="https://dexscreener.com/elysium/${p.pool}" target="_blank" rel="noopener">dex ↗</a></td></tr>
+      ${rangeStrip(p)}${depthBox(p)}<div class="lc3">${status}</div><div class="lbtns">${btns}</div>${res}<details class="mob-auto"><summary>${mobAutoLbl}</summary>${autoCell(p)}</details></div>`);
+    return `<tr class="${busy ? "busy" : ""}"><td><span class="sym">${head}</span><span class="sub">${sub}</span>${apyLine}</td><td class="r">${pnl}</td><td>${rangeStrip(p)}</td><td>${status}</td>
+      <td>${btns}${res}${autoCell(p)}<a href="https://dexscreener.com/${({elysium:'elysium',rh:'robinhood',solana:'solana',bnb:'bsc'}[window.__lpChain]||'elysium')}/${p.pool}" target="_blank" rel="noopener">dex ↗</a></td></tr>
       ${state.depthOpen[p.id] ? `<tr class="depthrow"><td colspan="5">${depthBox(p)}</td></tr>` : ""}`;
   }).join("");
   $("#pfCards").innerHTML = cards.join("");
@@ -1484,7 +1643,7 @@ async function openSettings() {
 // ---------- wiring ----------
 function setUnit(u) {
   state.unit = u;
-  store.set("unit", u);
+  try { localStorage.setItem("lpterm.unit." + chainId(), u); } catch (e) {}
   document.querySelectorAll("#unit button").forEach(b => b.classList.toggle("on", b.dataset.u === u));
   renderTop();
   if (state.data) renderPools();
@@ -1840,12 +1999,17 @@ document.querySelectorAll("#bottomnav button").forEach(b => b.onclick = () => {
   state.win = store.get("win", "1h");
   document.querySelectorAll("#win button").forEach(x => x.classList.toggle("on", x.dataset.w === state.win));
   state.sort = store.get("sort", state.sort);
-  try { if (localStorage.getItem("elyterm.dex") != null) $("#dex").value = localStorage.getItem("elyterm.dex"); } catch (e) {}
+  try {
+    if (!chainMeta().hasDexFilter) $("#dex").value = "";
+    else if (localStorage.getItem("elyterm.dex") != null) $("#dex").value = localStorage.getItem("elyterm.dex");
+  } catch (e) {}
   applyCols();
   const f = store.get("filters", null);
   if (f) { $("#hideSkip").checked = f.skip !== false; $("#quote").value = f.quote || ""; }
   $("#tvl").value = store.get("tvl", "2000");
-  state.unit = store.get("unit", "usd");
+  let savedUnit = null;
+  try { savedUnit = localStorage.getItem("lpterm.unit." + chainId()); } catch (e) {}
+  state.unit = (savedUnit === "usd" || savedUnit === "eth") ? savedUnit : (chainMeta().defaultUnit || "usd");
   document.querySelectorAll("#unit button").forEach(b => b.classList.toggle("on", b.dataset.u === state.unit));
   state.mode = store.get("mode", "all");
   document.querySelectorAll("#mode button").forEach(b => b.classList.toggle("on", b.dataset.m === state.mode));

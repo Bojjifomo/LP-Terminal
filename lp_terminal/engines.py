@@ -75,8 +75,42 @@ def ensure_rh():
         return r_web
 
 
+def _rh_flips_path() -> Path:
+    return DATA / "rh" / "flips.json"
+
+
+def _load_rh_flips() -> dict:
+    p = _rh_flips_path()
+    if p.is_file():
+        try:
+            d = json.loads(p.read_text())
+            if isinstance(d, dict):
+                return d
+        except Exception:
+            pass
+    return {}
+
+
+def _save_rh_flips(flips: dict) -> None:
+    p = _rh_flips_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(flips, indent=2))
+
+
+def record_rh_flip(positions: list[str], kind: str, deposit_usd: float | None) -> None:
+    if not positions:
+        return
+    flips = _load_rh_flips()
+    entry = {"kind": kind, "depositUsd": round(float(deposit_usd), 2) if deposit_usd else None, "t": time.time()}
+    for pid in positions:
+        flips[str(pid)] = entry
+    _save_rh_flips(flips)
+
+
 def normalize_rh_portfolio(pf: dict) -> dict:
-    """Ensure RH portfolio rows have the same field shape as Elysium's full app.js (including id/positions/balances)."""
+    """Ensure RH portfolio rows match Elysium's full app.js shape and fix post-flip Ask deposit/PnL."""
+    flips = _load_rh_flips()
+    flips_dirty = False
     rows = []
     for r in pf.get("rows") or []:
         row = dict(r)
@@ -89,12 +123,56 @@ def normalize_rh_portfolio(pf: dict) -> dict:
         row.setdefault("ofPool", 1)
         row.setdefault("nth", 1)
         row.setdefault("quoteSymbol", "USDG")
+
+        pos_ids = [str(p.get("tokenId")) for p in row["positions"] if p.get("tokenId")]
+        meta = next((flips[pid] for pid in pos_ids if pid in flips), None)
+        # Auto-detect freshly flipped Ask position (token-only minted below range) if not yet recorded
+        val = float(row.get("valueUsd") or 0)
+        dep = float(row.get("depositUsd") or 0)
+        held_h = row.get("heldHours")
+        if (meta is None and pos_ids and row.get("state") == "below"
+                and float(row.get("amountQuote") or 0) == 0 and float(row.get("amountToken") or 0) > 0
+                and held_h is not None and float(held_h) < 1.0 and val > 0 and dep > val * 1.25):
+            meta = {"kind": "ask", "depositUsd": round(val, 2), "t": time.time()}
+            for pid in pos_ids:
+                flips[pid] = meta
+            flips_dirty = True
+
+        if meta:
+            row["kind"] = meta.get("kind") or row.get("kind")
+            if meta.get("depositUsd"):
+                new_dep = float(meta["depositUsd"])
+                fees = float(row.get("feesUsd") or 0)
+                pnl = round(val + fees - new_dep, 2)
+                row["depositUsd"] = round(new_dep, 2)
+                row["pnlUsd"] = pnl
+                row["pnlPct"] = round(pnl / new_dep * 100, 2) if new_dep else 0.0
+            if row.get("kind") == "ask":
+                # Strip false "below range / converted" and stale PnL alerts for Ask positions
+                evs = [e for e in (row.get("events") or []) if e.get("rule") not in ("converted", "bottomThird", "pnl")]
+                if row.get("pnlPct") is not None and row["pnlPct"] <= -10:
+                    evs.append({"kind": "alert", "rule": "pnl", "msg": f"PnL {row['pnlPct']:+.1f}% ≤ -10%"})
+                row["events"] = evs
         rows.append(row)
+
+    if flips_dirty:
+        _save_rh_flips(flips)
+
     b = dict(pf.get("balances") or {})
     b.setdefault("usdc", b.get("usdg"))
     b.setdefault("hype", b.get("eth"))
     b.setdefault("whype", b.get("weth") or 0)
-    return {**pf, "rows": rows, "balances": b}
+    tot_val = round(sum(float(r.get("valueUsd") or 0) for r in rows), 2)
+    tot_fees = round(sum(float(r.get("feesUsd") or 0) for r in rows), 2)
+    tot_dep = round(sum(float(r.get("depositUsd") or 0) for r in rows), 2)
+    tot_pnl = round(sum(float(r.get("pnlUsd") or 0) for r in rows), 2)
+    return {
+        **pf, "rows": rows, "balances": b,
+        "valueUsd": tot_val if rows else pf.get("valueUsd"),
+        "feesUsd": tot_fees if rows else pf.get("feesUsd"),
+        "depositUsd": tot_dep if rows else pf.get("depositUsd"),
+        "pnlUsd": tot_pnl if rows else pf.get("pnlUsd"),
+    }
 
 
 def ladder_plan(chain_id: str, body: dict, cfg: dict) -> dict:
@@ -341,6 +419,20 @@ def execute_rh(action: str, body: dict, wallet: str, cfg: dict, on_step=None) ->
         res["practice"] = prac
         return res
 
+    if action == "flip":
+        row = _find_rh_row()
+        ids = _ids_of(row)
+        if not ids:
+            return {"ok": False, "error": "posisi RH tidak ketemu (refresh portfolio dulu)"}
+        to = str(body.get("to") or ("bid" if (row or {}).get("kind") == "ask" else "ask"))
+        res = r_node.run("reenter.mjs", ["--ids", ",".join(ids), "--flip", to] + extra, timeout=900)
+        res["practice"] = prac
+        if res.get("ok") and not res.get("dryRun") and res.get("positions"):
+            dep_usd = (row or {}).get("valueUsd")
+            kind = "ask" if to == "ask" else "ladder"
+            record_rh_flip([str(x) for x in res["positions"]], kind, dep_usd)
+        return res
+
     if action == "cleanup":
         lst = eng.cleanup_list(w)
         args = ["--tokens", json.dumps(lst), "--minusd", str(float(body.get("minusd") or 1)),
@@ -430,7 +522,14 @@ def _normalize_dlmm_row(r: dict) -> dict:
         "swaps": {"1h": None},
         "chg": {"5m": r.get("chg5m"), "1h": r.get("priceChg1h"), "6h": r.get("priceChg6h"), "24h": r.get("priceChg24h")},
         "txns": {},
-        "verdict": r.get("verdict") or {"level": "WAIT", "score": 0, "reasons": [], "info": []},
+        "verdict": {
+            "level": str((r.get("verdict") or {}).get("level") or "WAIT"),
+            "score": int((r.get("verdict") or {}).get("score") or 0),
+            "reasons": list((r.get("verdict") or {}).get("reasons") or []),
+            "info": list((r.get("verdict") or {}).get("info") or []),
+            "gatesFailed": list((r.get("verdict") or {}).get("gatesFailed") or []),
+            "flags": list((r.get("verdict") or {}).get("flags") or []),
+        },
         "icon": r.get("icon"),
         "solUsd": r.get("solUsd"),
         "url": f"https://app.meteora.ag/dlmm/{pool}",
@@ -442,7 +541,7 @@ def solana_pools(cfg: dict, force: bool = False) -> dict | None:
     d_web, dlmm_cfg = ensure_solana()
     if d_web is None:
         return None
-    from .adapters.base import mark_clones, rank_ping
+    from .adapters.base import mark_clones, ping_payload, rank_ping
     from .core import filters as core_filters
 
     min_tvl = float((cfg.get("gates") or {}).get("minTvlUsd") or 2000)
@@ -458,7 +557,7 @@ def solana_pools(cfg: dict, force: bool = False) -> dict | None:
         "chain": "solana",
         "t": raw.get("t") or time.time(),
         "rows": rows[: int(cfg.get("scan", {}).get("maxPools") or 200)],
-        "ping": [{"pool": r["pool"], "symbol": r["symbol"], "rank": r["pingRank"]} for r in ping_rows],
+        "ping": ping_payload(ping_rows, cfg),
         "pingCfg": cfg["ping"],
         "sizeUsd": core_filters.planned_size_usd(cfg),
         "maxPositionUsd": core_filters.max_position_usd(cfg),
@@ -504,45 +603,84 @@ def solana_portfolio(wallet: str, cfg: dict, balances_fn=None) -> dict | None:
     for r in (pf.get("rows") or []):
         pid = r.get("pool") or ""
         g = by_pool.get(pid)
-        pos_id = r.get("position") or ""
+        pos_id = str(r.get("position") or "")
+        in_rng = bool(r.get("inRange"))
+        is_below = bool(r.get("below"))
+        r_min = float(r["rangeMin"]) if r.get("rangeMin") not in (None, "") else None
+        r_max = float(r["rangeMax"]) if r.get("rangeMax") not in (None, "") else None
+        px = float(r["price"]) if r.get("price") not in (None, "") else None
         if g is None:
             val_sol = float(r.get("poolBalancesSol") or 0)
             fee_sol = float(r.get("poolUnclaimedSol") or 0)
             pnl_sol = float(r.get("poolPnlSol") if r.get("poolPnlSol") is not None else (r.get("pnlSol") or 0))
             dep_sol = float(r.get("poolDepositSol") or 0)
-            state = "below" if r.get("below") else ("in" if r.get("inRange") else "above")
+            raw_pnl_pct = r.get("poolPnlPct") if r.get("poolPnlPct") is not None else r.get("pnlPct")
+            try:
+                pnl_pct = round(float(raw_pnl_pct), 2) if raw_pnl_pct not in (None, "") else (round(pnl_sol / dep_sol * 100.0, 2) if dep_sol > 0 else 0.0)
+            except Exception:
+                pnl_pct = 0.0
+            mcap = float(r["mcapUsd"]) if r.get("mcapUsd") not in (None, "") else None
+            bstep = r.get("binStep")
+            fee_pct = r.get("baseFeePct") if r.get("baseFeePct") is not None else r.get("lpFeePct")
             g = {
                 "id": f"sol-{pid[:10]}",
                 "pool": pid,
                 "symbol": r.get("symbol") or pid[:6],
                 "quoteSymbol": "SOL",
-                "binStep": r.get("binStep"),
-                "positions": [{"tokenId": pos_id}] if pos_id else [],
-                "posCount": 1 if pos_id else 0,
+                "dex": f"DLMM {bstep}bp" if bstep else "DLMM",
+                "binStep": bstep,
+                "lpFeePct": round(float(fee_pct), 2) if fee_pct not in (None, "") else None,
+                "positions": [{"tokenId": pos_id or pid[:8]}],
+                "posCount": 1,
+                "inRangeCount": 1 if in_rng else 0,
+                "_belowCount": 1 if is_below else 0,
                 "ofPool": 1,
                 "nth": 1,
                 "valueUsd": round(val_sol * sol_usd, 2),
                 "feesUsd": round(fee_sol * sol_usd, 2),
                 "pnlUsd": round(pnl_sol * sol_usd, 2),
                 "depositUsd": round(dep_sol * sol_usd, 2),
-                "pnlPct": r.get("poolPnlPct") if r.get("poolPnlPct") is not None else r.get("pnlPct"),
-                "state": state,
-                "heldHours": round(float(r["heldMin"]) / 60, 2) if r.get("heldMin") is not None else None,
-                "rangeMin": r.get("rangeMin"),
-                "rangeMax": r.get("rangeMax"),
-                "price": r.get("price"),
+                "pnlPct": pnl_pct,
+                "heldHours": round(float(r["heldMin"]) / 60, 2) if r.get("heldMin") not in (None, "") else None,
+                "rangeMin": r_min,
+                "rangeMax": r_max,
+                "price": px,
+                "mcapUsd": mcap,
                 "events": r.get("events") or [],
             }
             by_pool[pid] = g
-        elif pos_id:
-            g["positions"].append({"tokenId": pos_id})
-            g["posCount"] = len(g["positions"])
+        else:
+            if pos_id:
+                g["positions"].append({"tokenId": pos_id})
+                g["posCount"] = len(g["positions"])
+            if in_rng:
+                g["inRangeCount"] = int(g.get("inRangeCount") or 0) + 1
+            if is_below:
+                g["_belowCount"] = int(g.get("_belowCount") or 0) + 1
+            if r_min is not None:
+                g["rangeMin"] = r_min if g["rangeMin"] is None else min(g["rangeMin"], r_min)
+            if r_max is not None:
+                g["rangeMax"] = r_max if g["rangeMax"] is None else max(g["rangeMax"], r_max)
+            if px is not None and g.get("price") is None:
+                g["price"] = px
 
-    rows = list(by_pool.values())
+    rows = []
+    for g in by_pool.values():
+        below_all = int(g.pop("_belowCount", 0)) >= int(g.get("posCount") or 1)
+        g["state"] = "in" if int(g.get("inRangeCount") or 0) > 0 else ("below" if below_all else "above")
+        r_min, r_max, px = g.get("rangeMin"), g.get("rangeMax"), g.get("price")
+        g["rangePct"] = round(((px - r_min) / (r_max - r_min)) * 100.0, 2) if (px is not None and r_min is not None and r_max is not None and r_max > r_min) else None
+        g["widthPct"] = round(((r_max - r_min) / r_min) * 100.0, 2) if (r_min and r_max and r_min > 0) else None
+        g["edgePct"] = round(min(abs(px - r_min) / px, abs(r_max - px) / px) * 100.0, 2) if (g["state"] == "in" and px and r_min is not None and r_max is not None and px > 0) else None
+        mcap = g.get("mcapUsd")
+        g["capLo"] = round(mcap * (r_min / px), 2) if (mcap and px and r_min and px > 0) else None
+        g["capHi"] = round(mcap * (r_max / px), 2) if (mcap and px and r_max and px > 0) else None
+        rows.append(g)
     val_usd = round(float(pf.get("valueSol") or 0) * sol_usd, 2)
     fee_usd = round(float(pf.get("unclaimedSol") or 0) * sol_usd, 2)
     pnl_usd = round(float(pf.get("pnlSol") or 0) * sol_usd, 2)
     dep_usd = round(float(pf.get("depositSol") or 0) * sol_usd, 2)
+    wallet_usd = round(float(wallet_sol or 0) * sol_usd + float(wallet_usdc or 0), 2) if (wallet_sol is not None or wallet_usdc is not None) else None
     return {
         "chain": "solana",
         "t": pf.get("t") or time.time(),
@@ -553,6 +691,7 @@ def solana_portfolio(wallet: str, cfg: dict, balances_fn=None) -> dict | None:
         "feesUsd": fee_usd,
         "pnlUsd": pnl_usd,
         "depositUsd": dep_usd,
+        "walletUsd": wallet_usd,
         "balances": {
             "usdc": wallet_usdc,
             "hype": wallet_sol,
@@ -564,6 +703,7 @@ def solana_portfolio(wallet: str, cfg: dict, balances_fn=None) -> dict | None:
         },
         "partial": False,
         "solUsd": sol_usd,
+        "ethUsd": sol_usd,
     }
 
 
@@ -620,7 +760,15 @@ def execute_solana(action: str, body: dict, wallet: str, cfg: dict, on_step=None
             on_step(f"Menjalankan open_ladder.mjs ({sol_amt:.2f} SOL · {slices} slice)…")
         return d_node.run("open_ladder.mjs", args, timeout=900, on_step=on_step)
 
-    if action in ("close", "claim"):
+    if action == "claim":
+        pool, pos_ids = _resolve_positions()
+        if not pool or not pos_ids:
+            return {"ok": False, "error": "posisi Solana tidak ketemu (refresh portfolio dulu)"}
+        results = [d_node.run("claim_fee.mjs", ["--pool", pool, "--position", pid], timeout=300) for pid in pos_ids]
+        ok = all(r.get("ok") for r in results)
+        return {"ok": ok, "results": results, "error": next((r.get("error") for r in results if not r.get("ok")), None)}
+
+    if action == "close":
         pool, pos_ids = _resolve_positions()
         if not pool or not pos_ids:
             return {"ok": False, "error": "posisi Solana tidak ketemu (refresh portfolio dulu)"}
@@ -646,6 +794,13 @@ def execute_solana(action: str, body: dict, wallet: str, cfg: dict, on_step=None
         if on_step:
             on_step(f"Menjalankan reenter.mjs ({action} · {len(pos_ids)} posisi)…")
         return d_node.run("reenter.mjs", args, timeout=1500, on_step=on_step)
+
+    if action == "flip":
+        pool, pos_ids = _resolve_positions()
+        if not pool or not pos_ids:
+            return {"ok": False, "error": "posisi Solana tidak ketemu (refresh portfolio dulu)"}
+        to = str(body.get("to") or "ask")
+        return d_node.run("flip_bidask.mjs", ["--pool", pool, "--positions", ",".join(pos_ids), "--to", to], timeout=900)
 
     if action == "swap":
         mint = str(body.get("mint") or body.get("token") or "").strip()
@@ -760,13 +915,180 @@ def _run_bnb_node(args: list[str], timeout: int = 300, on_step=None) -> dict:
     return run_node(["node", str(script), *args], _BNB_EXEC_DIR, timeout=timeout, on_step=on_step)
 
 
+def _bnb_v4_cache_path() -> Path:
+    return DATA / "bnb" / "v4_positions.json"
+
+
+def _load_bnb_v4_ids(wallet: str) -> list[str]:
+    p = _bnb_v4_cache_path()
+    if not p.exists() or not wallet:
+        return []
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+        ids = raw.get(wallet.lower()) or []
+        return [str(x) for x in ids if str(x).isdigit()]
+    except Exception:
+        return []
+
+
+def _save_bnb_v4_ids(wallet: str, ids: list[str], replace: bool = False) -> None:
+    if not wallet:
+        return
+    p = _bnb_v4_cache_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    except Exception:
+        raw = {}
+    w = wallet.lower()
+    clean = [str(x) for x in ids if str(x).isdigit()]
+    if replace:
+        merged = sorted(set(clean), key=int)
+    else:
+        existing = [str(x) for x in (raw.get(w) or []) if str(x).isdigit()]
+        merged = sorted(set(existing + clean), key=int)
+    raw[w] = merged
+    try:
+        p.write_text(json.dumps(raw, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _bnb_meta_path() -> Path:
+    return DATA / "bnb" / "positions_meta.json"
+
+
+def _load_bnb_meta() -> dict:
+    p = _bnb_meta_path()
+    if not p.exists():
+        return {}
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def _save_bnb_meta(meta: dict) -> None:
+    p = _bnb_meta_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        p.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _record_bnb_open(ids: list[str], total_deposit_usd: float | None, kind: str | None = None) -> None:
+    clean = [str(x) for x in (ids or []) if str(x).isdigit()]
+    if not clean:
+        return
+    meta = _load_bnb_meta()
+    now = time.time()
+    n = len(clean)
+    per = (float(total_deposit_usd) / n) if (total_deposit_usd and total_deposit_usd > 0) else None
+    for tid in clean:
+        entry = meta.get(tid) or {}
+        entry.setdefault("openedAt", now)
+        if per is not None:
+            entry["depositUsd"] = round(per, 4)
+        if kind:
+            entry["kind"] = kind
+        meta[tid] = entry
+    _save_bnb_meta(meta)
+
+
+def _record_bnb_claim(ids: list[str], claimed_usd: float | None) -> None:
+    clean = [str(x) for x in (ids or []) if str(x).isdigit()]
+    if not clean or not claimed_usd or float(claimed_usd) <= 0:
+        return
+    meta = _load_bnb_meta()
+    now = time.time()
+    per = float(claimed_usd) / len(clean)
+    for tid in clean:
+        entry = meta.get(tid) or {"openedAt": now}
+        entry["claimedUsd"] = round(float(entry.get("claimedUsd") or 0.0) + per, 4)
+        meta[tid] = entry
+    _save_bnb_meta(meta)
+
+
+def _enrich_bnb_portfolio(res: dict) -> dict:
+    rows = res.get("rows") or []
+    if not rows:
+        return res
+    meta = _load_bnb_meta()
+    now = time.time()
+    dirty = False
+    tot_val = 0.0
+    tot_fees = 0.0
+    tot_dep = 0.0
+    tot_pnl = 0.0
+    for r in rows:
+        pos_list = r.get("positions") or []
+        dep_sum = 0.0
+        claimed_sum = 0.0
+        earliest = None
+        kind_override = None
+        for p in pos_list:
+            tid = str(p.get("tokenId") or "")
+            if not tid:
+                continue
+            m = meta.get(tid)
+            if m is None:
+                m = {"openedAt": now, "depositUsd": float(p.get("valueUsd") or 0.0), "kind": r.get("kind")}
+                meta[tid] = m
+                dirty = True
+            dep_sum += float(m.get("depositUsd") or p.get("valueUsd") or 0.0)
+            claimed_sum += float(m.get("claimedUsd") or 0.0)
+            oa = float(m.get("openedAt") or now)
+            earliest = oa if earliest is None else min(earliest, oa)
+            if m.get("kind") == "ask":
+                kind_override = "ask"
+        val = float(r.get("valueUsd") or 0.0)
+        fees = float(r.get("feesUsd") or 0.0)
+        claimed = round(claimed_sum, 2)
+        dep = round(dep_sum, 2) if dep_sum > 0 else val
+        pnl = round(val + fees + claimed - dep, 2)
+        pnl_pct = round((pnl / dep) * 100.0, 2) if dep > 0 else 0.0
+        r["depositUsd"] = dep
+        r["claimedUsd"] = claimed
+        r["pnlUsd"] = pnl
+        r["pnlPct"] = pnl_pct
+        r["heldHours"] = round(max(0.0, (now - (earliest or now)) / 3600.0), 2)
+        if kind_override:
+            r["kind"] = kind_override
+        tot_val += val
+        tot_fees += fees
+        tot_dep += dep
+        tot_pnl += pnl
+    if dirty:
+        _save_bnb_meta(meta)
+    res["valueUsd"] = round(tot_val, 2)
+    res["netUsd"] = round(tot_val, 2)
+    res["feesUsd"] = round(tot_fees, 2)
+    res["depositUsd"] = round(tot_dep, 2)
+    res["pnlUsd"] = round(tot_pnl, 2)
+    return res
+
+
 def bnb_portfolio(wallet: str, cfg: dict) -> dict | None:
-    """Real on-chain PancakeSwap V3 & Uniswap V3 portfolio on BNB Smart Chain (56)."""
+    """Real on-chain PancakeSwap V3, Uniswap V3 & Uniswap V4 portfolio on BNB Smart Chain (56)."""
     if _offline() or not wallet:
         return None
-    res = _run_bnb_node(["--action", "portfolio", "--owner", wallet], timeout=90)
+    known = _load_bnb_v4_ids(wallet)
+    args = ["--action", "portfolio", "--owner", wallet]
+    if known:
+        args += ["--v4-ids", ",".join(known)]
+    res = _run_bnb_node(args, timeout=90)
     if not res.get("ok"):
         return None
+    if isinstance(res.get("v4TokenIds"), list):
+        _save_bnb_v4_ids(wallet, res["v4TokenIds"], replace=True)
+    _enrich_bnb_portfolio(res)
+    bnb_px = float(res.get("bnbUsd") or 0)
+    if bnb_px > 0:
+        res.setdefault("ethUsd", bnb_px)
+    bal = res.get("balances") or {}
+    if res.get("walletUsd") is None and bal:
+        res["walletUsd"] = round(float(bal.get("usdc") or 0) + (float(bal.get("hype") or 0) + float(bal.get("whype") or 0)) * (bnb_px or 600.0), 2)
     res.setdefault("t", time.time())
     return res
 
@@ -939,7 +1261,7 @@ def bnb_pools(cfg: dict, force: bool = False) -> dict | None:
     if _offline():
         return None
     import concurrent.futures
-    from .adapters.base import http_json, mark_clones, rank_ping
+    from .adapters.base import http_json, mark_clones, ping_payload, rank_ping
     from .core import filters as core_filters
 
     now = time.time()
@@ -990,7 +1312,7 @@ def bnb_pools(cfg: dict, force: bool = False) -> dict | None:
         "chain": "bnb",
         "t": now,
         "rows": rows[: int(cfg.get("scan", {}).get("maxPools") or 200)],
-        "ping": [{"pool": r["pool"], "symbol": r["symbol"], "rank": r["pingRank"]} for r in ping_rows],
+        "ping": ping_payload(ping_rows, cfg),
         "pingCfg": cfg["ping"],
         "sizeUsd": size_usd,
         "maxPositionUsd": core_filters.max_position_usd(cfg),
@@ -1014,7 +1336,7 @@ def bnb_search(term: str, cached_rows: list[dict], cfg: dict) -> list[dict]:
             for item in (j.get("data") if isinstance(j, dict) else []):
                 row = _parse_gt_bsc_pool(item, now)
                 if row and row["pool"] not in seen:
-                    row["verdict"] = {"level": "OPEN", "score": 0, "reasons": [], "info": []}
+                    row["verdict"] = {"level": "OPEN", "score": 0, "reasons": [], "info": [], "gatesFailed": [], "flags": []}
                     hit.append(row)
                     seen.add(row["pool"])
         except Exception:
@@ -1046,19 +1368,30 @@ def execute_bnb(action: str, body: dict, wallet: str, cfg: dict, on_step=None) -
                     break
         return pool, ids
 
+    def _track_v4(res: dict, dep_usd: float | None = None, kind: str | None = None) -> dict:
+        if res.get("ok") and not res.get("dryRun") and res.get("positions"):
+            pos_ids = [str(x) for x in res["positions"]]
+            if res.get("dex") == "Uniswap v4" and owner:
+                _save_bnb_v4_ids(owner, pos_ids, replace=False)
+            d_val = res.get("depositUsd") if res.get("depositUsd") is not None else dep_usd
+            _record_bnb_open(pos_ids, float(d_val) if d_val else None, kind=kind)
+        return res
+
     if action == "open":
         pos = cfg["position"]
-        args = ["--action", "open", "--pool", str(body["pool"]), "--usd", str(float(body["usd"])),
+        usd_val = float(body["usd"])
+        args = ["--action", "open", "--pool", str(body["pool"]), "--usd", str(usd_val),
                 "--slices", str(int(body.get("slices") or pos["ladderSlices"])),
                 "--top", str(float(body.get("top") if body.get("top") is not None else pos["rangeTopPct"])),
                 "--bottom", str(abs(float(body.get("bottom") or pos["rangeBottomPct"])))]
-        return _run_bnb_node(args + extra, timeout=600, on_step=on_step)
+        return _track_v4(_run_bnb_node(args + extra, timeout=600, on_step=on_step), dep_usd=usd_val, kind="ladder")
 
     if action == "tight-open":
-        args = ["--action", "tight-open", "--pool", str(body["pool"]), "--usd", str(float(body["usd"])),
+        usd_val = float(body["usd"])
+        args = ["--action", "tight-open", "--pool", str(body["pool"]), "--usd", str(usd_val),
                 "--width", str(float(body.get("widthPct") or 2)),
                 "--slippage-bps", str(int(body.get("slippageBps") or 100))]
-        return _run_bnb_node(args + extra, timeout=600, on_step=on_step)
+        return _track_v4(_run_bnb_node(args + extra, timeout=600, on_step=on_step), dep_usd=usd_val, kind="tight")
 
     if action in ("close", "claim", "closeswap", "reenter"):
         pool, ids = _resolve_ids()
@@ -1066,7 +1399,22 @@ def execute_bnb(action: str, body: dict, wallet: str, cfg: dict, on_step=None) -
             return {"ok": False, "error": "posisi BNB tidak ketemu (refresh portfolio dulu)"}
         args = ["--action", action, "--pool", pool, "--ids", ",".join(ids),
                 "--slippage", str(float(body.get("slippage") or cfg["trade"].get("slippagePct", 1)))]
-        return _run_bnb_node(args + extra, timeout=600, on_step=on_step)
+        res = _run_bnb_node(args + extra, timeout=600, on_step=on_step)
+        if action == "reenter":
+            return _track_v4(res, kind="ladder")
+        if action == "claim" and res.get("ok") and not res.get("dryRun"):
+            c_usd = res.get("claimedUsd") if res.get("claimedUsd") is not None else body.get("feesUsd")
+            if c_usd:
+                _record_bnb_claim(ids, float(c_usd))
+        return res
+
+    if action == "flip":
+        pool, ids = _resolve_ids()
+        if not pool or not ids:
+            return {"ok": False, "error": "posisi BNB tidak ketemu (refresh portfolio dulu)"}
+        to = str(body.get("to") or "ask")
+        args = ["--action", "flip", "--pool", pool, "--ids", ",".join(ids), "--to", to]
+        return _track_v4(_run_bnb_node(args + extra, timeout=600, on_step=on_step), kind="ask" if to == "ask" else "ladder")
 
     if action == "swap":
         tok = str(body.get("token") or "").strip()
@@ -1082,6 +1430,255 @@ def execute_bnb(action: str, body: dict, wallet: str, cfg: dict, on_step=None) -
         return _run_bnb_node(args + extra, timeout=600, on_step=on_step)
 
     return {"ok": False, "error": f"aksi BNB '{action}' belum didukung"}
+
+
+_SERIES_CACHE: dict[str, dict] = {}
+
+
+def depth_from_row(row: dict) -> dict:
+    """Build exact depthChart() segments payload from a portfolio position row (works for RH, BNB, Solana)."""
+    import math
+    now = time.time()
+    positions = row.get("positions") or []
+    ranges: list[list[int]] = []
+    raw_segs: list[tuple[int, int, float]] = []
+    cur_tick = row.get("tick")
+
+    if cur_tick is not None:
+        cur_tick = int(cur_tick)
+        for p in positions:
+            lo = p.get("tickLower") if p.get("tickLower") is not None else row.get("tickLower")
+            hi = p.get("tickUpper") if p.get("tickUpper") is not None else row.get("tickUpper")
+            if lo is None or hi is None or int(hi) <= int(lo):
+                continue
+            lo_i, hi_i = int(lo), int(hi)
+            L = float(p.get("liquidity") or 1)
+            if L <= 0:
+                L = 1.0
+            ranges.append([lo_i, hi_i])
+            raw_segs.append((lo_i, hi_i, L))
+    elif row.get("rangeMin") and row.get("rangeMax") and row.get("price"):
+        # Price-based (Solana Meteora DLMM): map prices to log-1.0001 tick space
+        to_t = lambda px: int(round(math.log(max(float(px), 1e-18)) / math.log(1.0001)))
+        cur_tick = to_t(row["price"])
+        lo_i, hi_i = sorted((to_t(row["rangeMin"]), to_t(row["rangeMax"])))
+        if hi_i <= lo_i:
+            hi_i = lo_i + 100
+        ranges.append([lo_i, hi_i])
+        raw_segs.append((lo_i, hi_i, max(1.0, float(row.get("valueUsd") or 100))))
+
+    if not raw_segs or cur_tick is None:
+        return {"ok": False, "error": "range posisi belum tersedia untuk depth chart", "t": now}
+
+    # Merge into disjoint tick segments with summed liquidity L
+    pts = sorted({t for a, b, _ in raw_segs for t in (a, b)})
+    segments = []
+    mine_active = 0.0
+    for i in range(len(pts) - 1):
+        a, b = pts[i], pts[i + 1]
+        if b <= a:
+            continue
+        L_sum = sum(L for sa, sb, L in raw_segs if sa <= a and sb >= b)
+        if L_sum > 0:
+            segments.append({"a": a, "b": b, "L": L_sum})
+            if a <= cur_tick < b:
+                mine_active += L_sum
+
+    lo_all = min([cur_tick] + [r[0] for r in ranges])
+    hi_all = max([cur_tick] + [r[1] for r in ranges])
+    pad = max(200, int((hi_all - lo_all) * 0.15))
+    return {
+        "ok": True,
+        "t": now,
+        "lo": lo_all - pad,
+        "hi": hi_all + pad,
+        "tick": cur_tick,
+        "segments": segments,
+        "ranges": ranges,
+        "mine": mine_active,
+        "sharePct": None,
+        "clipped": False,
+    }
+
+
+def depth_for(chain_id: str, wallet: str, gid: str, get_pf_fn) -> dict:
+    """Return liquidity depth chart payload for ANY chain (Elysium, RH, BNB, Solana)."""
+    if chain_id == "elysium":
+        eng = ensure_elysium()
+        if eng is not None:
+            return eng.depth_of(wallet, gid)
+    pf = get_pf_fn(chain_id, wallet, force=False) if callable(get_pf_fn) else {}
+    row = next((r for r in (pf.get("rows") or []) if r.get("id") == gid), None)
+    if row is None:
+        return {"ok": False, "error": "posisi tidak ketemu di portfolio", "t": time.time()}
+    return depth_from_row(row)
+
+
+def series_for(chain_id: str, pool: str) -> dict:
+    """Return 5m price+volume sparkChart points [{t, px, vol}] for ALL 4 chains."""
+    pid = (pool or "").strip()
+    if chain_id == "elysium":
+        eng = ensure_elysium()
+        if eng and eng.STATE.get("ix"):
+            return {"pool": pid.lower(), "points": eng.STATE["ix"].series(pid.lower())}
+    elif chain_id == "rh":
+        eng = ensure_rh()
+        if eng and eng.STATE.get("ix") and hasattr(eng.STATE["ix"], "series"):
+            return {"pool": pid.lower(), "points": eng.STATE["ix"].series(pid.lower())}
+    elif chain_id in ("bnb", "solana") and pid and not _offline():
+        ckey = f"{chain_id}:{pid}"
+        hit = _SERIES_CACHE.get(ckey)
+        if hit and time.time() - hit["t"] < 120:
+            return hit["data"]
+        net = "bsc" if chain_id == "bnb" else "solana"
+        try:
+            from .adapters.base import http_json
+            url = f"https://api.geckoterminal.com/api/v2/networks/{net}/pools/{pid}/ohlcv/minute?aggregate=5&limit=72"
+            j = http_json(url, timeout=10)
+            ohlcv = (((j or {}).get("data") or {}).get("attributes") or {}).get("ohlcv_list") or []
+            pts = [{"t": int(c[0]), "px": float(c[4]), "vol": float(c[5])} for c in reversed(ohlcv) if len(c) >= 6]
+            data = {"pool": pid, "points": pts}
+            _SERIES_CACHE[ckey] = {"t": time.time(), "data": data}
+            return data
+        except Exception:
+            pass
+    return {"pool": pid, "points": []}
+
+
+_POOL_APY_CACHE: dict[str, dict] = {}
+
+
+def _fetch_single_pool_apy(chain_id: str, pool: str, lp_fee_pct: float | None) -> dict | None:
+    """On-demand live 1h & 24h pool fee%/day lookup when a portfolio position's pool isn't in the cached top scan."""
+    if _offline() or not pool:
+        return None
+    ckey = f"{chain_id}:{pool.lower()}"
+    now = time.time()
+    cached = _POOL_APY_CACHE.get(ckey)
+    if cached and now - cached["t"] < 60:
+        return cached["data"]
+    from .adapters.base import http_json
+    out = None
+    try:
+        if chain_id == "bnb":
+            j = http_json(f"https://api.geckoterminal.com/api/v2/networks/bsc/pools/{pool.lower()}", timeout=8)
+            a = ((j or {}).get("data") or {}).get("attributes") or {}
+            tvl = float(a.get("reserve_in_usd") or 0)
+            vol = a.get("volume_usd") or {}
+            v1, v24 = float(vol.get("h1") or 0), float(vol.get("h24") or 0)
+            fee = float(lp_fee_pct or 0.25)
+            if tvl > 0:
+                out = {
+                    "d1h": (v1 * (fee / 100.0) / tvl) * 100.0 * 24.0,
+                    "d24h": (v24 * (fee / 100.0) / tvl) * 100.0,
+                    "v24": v24,
+                    "tvl": tvl,
+                }
+        elif chain_id == "solana":
+            j = http_json(f"https://dlmm-api.meteora.ag/pair/{pool}", timeout=8)
+            if isinstance(j, dict):
+                tvl = float(j.get("liquidity") or 0)
+                f24 = float(j.get("fees_24h") or 0)
+                v24 = float(j.get("trade_volume_24h") or 0)
+                d24 = (f24 / tvl * 100.0) if tvl > 0 and f24 > 0 else (float(j.get("apr") or 0) or None)
+                d1h = None
+                try:
+                    g = http_json(f"https://api.geckoterminal.com/api/v2/networks/solana/pools/{pool}", timeout=6)
+                    ga = ((g or {}).get("data") or {}).get("attributes") or {}
+                    gtvl = float(ga.get("reserve_in_usd") or tvl or 0)
+                    gv1 = float(((ga.get("volume_usd") or {}).get("h1")) or 0)
+                    fee = float(lp_fee_pct or j.get("base_fee_percentage") or 0.2)
+                    if gtvl > 0 and gv1 > 0:
+                        d1h = (gv1 * (fee / 100.0) / gtvl) * 100.0 * 24.0
+                except Exception:
+                    pass
+                out = {"d1h": d1h, "d24h": d24, "v24": v24, "tvl": tvl}
+        else:
+            ds_chain = {"elysium": "elysium", "rh": "robinhood"}.get(chain_id)
+            if ds_chain:
+                j = http_json(f"https://api.dexscreener.com/latest/dex/pairs/{ds_chain}/{pool.lower()}", timeout=8)
+                pair = ((j or {}).get("pairs") or [None])[0] or (j or {}).get("pair")
+                if isinstance(pair, dict):
+                    tvl = float(((pair.get("liquidity") or {}).get("usd")) or 0)
+                    vol = pair.get("volume") or {}
+                    v1, v24 = float(vol.get("h1") or 0), float(vol.get("h24") or 0)
+                    fee = float(lp_fee_pct or 0.3)
+                    if tvl > 0:
+                        out = {
+                            "d1h": (v1 * (fee / 100.0) / tvl) * 100.0 * 24.0,
+                            "d24h": (v24 * (fee / 100.0) / tvl) * 100.0,
+                            "v24": v24,
+                            "tvl": tvl,
+                        }
+    except Exception:
+        out = None
+    _POOL_APY_CACHE[ckey] = {"t": now, "data": out}
+    return out
+
+
+def enrich_portfolio_apy(chain_id: str, pf: dict, cached_pools: dict | None = None) -> dict:
+    """Attach real-time 24h & 1h pool fee%/day and APY onto every portfolio row across all 4 chains."""
+    rows = pf.get("rows") or []
+    if not rows:
+        return pf
+    by_pool = {
+        str(r.get("pool") or "").lower(): r
+        for r in ((cached_pools or {}).get("rows") or [])
+        if r.get("pool")
+    }
+    for p in rows:
+        pid_raw = str(p.get("pool") or "")
+        pid = pid_raw.lower()
+        if not pid:
+            continue
+        d1h = d24h = v24 = tvl = None
+        hit = by_pool.get(pid)
+        if hit:
+            fpd = hit.get("feePctDay") or {}
+            vol = hit.get("volUsd") or {}
+            d1h = fpd.get("1h")
+            d24h = fpd.get("24h")
+            v24 = vol.get("24h")
+            tvl = hit.get("tvlUsd")
+            if p.get("lpFeePct") in (None, 0) and hit.get("lpFeePct") is not None:
+                p["lpFeePct"] = hit["lpFeePct"]
+            if p.get("mcapUsd") is None and hit.get("mcapUsd"):
+                mcap = float(hit["mcapUsd"])
+                p["mcapUsd"] = round(mcap, 2)
+                px, r_min, r_max = p.get("price") or p.get("priceUsd"), p.get("rangeMin"), p.get("rangeMax")
+                if px and float(px) > 0:
+                    if r_min is not None and p.get("capLo") is None:
+                        p["capLo"] = round(mcap * (float(r_min) / float(px)), 2)
+                    if r_max is not None and p.get("capHi") is None:
+                        p["capHi"] = round(mcap * (float(r_max) / float(px)), 2)
+        if d24h is None:
+            live = _fetch_single_pool_apy(chain_id, pid_raw, p.get("lpFeePct"))
+            if live:
+                if d1h is None:
+                    d1h = live.get("d1h")
+                d24h = live.get("d24h")
+                v24 = v24 if v24 is not None else live.get("v24")
+                tvl = tvl if tvl is not None else live.get("tvl")
+        p["poolFeeDay1h"] = round(float(d1h), 2) if d1h is not None else None
+        p["poolFeeDay24h"] = round(float(d24h), 2) if d24h is not None else None
+        p["poolApy24h"] = round(float(d24h) * 365.0, 1) if d24h is not None else None
+        p["poolVol24h"] = round(float(v24), 2) if v24 is not None else None
+        p["poolTvlUsd"] = round(float(tvl), 2) if tvl is not None else None
+        # Realized position fee yield (earned/day) + IL breakeven hours across all 4 chains
+        tot_fees = float(p.get("feesUsd") or 0.0) + float(p.get("claimedUsd") or 0.0)
+        dep = float(p.get("depositUsd") or p.get("valueUsd") or 0.0)
+        hrs = float(p.get("heldHours") or 0.0)
+        pnl_usd = float(p.get("pnlUsd") or 0.0)
+        if dep > 0 and hrs >= 0.08 and tot_fees > 0:
+            fph = tot_fees / hrs
+            p["feePerHourUsd"] = round(fph, 4)
+            p["realizedDayPct"] = round((tot_fees / dep) * (24.0 / hrs) * 100.0, 2)
+            p["breakevenHours"] = round(abs(pnl_usd) / fph, 1) if pnl_usd < -0.01 and fph > 0 else None
+        else:
+            p["feePerHourUsd"] = None
+            p["realizedDayPct"] = None
+            p["breakevenHours"] = None
+    return pf
 
 
 def start_background_boot() -> None:

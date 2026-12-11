@@ -346,6 +346,58 @@ class TestWebServer(unittest.TestCase):
             self.assertIn("step 2: confirming on-chain", streamed)
         feed.clear()
 
+    def test_rh_flip_ask_pnl_and_alerts_fix(self):
+        from unittest.mock import patch
+        from lp_terminal import engines
+        with tempfile.TemporaryDirectory() as td:
+            with patch.object(engines, "DATA", Path(td)):
+                # Simulate freshly flipped MRV Ask position where single_sided_quote gave $1772.56 instead of $943.96
+                raw_pf = {
+                    "rows": [{
+                        "pool": "0xmrv", "symbol": "MRV", "state": "below", "heldHours": 0.1,
+                        "amountQuote": 0.0, "amountToken": 12000.0,
+                        "valueUsd": 943.96, "feesUsd": 0.0, "depositUsd": 1772.56,
+                        "pnlUsd": -828.60, "pnlPct": -46.75,
+                        "positions": [{"tokenId": 4453694}, {"tokenId": 4453695}, {"tokenId": 4453696}],
+                        "events": [
+                            {"kind": "alert", "rule": "pnl", "msg": "PnL -46.7%"},
+                            {"kind": "alert", "rule": "converted", "msg": "lewat bawah"},
+                        ],
+                    }],
+                    "balances": {"usdg": 4090.0, "eth": 0.0006},
+                }
+                norm = engines.normalize_rh_portfolio(raw_pf)
+                row = norm["rows"][0]
+                self.assertEqual(row["kind"], "ask")
+                self.assertAlmostEqual(row["depositUsd"], 943.96, places=2)
+                self.assertAlmostEqual(row["pnlUsd"], 0.0, places=2)
+                self.assertAlmostEqual(row["pnlPct"], 0.0, places=2)
+                self.assertEqual(row["events"], [])
+                # Subsequent refresh when price rises (+$100 value + $15 fees) computes real PnL = +$115
+                raw_pf["rows"][0].update(valueUsd=1043.96, feesUsd=15.0, heldHours=2.5)
+                norm2 = engines.normalize_rh_portfolio(raw_pf)
+                self.assertAlmostEqual(norm2["rows"][0]["pnlUsd"], 115.0, places=2)
+                self.assertAlmostEqual(norm2["pnlUsd"], 115.0, places=2)
+
+    def test_universal_depth_all_chains(self):
+        from lp_terminal import engines
+        # Tick-based (RH / BNB)
+        d_rh = engines.depth_from_row({
+            "tick": -20000,
+            "positions": [
+                {"tokenId": 1, "tickLower": -22000, "tickUpper": -21000, "liquidity": "3000"},
+                {"tokenId": 2, "tickLower": -21000, "tickUpper": -20000, "liquidity": "1000"},
+            ],
+        })
+        self.assertTrue(d_rh["ok"])
+        self.assertEqual(len(d_rh["segments"]), 2)
+        self.assertEqual(len(d_rh["ranges"]), 2)
+        # Price-based (Solana DLMM)
+        d_sol = engines.depth_from_row({"price": 0.15, "rangeMin": 0.10, "rangeMax": 0.20, "valueUsd": 500})
+        self.assertTrue(d_sol["ok"])
+        self.assertEqual(len(d_sol["segments"]), 1)
+        self.assertTrue(d_sol["lo"] < d_sol["tick"] < d_sol["hi"])
+
 
 if __name__ == "__main__":
     unittest.main()

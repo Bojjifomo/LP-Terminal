@@ -1,13 +1,6 @@
-// Close + swap, and optionally re-open (re-entry), for the slices of one ladder.
-//   node reenter.mjs --ids 1,2,3 [--maxloss 5] [--reopen --slices 5 --top 0 --bottom 60] [--dry-run --owner 0x..]
-// 1) close every slice (withdraw 100% + fees) in one transaction
-// 2) sell the token that came out (the balance change only: tokens already in the wallet stay)
-//    to the pool's quote, refused if it would land > maxloss % under the pool price.
-//    A ladder that was never in range pays out only the quote: nothing to sell, straight to 3.
-// 3) --reopen: a fresh ladder at today's price with all the quote that came back (ETH keeps gas)
-// If the sale fails or is refused, nothing is re-opened and the token stays in the wallet.
-// What came back is read from the receipts, never from a balance a lagging node might report.
-import { args, done, fail, pickTradeProvider, loadSigner, quoteSide, slot0, planLadder, openCalldata, approvalTxs, sendTx,
+// Close + swap, re-entry, or mirrored Bid-Ask flip for the slices of one ladder on Robinhood Chain.
+//   node reenter.mjs --ids 1,2,3 [--maxloss 5] [--reopen --slices 5 --top 0 --bottom 60 | --flip ask|bid] [--dry-run --owner 0x..]
+import { args, done, fail, pickTradeProvider, loadSigner, quoteSide, slot0, planLadder, planSame, openCalldata, approvalTxs, sendTx,
   deadline, mintedIds, positionInfo, positionAmounts, waitForBalance, POSITION_MANAGER, ZERO } from "./lib.mjs";
 import { closePositions } from "./close.mjs";
 import { sellToken } from "./swap.mjs";
@@ -17,6 +10,8 @@ const out = { ok: false, steps: [] };
 const shape = n => ({ slices: Number(a.slices || n), top: Number(a.top || 0), bottom: Math.abs(Number(a.bottom || 60)) });
 try {
   const dry = !!a["dry-run"];
+  const flipTo = a.flip ? String(a.flip).toLowerCase() : null;
+  if (flipTo && flipTo !== "ask" && flipTo !== "bid") throw new Error("--flip ask or bid");
   const signer = dry ? null : loadSigner((await pickTradeProvider()));
   if (!dry && !signer) throw new Error("no RH_PRIVATE_KEY in .env");
   const owner = (dry ? String(a.owner || "") : signer.address).toLowerCase();
@@ -24,7 +19,6 @@ try {
   if (!ids.length) throw new Error("--ids required");
 
   if (dry) {
-    // Practice: simulate the close, then say what the sale and the re-open would do at today's price.
     const pr = await pickTradeProvider();
     const ps = await Promise.all(ids.map(id => positionInfo(pr, id)));
     const pools = [...new Set(ps.map(p => p.poolId))];
@@ -42,13 +36,21 @@ try {
       tAmt += q === 0 ? am.amount1 : am.amount0;
     }
     out.expected = { quote: qAmt, token: tAmt };
-    out.steps.push({ step: "swap", skipped: tAmt === 0n ? "nggak ada token (ladder belum pernah kena harga)" : "jual token yang keluar" });
-    if (a.reopen) {
-      const plan = planLadder(key, s0.tick, qAmt, q === 0, shape(ids.length));
-      out.steps.push({ step: "reopen", planned: plan.slices.length, note: `ladder baru ${plan.slices.length} slice, harga → −${plan.realEnd.toFixed(1)}%` });
+    if (flipTo) {
+      out.steps.push({ step: "swap", skipped: "flip: token nggak dijual" });
+      const depC0 = flipTo === "ask" ? q !== 0 : q === 0;
+      const plan = planSame(key, s0.tick, 10n ** 30n, depC0, ps);
+      out.ranges = plan.slices.map(x => [x.tickLower, x.tickUpper]);
+      out.steps.push({ step: "reopen", planned: plan.slices.length, note: `flip → ${flipTo} ${plan.slices.length} slice (mirrored bid-ask 1:2:...:n)` });
+    } else {
+      out.steps.push({ step: "swap", skipped: tAmt === 0n ? "nggak ada token (ladder belum pernah kena harga)" : "jual token yang keluar" });
+      if (a.reopen) {
+        const plan = planLadder(key, s0.tick, qAmt, q === 0, shape(ids.length));
+        out.steps.push({ step: "reopen", planned: plan.slices.length, note: `ladder baru ${plan.slices.length} slice, harga → −${plan.realEnd.toFixed(1)}%` });
+      }
     }
     delete out.step;
-    done({ ...out, ok: true, dryRun: true, note: "simulasi close lolos; jual + buka ulang dihitung dari harga sekarang (fee belum masuk hitungan)" });
+    done({ ...out, ok: true, dryRun: true, note: "simulasi close lolos; flip / buka ulang dihitung dari harga sekarang" });
     process.exit(0);
   }
 
@@ -65,10 +67,11 @@ try {
   out.step = "swap";
   const tokOut = c.received[token] || 0n;
   let quoteBack = c.received[quote] || 0n;
-  if (tokOut > 0n) {
-    // A sale that fails (pool too thin, price moved) no longer stops the re-open, as in DLMM:
-    // the token stays in the wallet as a leftover the auto exit retries and Cleanup can sell.
+  if (flipTo) {
+    out.steps.push({ step: "swap", skipped: "flip: token nggak dijual" });
+  } else if (tokOut > 0n) {
     try {
+      await waitForBalance(signer.provider, token, owner, tokOut);
       const s = await sellToken({ signer, owner, pool: poolId, key, amount: tokOut, maxLossPct: Number(a.maxloss || 5) });
       out.steps.push({ step: "swap", hash: s.hash, received: s.received, sold: s.sold, left: s.left, note: s.note });
       quoteBack += s.received || 0n;
@@ -83,20 +86,40 @@ try {
   }
   out.quoteBack = quoteBack;
 
-  if (a.reopen) {
+  if (flipTo === "ask") {
     out.step = "reopen";
     const pr = signer.provider;
-    const reserve = quote === ZERO ? 100_000_000_000_000n : 0n;   // ~0.0001 ETH stays for gas
+    if (tokOut <= 0n) throw new Error("close nggak balikin token: nggak ada yang bisa di-flip ke ask");
+    const bal = await waitForBalance(pr, token, owner, tokOut);
+    const use = bal < tokOut ? bal : tokOut;
+    if (use <= 0n) throw new Error("saldo token hasil close belum kebaca di RPC");
+    const s0 = await slot0(pr, poolId);
+    const depC0 = q !== 0;
+    const plan = planSame(key, s0.tick, use, depC0, c.positions);
+    out.ranges = plan.slices.map(x => [x.tickLower, x.tickUpper]);
+    const total = plan.slices.reduce((s, x) => s + x.amount, 0n);
+    for (const t of await approvalTxs(pr, owner, token, POSITION_MANAGER, total)) out.steps.push({ step: "approve", ...(await sendTx(signer, t)) });
+    const tx = openCalldata(key, plan, depC0, owner, deadline());
+    const r = await sendTx(signer, { ...tx, to: POSITION_MANAGER, label: `flip → ask ${plan.slices.length} slices` }, { retries: 3 });
+    const minted = mintedIds(r.logs, owner);
+    out.steps.push({ step: "reopen", hash: r.hash, positions: minted });
+    out.positions = minted;
+    out.reopened = total;
+  } else if (a.reopen || flipTo === "bid") {
+    out.step = "reopen";
+    const pr = signer.provider;
+    const reserve = quote === ZERO ? 100_000_000_000_000n : 0n;
     let dep = quoteBack - reserve;
     if (dep <= 0n) throw new Error(`close cuma balikin ${quoteBack} (raw) ${quote === ZERO ? "ETH" : "USDG"}: nggak ada yang bisa dibuka ulang`);
-    // the close/sale is mined; make sure the node we simulate on sees the money too
     const bal = await waitForBalance(pr, quote, owner, dep + reserve);
     if (bal - reserve < dep) {
       if (bal - reserve <= 0n) throw new Error("RPC belum lihat dana dari close (node ketinggalan); coba Zap manual sebentar lagi");
       dep = bal - reserve;
     }
     const s0 = await slot0(pr, poolId);
-    const plan = planLadder(key, s0.tick, dep, q === 0, shape(ids.length));
+    const plan = flipTo === "bid"
+      ? planSame(key, s0.tick, dep, q === 0, c.positions)
+      : planLadder(key, s0.tick, dep, q === 0, shape(ids.length));
     const total = plan.slices.reduce((s, x) => s + x.amount, 0n);
     for (const t of await approvalTxs(pr, owner, quote, POSITION_MANAGER, total)) out.steps.push({ step: "approve", ...(await sendTx(signer, t)) });
     const tx = openCalldata(key, plan, q === 0, owner, deadline());
@@ -106,7 +129,6 @@ try {
     out.positions = minted;
     out.reopened = total;
   }
-  // ok = everything asked for happened; a leftover after a close without re-open is not ok (yet)
   out.ok = !out.leftover || !!out.reopened;
   if (!out.ok) out.error = `closed, tapi token belum kejual: ${out.saleError || "sebagian sisa"}`;
   delete out.step;
