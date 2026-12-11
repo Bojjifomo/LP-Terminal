@@ -605,7 +605,7 @@ function openZap(r, size) {
         <span class="lv">${gateFails.length ? "GATE ✗" : flags.length ? "CAREFUL" : "OPEN"}</span>
         ${gateFails.length ? esc(gateFails.join(" · ")) : `Gate lolos · ${fmtPct(sizePct, 2)} dari TVL`}</div>
       ${[...warn, ...flags].map(x => `<div class="warn">${esc(x)}</div>`).join("")}`;
-    cur = { sz, bottom, top, slices, gateFails, flags, over: sz > maxUsd + 1e-9 };
+    cur = { sz, rawSz, bottom, top, slices, gateFails, flags, over: sz > maxUsd + 1e-9 };
     paintFunds();
     clearTimeout(planTimer);
     planTimer = setTimeout(loadPlan, 350);
@@ -613,7 +613,9 @@ function openZap(r, size) {
   async function loadPlan() {
     const seq = ++planSeq;
     $("#zLadder").innerHTML = '<span class="muted">Plan ladder (baca harga pool dari chain)…</span>';
-    const p = await post("/api/ladder/plan", { pool: r.pool, usd: cur.sz, slices: cur.slices, top: cur.top, bottom: cur.bottom }).catch(e => ({ ok: false, error: e.message }));
+    const planBody = { pool: r.pool, usd: cur.sz, slices: cur.slices, top: cur.top, bottom: cur.bottom };
+    if (isSolZap) planBody.sol = cur.rawSz;
+    const p = await post("/api/ladder/plan", planBody).catch(e => ({ ok: false, error: e.message }));
     if (seq !== planSeq) return;
     if (!p.ok) { $("#zLadder").innerHTML = `<span class="neg">${esc(p.error || "plan gagal")}</span>`; cur.plan = null; return; }
     const pl = p.plan, mx = Math.max(...pl.slices.map(s => s.amount));
@@ -647,12 +649,15 @@ function openZap(r, size) {
     if (!trade.ready() || !cur.plan) return;
     const over = [...cur.gateFails, ...(cur.over ? ["di atas cap loss budget"] : [])];
     if (over.length && !confirm(`Entry check bilang jangan:\n${over.join("\n")}\n\nTetap buka? (dicatat sebagai override)`)) return;
-    if (!practice() && !confirm(`Buka ladder ${r.symbol}/${r.quoteSymbol}?\n${fmtUsd(cur.sz)} · ${cur.plan.slices.length} slice · harga → −${cur.plan.realEnd.toFixed(1)}%\nWallet ${short(trade.info.wallet)}. Ini kirim transaksi beneran.`)) return;
+    const szLabel = isSolZap ? `${cur.rawSz} SOL (${fmtUsd(cur.sz)})` : fmtUsd(cur.sz);
+    if (!practice() && !confirm(`Buka ladder ${r.symbol}/${r.quoteSymbol}?\n${szLabel} · ${cur.plan.slices.length} slice · harga → −${cur.plan.realEnd.toFixed(1)}%\nWallet ${short(trade.info.wallet)}. Ini kirim transaksi beneran.`)) return;
     const btn = $("#zOpen");
     btn.disabled = true;
     try {
       $("#zMsg").textContent = practice() ? "Simulasi di chain…" : "Approve (kalau perlu) + simulasi + kirim… (±10–60 detik)";
-      const s = await trade.call("/api/trade/open", { pool: r.pool, symbol: r.symbol, usd: cur.sz, slices: cur.slices, top: cur.top, bottom: cur.bottom, override: over.length > 0 });
+      const openBody = { pool: r.pool, symbol: r.symbol, usd: cur.sz, slices: cur.slices, top: cur.top, bottom: cur.bottom, override: over.length > 0 };
+      if (isSolZap) openBody.sol = cur.rawSz;
+      const s = await trade.call("/api/trade/open", openBody);
       $("#zMsg").innerHTML = s.ok ? `${stepsHtml(s)}<br>${s.dryRun ? "✓ Simulasi lolos." : `✓ Ladder kebuka${(s.positions || []).length ? ": posisi #" + s.positions.join(", #") : ""}.`}${practiceNote(s)}`
         : `<span class="neg">✗ ${esc(s.error || "gagal")}</span>`;
       if (s.ok && !s.dryRun) setTimeout(() => loadPortfolio(true), 4000);

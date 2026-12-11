@@ -679,6 +679,11 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/watchlist":
                 return self._json({"ok": True, "rows": toggle_watchlist(ch, str(body.get("pool") or ""), str(body.get("symbol") or ""))})
             if u.path == "/api/decide":
+                rec = {**(body if isinstance(body, dict) else {}), "ts": time.time(), "chain": ch}
+                dp = DATA / ch / "decisions.jsonl"
+                dp.parent.mkdir(parents=True, exist_ok=True)
+                with dp.open("a", encoding="utf-8") as fh:
+                    fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
                 return self._json({"ok": True})
             if u.path == "/api/narrative":
                 tok = str(body.get("mint") or body.get("token") or "")
@@ -697,13 +702,24 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 return self._json(rev)
             if u.path == "/api/settings":
+                if body.get("reset"):
+                    p = DATA / ch / "settings.json"
+                    if p.is_file():
+                        p.unlink()
+                    with _CACHE_LOCK:
+                        _POOL_CACHE.pop(ch, None)
+                    return self._json({"ok": True, "overlay": {}, "cfg": load_chain_config(ch, True)})
                 changes = body.get("changes") if "changes" in body else body
                 ov = settings.save_overlay(DATA / ch / "settings.json", load_chain_config(ch, False), changes or {})
+                with _CACHE_LOCK:
+                    _POOL_CACHE.pop(ch, None)
                 return self._json({"ok": True, "overlay": ov, "cfg": load_chain_config(ch, True)})
             if u.path == "/api/settings/reset":
                 p = DATA / ch / "settings.json"
                 if p.is_file():
                     p.unlink()
+                with _CACHE_LOCK:
+                    _POOL_CACHE.pop(ch, None)
                 return self._json({"ok": True, "cfg": load_chain_config(ch, True)})
             if u.path == "/api/auto/global":
                 g = STORES[ch].set_global(body)

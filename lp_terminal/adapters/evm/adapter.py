@@ -272,7 +272,8 @@ class EvmAdapter(BaseAdapter):
             return {**out, "kyber": None, "error": f"KyberSwap belum mendukung {self.meta['name']}; eksekusi pakai pool Uniswap v4"}
         try:
             k = kyber.quote(slug, addr, q_addr, sell_raw)
-            got = k["amountOut"] / 1e6
+            q_dec = int(self.meta["contracts"].get("quoteDecimals") or 6)
+            got = k["amountOut"] / (10 ** q_dec)
             worst = got * (1 - slippage / 100)
             out.update(kyber={"out": got, "min": worst, "dexes": k["dexes"], "gasUsd": k["gasUsd"]},
                        outUsd=got, minUsd=worst)
