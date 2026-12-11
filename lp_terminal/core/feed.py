@@ -9,6 +9,7 @@ from pathlib import Path
 KEEP = 60
 _lock = threading.Lock()
 _items: list[dict] = []
+_tasks: dict[str, dict] = {}
 _seq = 0
 _path: Path | None = None
 
@@ -38,6 +39,38 @@ def _save() -> None:
     tmp = _path.with_suffix(".jsonl.tmp")
     tmp.write_text("\n".join(json.dumps(x, default=str) for x in _items[-KEEP:]) + ("\n" if _items else ""))
     tmp.replace(_path)
+
+
+def task_start(key: str, chain: str, kind: str, label: str, *, detail: str | None = None) -> None:
+    """Register an active background/loading operation (pool scan, portfolio sync, auto check, plan)."""
+    now = time.time()
+    with _lock:
+        _tasks[key] = {
+            "key": key,
+            "chain": chain,
+            "kind": kind,
+            "label": str(label)[:140],
+            "detail": str(detail)[:200] if detail else None,
+            "startedAt": now,
+            "updatedAt": now,
+        }
+
+
+def task_update(key: str, detail: str | None = None, *, label: str | None = None) -> None:
+    with _lock:
+        t = _tasks.get(key)
+        if not t:
+            return
+        if label is not None:
+            t["label"] = str(label)[:140]
+        if detail is not None:
+            t["detail"] = str(detail)[:200]
+        t["updatedAt"] = time.time()
+
+
+def task_end(key: str) -> None:
+    with _lock:
+        _tasks.pop(key, None)
 
 
 def start(chain: str, kind: str, title: str, *, symbol: str | None = None, auto_: bool = False, practice: bool = False) -> int:
@@ -87,4 +120,14 @@ def recent(chain: str | None = None, limit: int = 30) -> dict:
     with _lock:
         rows = [x for x in reversed(_items) if not chain or chain == "all" or x.get("chain") == chain]
         running = sum(1 for x in rows if x.get("status") == "running")
-        return {"items": rows[:limit], "running": running}
+        tasks = [
+            dict(t) for t in sorted(_tasks.values(), key=lambda x: x["startedAt"], reverse=True)
+            if not chain or chain == "all" or t.get("chain") == chain
+        ]
+        return {
+            "items": rows[:limit],
+            "running": running,
+            "tasks": tasks,
+            "activeTasks": len(tasks),
+            "serverTs": time.time(),
+        }

@@ -297,6 +297,55 @@ class TestWebServer(unittest.TestCase):
         self.assertEqual(len(hits), 1)
         self.assertEqual(hits[0]["pool"], "PoolSol1234567890")
 
+    def test_realtime_activity_tasks_and_streaming_steps(self):
+        from unittest.mock import patch
+        from lp_terminal import engines, web
+        from lp_terminal.core import feed
+        import dlmm_terminal.node as d_node
+
+        # 1) Live ephemeral tasks in feed.recent()
+        feed.task_start("pools:solana", "solana", "scan", "[SOL] Scan pools", detail="Ambil pool DLMM…")
+        feed.task_update("pools:solana", "Memproses 77 pool…")
+        snap = feed.recent("all")
+        self.assertEqual(snap["activeTasks"], 1)
+        self.assertEqual(snap["tasks"][0]["label"], "[SOL] Scan pools")
+        self.assertEqual(snap["tasks"][0]["detail"], "Memproses 77 pool…")
+        feed.task_end("pools:solana")
+        self.assertEqual(feed.recent("all")["activeTasks"], 0)
+
+        # 2) run_trade_action forwards on_step to execute_solana and streams steps into feed
+        def _fake_sol(action, params, wallet, cfg, on_step=None):
+            if on_step:
+                on_step("Menjalankan open_ladder.mjs (5.00 SOL · 5 slice)…")
+                on_step("slice 1/5 terkirim", hash_="5xSigTest", ok=True)
+            return {"ok": True, "dryRun": False}
+
+        with patch.object(engines, "execute_solana", side_effect=_fake_sol):
+            res = web.run_trade_action("solana", "open", {"pool": "PoolPunch", "symbol": "PUNCH", "usd": 300})
+        self.assertTrue(res["ok"])
+        latest = feed.recent("solana")["items"][0]
+        self.assertEqual(latest["status"], "done")
+        self.assertEqual(len(latest["steps"]), 2)
+        self.assertEqual(latest["steps"][1]["hash"], "5xSigTest")
+
+        # 3) dlmm_terminal.node.run streams live non-JSON stdout/stderr lines via Popen before final JSON
+        with tempfile.TemporaryDirectory() as td:
+            script = Path(td) / "mock_exec.mjs"
+            script.write_text(
+                'console.log("step 1: building tx");\n'
+                'console.error("step 2: confirming on-chain");\n'
+                'console.log(JSON.stringify({ ok: true, sig: "abc123" }));\n',
+                encoding="utf-8",
+            )
+            streamed: list[str] = []
+            with patch.object(d_node, "EXECUTOR", Path(td)), patch.object(d_node, "ready", return_value=None):
+                out = d_node.run("mock_exec.mjs", [], timeout=15, on_step=lambda m, **kw: streamed.append(m))
+            self.assertTrue(out["ok"])
+            self.assertEqual(out["sig"], "abc123")
+            self.assertIn("step 1: building tx", streamed)
+            self.assertIn("step 2: confirming on-chain", streamed)
+        feed.clear()
+
     def test_rh_flip_ask_pnl_and_alerts_fix(self):
         from unittest.mock import patch
         from lp_terminal import engines

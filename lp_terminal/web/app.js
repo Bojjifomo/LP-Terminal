@@ -1326,49 +1326,91 @@ function renderPortfolio() {
 }
 
 // ---------- 📡 activity (what the server is doing, step by step) ----------
-// Bottom-right popup, as in DLMM Flip Terminal: every transaction (a click or an auto rule) with its
-// steps live. A new one pops the panel open; "hapus" clears the finished ones. History survives a restart.
+// Bottom-right real-time Activity drawer: shows EVERY live trade execution (with streaming steps)
+// AND active background loading tasks (pool scans, portfolio syncs, auto-rule checks) across all chains.
 const activity = {
-  data: null, timer: null, open: store.get("actOpen", true), lastId: null,
-  kick() { clearTimeout(this.timer); this.timer = setTimeout(() => this.load(), 600); },
+  data: null, timer: null, tickTimer: null, open: store.get("actOpen", true), lastId: null,
+  kick() { clearTimeout(this.timer); this.timer = setTimeout(() => this.load(), 250); },
+  _syncTicker() {
+    const d = this.data || {};
+    const live = (d.running || 0) > 0 || (d.tasks || []).length > 0;
+    if (live && !this.tickTimer) {
+      this.tickTimer = setInterval(() => { if (!document.hidden && this.data) this.paint(); }, 1000);
+    } else if (!live && this.tickTimer) {
+      clearInterval(this.tickTimer);
+      this.tickTimer = null;
+    }
+  },
   async load() {
     clearTimeout(this.timer);
     try {
-      this.data = await getJson("/api/activity", null, 10000);
+      this.data = await getJson("/api/activity?scope=all", null, 8000);
       const top = (this.data.items || [])[0];
-      if (top && this.lastId !== null && top.id !== this.lastId && !this.open) { this.open = true; store.set("actOpen", true); }
+      if (top && this.lastId !== null && top.id !== this.lastId && !this.open) {
+        this.open = true;
+        store.set("actOpen", true);
+      }
       if (top) this.lastId = top.id; else if (this.lastId === null) this.lastId = 0;
       this.paint();
+      this._syncTicker();
     } catch (e) {}
-    const running = this.data && this.data.running;
-    this.timer = setTimeout(() => this.load(), running ? 1500 : 10000);
+    const d = this.data || {};
+    const live = (d.running || 0) > 0 || (d.tasks || []).length > 0;
+    this.timer = setTimeout(() => this.load(), live ? 800 : 3500);
   },
   async clear() {
-    try { this.data = await trade.call("/api/activity/clear", {}); this.paint(); } catch (e) { alert("Gagal: " + e.message); }
+    try {
+      this.data = await trade.call("/api/activity/clear", {});
+      this.paint();
+      this._syncTicker();
+    } catch (e) { alert("Gagal: " + e.message); }
   },
   paint() {
     const el = $("#actPanel"), d = this.data;
     if (!el || !d) return;
-    const items = (d.items || []).slice(0, 8);
-    el.classList.toggle("hidden", !items.length);
-    if (!items.length) return;
+    const items = (d.items || []).slice(0, 10);
+    const tasks = (d.tasks || []).slice(0, 8);
+    el.classList.remove("hidden");
     const icon = a => a.status === "running" ? `<span class="spin">⏳</span>`
       : ({ done: `<span class="pos">✓</span>`, simulated: "🧪", failed: `<span class="neg">✗</span>`, noop: `<span class="muted">·</span>` }[a.status] || "·");
     const now = Date.now() / 1000;
     const ago = t => { const s = Math.max(0, Math.round(now - t)); return s < 60 ? s + "s" : s < 3600 ? Math.round(s / 60) + "m" : s < 86400 ? Math.round(s / 3600) + "j" : Math.round(s / 86400) + "h"; };
-    const dur = a => Math.round((a.endedAt || now) - a.startedAt) + "s";
-    const tone = x => x.ok === false || /gagal|revert|error|batal/i.test(x.msg) ? "neg" : x.ok === true || /: masuk \d|lolos|✓/.test(x.msg) ? "pos" : "";
-    const running = d.running;
-    const head = `<div class="acth"><span data-acttoggle>📡 <b>Aktivitas</b> <span class="${running ? "warn" : "muted"}">${running ? running + " jalan" : "selesai"}</span></span>
-      <span class="spacer" data-acttoggle></span>${running ? "" : `<button class="linkbtn" data-actclear title="Hapus yang udah selesai">hapus</button>`}
+    const dur = s => Math.max(0, Math.round(now - s)) + "s";
+    const itemDur = a => Math.max(0, Math.round((a.endedAt || now) - a.startedAt)) + "s";
+    const tone = x => x.ok === false || /gagal|revert|error|batal|timeout/i.test(x.msg) ? "neg" : x.ok === true || /: masuk \d|lolos|✓|confirmed|masuk on-chain/i.test(x.msg) ? "pos" : "";
+    const running = d.running || 0;
+    const loading = tasks.length;
+    const isLive = running > 0 || loading > 0;
+    const badgeTxt = running && loading
+      ? `${running} eksekusi · ${loading} loading`
+      : running ? `${running} eksekusi jalan`
+      : loading ? `${loading} loading…`
+      : items.length ? "selesai" : "idle";
+    const hasFinished = items.some(x => x.status !== "running");
+    const dot = isLive ? `<span class="actdot live"></span>` : `<span class="actdot"></span>`;
+    const head = `<div class="acth ${isLive ? "live" : ""}"><span data-acttoggle>${dot}<b>Aktivitas</b> <span class="${running ? "warn" : loading ? "accent" : "muted"}">${badgeTxt}</span></span>
+      <span class="spacer" data-acttoggle></span>${hasFinished ? `<button class="linkbtn" data-actclear title="Hapus riwayat yang sudah selesai">hapus</button>` : ""}
       <button class="linkbtn" data-acttoggle>${this.open ? "▾" : "▸"}</button></div>`;
-    if (!this.open) { el.innerHTML = head; return; }
-    el.innerHTML = head + `<div class="actlist">${items.map(a => `
+    if (!this.open) {
+      el.innerHTML = head;
+      return;
+    }
+    const taskHtml = tasks.length ? `<div class="actsec">SEDANG LOADING (LIVE)</div>` + tasks.map(t => `
+      <div class="actitem loading">
+        <div class="actt"><span class="spin">⏳</span> <b>${esc(t.label)}</b> <span class="kchip">${esc(t.kind || "sync")}</span>
+          <span class="spacer"></span><span class="muted">${dur(t.startedAt)}</span></div>
+        ${t.detail ? `<div class="acts1 muted">${esc(t.detail)}</div>` : ""}
+      </div>`).join("") : "";
+    const execHtml = items.length ? (tasks.length ? `<div class="actsec">EKSEKUSI &amp; RIWAYAT</div>` : "") + items.map(a => `
       <div class="actitem ${a.status}"><div class="actt">${icon(a)} <b>${esc(a.title)}</b>${a.auto ? ` <span class="kchip">auto</span>` : ""}${a.practice ? ` <span class="kchip">practice</span>` : ""}
-        <span class="spacer"></span><span class="muted" title="${new Date(a.startedAt * 1000).toLocaleString()}">${a.status === "running" ? dur(a) : dur(a) + " · " + ago(a.endedAt || a.startedAt) + " lalu"}</span></div>
-        ${a.steps.slice(a.status === "running" ? -12 : -8).map(x => `<div class="acts1 ${tone(x)}">${tone(x) === "pos" ? "✓ " : ""}${esc(x.msg)}${x.hash ? " " + txLink(x.hash) : ""}</div>`).join("")}
+        <span class="spacer"></span><span class="muted" title="${new Date(a.startedAt * 1000).toLocaleString()}">${a.status === "running" ? itemDur(a) + " · live" : itemDur(a) + " · " + ago(a.endedAt || a.startedAt) + " lalu"}</span></div>
+        ${a.status === "running" && !(a.steps || []).length ? `<div class="acts1 muted">Menghubungi executor…</div>` : ""}
+        ${(a.steps || []).slice(a.status === "running" ? -12 : -8).map(x => `<div class="acts1 ${tone(x)}">${tone(x) === "pos" ? "✓ " : ""}${esc(x.msg)}${x.hash ? " " + txLink(x.hash) : ""}</div>`).join("")}
         ${a.result && a.result.error ? `<div class="acts1 neg">${esc(a.result.error)}</div>` : a.result && a.result.note ? `<div class="acts1 muted">${esc(a.result.note)}</div>` : ""}
-      </div>`).join("")}</div>`;
+      </div>`).join("") : "";
+    const emptyHtml = !tasks.length && !items.length
+      ? `<div class="actempty muted">Belum ada eksekusi atau loading aktif. Scan pool, sync portfolio, dan eksekusi trade akan tampil real-time di sini.</div>` : "";
+    el.innerHTML = head + `<div class="actlist">${taskHtml}${execHtml}${emptyHtml}</div>`;
   },
 };
 document.addEventListener("click", e => {

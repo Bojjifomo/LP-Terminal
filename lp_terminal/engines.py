@@ -214,7 +214,7 @@ def ladder_plan(chain_id: str, body: dict, cfg: dict) -> dict:
     return {"ok": False, "error": f"ladder plan belum tersedia di {chain_id}"}
 
 
-def execute_elysium(action: str, body: dict, wallet: str, cfg: dict, store) -> dict:
+def execute_elysium(action: str, body: dict, wallet: str, cfg: dict, store, on_step=None) -> dict:
     """Dispatch any trade command on Elysium through elysium_terminal's real executors."""
     eng = ensure_elysium()
     if eng is None:
@@ -224,6 +224,8 @@ def execute_elysium(action: str, body: dict, wallet: str, cfg: dict, store) -> d
     import elysium_terminal.node as e_node
     import elysium_terminal.tight as e_tight
 
+    if on_step:
+        on_step(f"Cek wallet & key Elysium untuk {action}…")
     tw = e_node.trade_wallet()
     if not tw.get("ok"):
         load_env(reload=True)
@@ -234,6 +236,8 @@ def execute_elysium(action: str, body: dict, wallet: str, cfg: dict, store) -> d
         return {"ok": False, "error": f"Elysium executor/key gagal: {tw.get('error') or 'unknown error'}"}
     w = tw["address"]
     auto_ = bool(body.get("_auto"))
+    if on_step:
+        on_step(f"Menjalankan {action} di Elysium ({body.get('symbol') or body.get('pool') or w[:8]})…")
 
     if action == "open":
         pos = cfg["position"]
@@ -333,7 +337,7 @@ def execute_elysium(action: str, body: dict, wallet: str, cfg: dict, store) -> d
     return {"ok": False, "error": f"aksi Elysium '{action}' tidak dikenal"}
 
 
-def execute_rh(action: str, body: dict, wallet: str, cfg: dict) -> dict:
+def execute_rh(action: str, body: dict, wallet: str, cfg: dict, on_step=None) -> dict:
     """Dispatch any trade command on Robinhood Chain through rh_terminal's real executors."""
     eng = ensure_rh()
     if eng is None:
@@ -342,6 +346,8 @@ def execute_rh(action: str, body: dict, wallet: str, cfg: dict) -> dict:
     eng.Handler.cfg = cfg
     import rh_terminal.node as r_node
 
+    if on_step:
+        on_step(f"Cek wallet & key RH untuk {action}…")
     tw = r_node.trade_wallet()
     if not tw.get("ok"):
         load_env(reload=True)
@@ -355,6 +361,8 @@ def execute_rh(action: str, body: dict, wallet: str, cfg: dict) -> dict:
     extra = ["--dry-run", "--owner", w] if prac else []
 
     def _find_rh_row() -> dict | None:
+        if on_step:
+            on_step("Membaca posisi RH terbaru dari chain…")
         pf = normalize_rh_portfolio(eng.portfolio_of(w, force=True))
         gid = str(body.get("id") or "")
         pool = str(body.get("pool") or "").lower()
@@ -376,7 +384,9 @@ def execute_rh(action: str, body: dict, wallet: str, cfg: dict) -> dict:
         args = r_node.ladder_args(str(body["pool"]), usd, int(body.get("slices") or pos["ladderSlices"]),
                                   float(body.get("top") if body.get("top") is not None else pos["rangeTopPct"]),
                                   float(body.get("bottom") or pos["rangeBottomPct"]), eng.STATE["ix"].eth_usd())
-        res = r_node.run("open_ladder.mjs", args + extra, timeout=600)
+        if on_step:
+            on_step(f"Menjalankan open_ladder.mjs (${usd:,.0f})…")
+        res = r_node.run("open_ladder.mjs", args + extra, timeout=600, on_step=on_step)
         res["practice"] = prac
         return res
 
@@ -386,7 +396,9 @@ def execute_rh(action: str, body: dict, wallet: str, cfg: dict) -> dict:
         if not ids:
             return {"ok": False, "error": "posisi RH tidak ketemu (refresh portfolio dulu)"}
         args = ["--ids", ",".join(ids)] + (["--claim"] if action == "claim" else [])
-        res = r_node.run("close.mjs", args + extra, timeout=300)
+        if on_step:
+            on_step(f"Menjalankan close.mjs ({len(ids)} NFT)…")
+        res = r_node.run("close.mjs", args + extra, timeout=300, on_step=on_step)
         res["practice"] = prac
         return res
 
@@ -401,7 +413,9 @@ def execute_rh(action: str, body: dict, wallet: str, cfg: dict) -> dict:
             args += ["--reopen", "--slices", str(int(body.get("slices") or len(ids))),
                      "--top", str(float(body.get("top") if body.get("top") is not None else pos["rangeTopPct"])),
                      "--bottom", str(float(body.get("bottom") or pos["rangeBottomPct"]))]
-        res = r_node.run("reenter.mjs", args + extra, timeout=900)
+        if on_step:
+            on_step(f"Menjalankan reenter.mjs ({action}, {len(ids)} NFT)…")
+        res = r_node.run("reenter.mjs", args + extra, timeout=900, on_step=on_step)
         res["practice"] = prac
         return res
 
@@ -423,7 +437,9 @@ def execute_rh(action: str, body: dict, wallet: str, cfg: dict) -> dict:
         lst = eng.cleanup_list(w)
         args = ["--tokens", json.dumps(lst), "--minusd", str(float(body.get("minusd") or 1)),
                 "--maxloss", str(float(body.get("maxloss") or cfg["trade"]["maxLossPct"]))]
-        res = r_node.run("cleanup.mjs", args + extra, timeout=900)
+        if on_step:
+            on_step(f"Menjalankan cleanup.mjs ({len(lst)} token)…")
+        res = r_node.run("cleanup.mjs", args + extra, timeout=900, on_step=on_step)
         res["practice"] = prac
         return res
 
@@ -434,7 +450,9 @@ def execute_rh(action: str, body: dict, wallet: str, cfg: dict) -> dict:
         if not t:
             return {"ok": False, "error": "token tidak ada di daftar wallet RH"}
         args = ["--pool", t["pool"], "--amount", "all", "--maxloss", str(cfg["trade"]["maxLossPct"])]
-        res = r_node.run("swap.mjs", args + extra, timeout=300)
+        if on_step:
+            on_step(f"Menjalankan swap.mjs ({t.get('symbol') or tok[:8]})…")
+        res = r_node.run("swap.mjs", args + extra, timeout=300, on_step=on_step)
         res["practice"] = prac
         return res
 
@@ -689,15 +707,19 @@ def solana_portfolio(wallet: str, cfg: dict, balances_fn=None) -> dict | None:
     }
 
 
-def execute_solana(action: str, body: dict, wallet: str, cfg: dict) -> dict:
+def execute_solana(action: str, body: dict, wallet: str, cfg: dict, on_step=None) -> dict:
     """Dispatch Solana DLMM trade commands through dlmm_terminal's real Meteora SDK executors."""
     d_web, dlmm_cfg = ensure_solana()
     if d_web is None:
         return {"ok": True, "dryRun": True, "practice": True, "chain": "solana", "action": action, "note": "offline practice"}
     if practice_mode():
+        if on_step:
+            on_step(f"[practice] simulasi {action} di Solana DLMM lolos")
         return {"ok": True, "dryRun": True, "practice": True, "chain": "solana", "action": action,
                 "note": f"Simulasi {action} di Solana DLMM lolos (LP_PRACTICE_MODE=true)"}
     import dlmm_terminal.node as d_node
+    if on_step:
+        on_step(f"Cek wallet & key Solana untuk {action}…")
     _sync_solana_env()
     tw = d_node.trade_wallet()
     if not tw.get("ok"):
@@ -713,6 +735,8 @@ def execute_solana(action: str, body: dict, wallet: str, cfg: dict) -> dict:
         pool = str(body.get("pool") or "")
         pos_ids = [str(x) for x in (body.get("positions") or body.get("ids") or []) if x]
         if (not pool or not pos_ids) and (body.get("id") or pool):
+            if on_step:
+                on_step("Membaca posisi Solana terbaru dari chain…")
             pf = solana_portfolio(w, cfg) or {}
             gid = str(body.get("id") or "")
             for r in pf.get("rows") or []:
@@ -726,12 +750,15 @@ def execute_solana(action: str, body: dict, wallet: str, cfg: dict) -> dict:
         pos = cfg["position"]
         sol_usd = _last_sol_usd() or 150.0
         sol_amt = float(body.get("sol") or (float(body["usd"]) / sol_usd))
+        slices = int(body.get("slices") or pos["ladderSlices"])
         args = d_node.ladder_args(
-            str(body["pool"]), sol_amt, int(body.get("slices") or pos["ladderSlices"]),
+            str(body["pool"]), sol_amt, slices,
             abs(float(body.get("bottom") or pos["rangeBottomPct"])), float(body.get("top") or 0),
             str(body.get("strategy") or "spot"),
         )
-        return d_node.run("open_ladder.mjs", args, timeout=900)
+        if on_step:
+            on_step(f"Menjalankan open_ladder.mjs ({sol_amt:.2f} SOL · {slices} slice)…")
+        return d_node.run("open_ladder.mjs", args, timeout=900, on_step=on_step)
 
     if action == "claim":
         pool, pos_ids = _resolve_positions()
@@ -745,7 +772,11 @@ def execute_solana(action: str, body: dict, wallet: str, cfg: dict) -> dict:
         pool, pos_ids = _resolve_positions()
         if not pool or not pos_ids:
             return {"ok": False, "error": "posisi Solana tidak ketemu (refresh portfolio dulu)"}
-        results = [d_node.run("close_position.mjs", ["--pool", pool, "--position", pid], timeout=300) for pid in pos_ids]
+        results = []
+        for idx, pid in enumerate(pos_ids, 1):
+            if on_step:
+                on_step(f"Menutup posisi {idx}/{len(pos_ids)} ({pid[:8]}…)…")
+            results.append(d_node.run("close_position.mjs", ["--pool", pool, "--position", pid], timeout=300, on_step=on_step))
         ok = all(r.get("ok") for r in results)
         return {"ok": ok, "results": results, "error": next((r.get("error") for r in results if not r.get("ok")), None)}
 
@@ -760,7 +791,9 @@ def execute_solana(action: str, body: dict, wallet: str, cfg: dict) -> dict:
             args += ["--reopen", "--slices", str(int(body.get("slices") or len(pos_ids) or pos["ladderSlices"])),
                      "--bottom", str(abs(float(body.get("bottom") or pos["rangeBottomPct"]))),
                      "--top", str(float(body.get("top") or 0)), "--strategy", str(body.get("strategy") or "spot")]
-        return d_node.run("reenter.mjs", args, timeout=1500)
+        if on_step:
+            on_step(f"Menjalankan reenter.mjs ({action} · {len(pos_ids)} posisi)…")
+        return d_node.run("reenter.mjs", args, timeout=1500, on_step=on_step)
 
     if action == "flip":
         pool, pos_ids = _resolve_positions()
@@ -776,10 +809,14 @@ def execute_solana(action: str, body: dict, wallet: str, cfg: dict) -> dict:
         args = ["--mint", mint, "--maxloss", str(float(body.get("maxloss") or cfg["trade"]["maxLossPct"]))]
         if body.get("pool"):
             args += ["--pool", str(body["pool"])]
-        return d_node.run("sell.mjs", args, timeout=300)
+        if on_step:
+            on_step(f"Menjalankan sell.mjs ({mint[:8]}…)…")
+        return d_node.run("sell.mjs", args, timeout=300, on_step=on_step)
 
     if action == "cleanup":
-        return d_node.run("cleanup.mjs", ["--maxloss", str(float(body.get("maxloss") or cfg["trade"]["maxLossPct"]))], timeout=600)
+        if on_step:
+            on_step("Menjalankan cleanup.mjs (jual sisa token → SOL)…")
+        return d_node.run("cleanup.mjs", ["--maxloss", str(float(body.get("maxloss") or cfg["trade"]["maxLossPct"]))], timeout=600, on_step=on_step)
 
     return {"ok": False, "error": f"aksi Solana '{action}' belum didukung"}
 

@@ -127,37 +127,43 @@ _REFRESHING: set[str] = set()
 
 
 def _fetch_pools_live(cid: str, cfg: dict, force: bool = True) -> dict:
-    if cid == "elysium":
-        eng = engines.ensure_elysium()
-        if eng is not None:
-            eng.Handler.cfg = cfg
-            out = eng.pool_rows(force=force)
-            out.setdefault("t", time.time())
-            return out
-    elif cid == "rh":
-        eng = engines.ensure_rh()
-        if eng is not None:
-            eng.Handler.cfg = cfg
-            out = eng.pool_rows(force=force)
-            out.setdefault("t", time.time())
-            return out
-    elif cid == "solana":
-        out = engines.solana_pools(cfg, force=force)
-        if out is not None:
-            return out
-    elif cid == "bnb":
-        out = engines.bnb_pools(cfg, force=force)
-        if out is not None:
-            return out
-    data = ADAPTERS[cid].pools(cfg, force=force)
-    rows = data.get("rows") or []
-    return {
-        **data,
-        "t": data.get("t") or time.time(),
-        "pingCfg": cfg["ping"],
-        "index": {"pools": len(rows), "coverageHours": 1.0, "swaps": sum(int((r.get("swaps") or {}).get("1h") or 0) for r in rows)},
-        "ethUsd": data.get("ethUsd") or None,
-    }
+    short = chains.CHAINS.get(cid, {}).get("short") or cid.upper()
+    tkey = f"pools:{cid}"
+    feed.task_start(tkey, cid, "scan", f"[{short}] Scan pools", detail="Mengambil data pool, fee & volume…")
+    try:
+        if cid == "elysium":
+            eng = engines.ensure_elysium()
+            if eng is not None:
+                eng.Handler.cfg = cfg
+                out = eng.pool_rows(force=force)
+                out.setdefault("t", time.time())
+                return out
+        elif cid == "rh":
+            eng = engines.ensure_rh()
+            if eng is not None:
+                eng.Handler.cfg = cfg
+                out = eng.pool_rows(force=force)
+                out.setdefault("t", time.time())
+                return out
+        elif cid == "solana":
+            out = engines.solana_pools(cfg, force=force)
+            if out is not None:
+                return out
+        elif cid == "bnb":
+            out = engines.bnb_pools(cfg, force=force)
+            if out is not None:
+                return out
+        data = ADAPTERS[cid].pools(cfg, force=force)
+        rows = data.get("rows") or []
+        return {
+            **data,
+            "t": data.get("t") or time.time(),
+            "pingCfg": cfg["ping"],
+            "index": {"pools": len(rows), "coverageHours": 1.0, "swaps": sum(int((r.get("swaps") or {}).get("1h") or 0) for r in rows)},
+            "ethUsd": data.get("ethUsd") or None,
+        }
+    finally:
+        feed.task_end(tkey)
 
 
 def _refresh_pools_bg(cid: str) -> None:
@@ -211,39 +217,46 @@ def get_pools(chain_id: str, force: bool = False) -> dict:
 
 def _fetch_portfolio_live(cid: str, w: str, cfg: dict, force: bool = True) -> dict:
     ad = ADAPTERS[cid]
-    pf = None
-    if cid == "elysium" and w:
-        eng = engines.ensure_elysium()
-        if eng is not None:
-            eng.Handler.cfg = cfg
-            pf = eng.portfolio_of(w, force=force)
-    elif cid == "rh" and w:
-        eng = engines.ensure_rh()
-        if eng is not None:
-            eng.Handler.cfg = cfg
-            pf = engines.normalize_rh_portfolio(eng.portfolio_of(w, force=force))
-    elif cid == "solana" and w:
-        pf = engines.solana_portfolio(w, cfg, balances_fn=ad.balances)
-    elif cid == "bnb" and w:
-        pf = engines.bnb_portfolio(w, cfg)
-    if pf is None:
-        pf = ad.portfolio(w, cfg, force=force)
-    bal = pf.get("balances") or {}
-    norm_bal = {
-        "usdc": bal.get("usdc") if bal.get("usdc") is not None else bal.get("quote"),
-        "hype": bal.get("hype") if bal.get("hype") is not None else bal.get("native"),
-        "whype": bal.get("whype") or 0,
-        "quoteSymbol": bal.get("quoteSymbol") or ad.meta["defaultQuote"],
-        "nativeSymbol": bal.get("nativeSymbol") or ad.meta["nativeSymbol"],
-        **bal,
-    }
-    return {
-        **pf,
-        "t": pf.get("t") or time.time(),
-        "chain": cid,
-        "balances": norm_bal,
-        "leftovers": pf.get("leftovers") or [],
-    }
+    short = ad.meta.get("short") or cid.upper()
+    tkey = f"pf:{cid}"
+    w_lbl = f"{w[:6]}…{w[-4:]}" if len(w) > 12 else (w or "read-only")
+    feed.task_start(tkey, cid, "portfolio", f"[{short}] Sync portfolio", detail=f"Membaca posisi & saldo ({w_lbl})…")
+    try:
+        pf = None
+        if cid == "elysium" and w:
+            eng = engines.ensure_elysium()
+            if eng is not None:
+                eng.Handler.cfg = cfg
+                pf = eng.portfolio_of(w, force=force)
+        elif cid == "rh" and w:
+            eng = engines.ensure_rh()
+            if eng is not None:
+                eng.Handler.cfg = cfg
+                pf = engines.normalize_rh_portfolio(eng.portfolio_of(w, force=force))
+        elif cid == "solana" and w:
+            pf = engines.solana_portfolio(w, cfg, balances_fn=ad.balances)
+        elif cid == "bnb" and w:
+            pf = engines.bnb_portfolio(w, cfg)
+        if pf is None:
+            pf = ad.portfolio(w, cfg, force=force)
+        bal = pf.get("balances") or {}
+        norm_bal = {
+            "usdc": bal.get("usdc") if bal.get("usdc") is not None else bal.get("quote"),
+            "hype": bal.get("hype") if bal.get("hype") is not None else bal.get("native"),
+            "whype": bal.get("whype") or 0,
+            "quoteSymbol": bal.get("quoteSymbol") or ad.meta["defaultQuote"],
+            "nativeSymbol": bal.get("nativeSymbol") or ad.meta["nativeSymbol"],
+            **bal,
+        }
+        return {
+            **pf,
+            "t": pf.get("t") or time.time(),
+            "chain": cid,
+            "balances": norm_bal,
+            "leftovers": pf.get("leftovers") or [],
+        }
+    finally:
+        feed.task_end(tkey)
 
 
 def _refresh_pf_bg(cid: str, w: str) -> None:
@@ -379,17 +392,18 @@ def run_trade_action(chain_id: str, action: str, params: dict) -> dict:
     sym = params.get("symbol") or params.get("token") or params.get("pool") or ""
     title = f"[{ad.meta['short']}] {action} {str(sym)[:16]}".strip()
     aid = feed.start(cid, action, title, symbol=str(sym) or None, auto_=bool(params.get("_auto")), practice=prac)
+    _on_step = lambda m, hash_=None, ok=None: feed.step(aid, m, hash_=hash_, ok=ok)  # noqa: E731
     try:
         if cid == "elysium":
-            res = engines.execute_elysium(action, params, wallet, cfg, STORES["elysium"])
+            res = engines.execute_elysium(action, params, wallet, cfg, STORES["elysium"], on_step=_on_step)
         elif cid == "rh":
-            res = engines.execute_rh(action, params, wallet, cfg)
+            res = engines.execute_rh(action, params, wallet, cfg, on_step=_on_step)
         elif cid == "solana":
-            res = engines.execute_solana(action, params, wallet, cfg)
+            res = engines.execute_solana(action, params, wallet, cfg, on_step=_on_step)
         elif cid == "bnb":
-            res = engines.execute_bnb(action, params, wallet, cfg, on_step=lambda m: feed.step(aid, m))
+            res = engines.execute_bnb(action, params, wallet, cfg, on_step=_on_step)
         else:
-            res = ad.execute(action, params, wallet, cfg, prac, on_step=lambda m: feed.step(aid, m))
+            res = ad.execute(action, params, wallet, cfg, prac, on_step=_on_step)
         status = "simulated" if res.get("dryRun") else ("done" if res.get("ok") else "failed")
         feed.finish(aid, status, res)
         if res.get("ok") and not res.get("dryRun"):
@@ -422,28 +436,33 @@ def _chain_auto_loop(chain_id: str) -> None:
             w = ad.wallet_from_env()
             if not w or not ad.key_configured():
                 continue
-            pf = get_portfolio(chain_id, w, force=True)
+            tkey = f"auto:{chain_id}"
+            feed.task_start(tkey, chain_id, "auto", f"[{ad.meta['short']}] Cek auto rules", detail="Evaluasi TP/SL/Trail/Claim…")
+            try:
+                pf = get_portfolio(chain_id, w, force=True)
 
-            def _exec(action, rule, row, decision):
-                act_map = {"exit": "closeswap", "reentry": "reenter", "flip": "flip", "claim": "claim"}
-                res = run_trade_action(chain_id, act_map.get(action, action), {
-                    "id": row["id"], "pool": row.get("pool"), "symbol": row.get("symbol"),
-                    "ids": [p["tokenId"] for p in row.get("positions") or [] if "tokenId" in p],
-                    "to": decision.get("to"), "_auto": True,
-                })
-                if action == "claim" and res.get("ok") and not res.get("dryRun") and decision.get("swapToken") and row.get("token"):
-                    run_trade_action(chain_id, "swap", {
-                        "token": row["token"], "pool": row.get("pool"), "symbol": row.get("symbol"),
-                        "amount": "all", "_auto": True,
+                def _exec(action, rule, row, decision):
+                    act_map = {"exit": "closeswap", "reentry": "reenter", "flip": "flip", "claim": "claim"}
+                    res = run_trade_action(chain_id, act_map.get(action, action), {
+                        "id": row["id"], "pool": row.get("pool"), "symbol": row.get("symbol"),
+                        "ids": [p["tokenId"] for p in row.get("positions") or [] if "tokenId" in p],
+                        "to": decision.get("to"), "_auto": True,
                     })
-                return res
+                    if action == "claim" and res.get("ok") and not res.get("dryRun") and decision.get("swapToken") and row.get("token"):
+                        run_trade_action(chain_id, "swap", {
+                            "token": row["token"], "pool": row.get("pool"), "symbol": row.get("symbol"),
+                            "amount": "all", "_auto": True,
+                        })
+                    return res
 
-            auto.run_once(store, pf.get("rows") or [], bool(pf.get("partial")), time.time(), _exec,
-                          say=lambda txt: notify.send(f"[{ad.meta['short']}] {txt}"))
-            if chain_id == "elysium":
-                eng = engines.ensure_elysium()
-                if eng is not None and hasattr(eng, "retry_leftovers"):
-                    eng.retry_leftovers(w, cfg)
+                auto.run_once(store, pf.get("rows") or [], bool(pf.get("partial")), time.time(), _exec,
+                              say=lambda txt: notify.send(f"[{ad.meta['short']}] {txt}"))
+                if chain_id == "elysium":
+                    eng = engines.ensure_elysium()
+                    if eng is not None and hasattr(eng, "retry_leftovers"):
+                        eng.retry_leftovers(w, cfg)
+            finally:
+                feed.task_end(tkey)
         except Exception as exc:
             print(f"[auto:{chain_id}] {exc}", file=sys.stderr, flush=True)
 

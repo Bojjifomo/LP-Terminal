@@ -84,22 +84,84 @@ def last_json(stdout: str) -> dict | None:
         return None
 
 
-def run(script: str, args: list[str], timeout: int = 240) -> dict:
+def run(script: str, args: list[str], timeout: int = 240, on_step=None) -> dict:
+    import threading
     missing = ready()
     if missing:
         return {"ok": False, "error": missing}
     env = {**os.environ, "SOLANA_RPC_URL": rpc_url()}
     try:
-        r = subprocess.run(["node", str(EXECUTOR / script), *args], capture_output=True, text=True, timeout=timeout, env=env)
-    except subprocess.TimeoutExpired as exc:
-        out = exc.stdout.decode() if isinstance(exc.stdout, bytes) else (exc.stdout or "")
+        proc = subprocess.Popen(
+            ["node", str(EXECUTOR / script), *args],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, env=env,
+        )
+    except OSError as exc:
+        return {"ok": False, "error": f"node gagal jalan: {exc}"}
+
+    out_lines: list[str] = []
+    err_lines: list[str] = []
+
+    def _emit(line: str) -> None:
+        if not on_step:
+            return
+        s = line.strip()
+        if not s or (s.startswith("{") and s.endswith("}")):
+            return
+        if s.startswith("@@P "):
+            try:
+                ev = json.loads(s[4:])
+                msg = ev.get("msg") or ev.get("stage") or s[4:]
+                on_step(str(msg), hash_=ev.get("hash"), ok=ev.get("ok"))
+                return
+            except Exception:
+                pass
+        try:
+            on_step(s)
+        except TypeError:
+            on_step(s)
+
+    def _pump_out():
+        assert proc.stdout is not None
+        for ln in proc.stdout:
+            out_lines.append(ln)
+            _emit(ln)
+
+    def _pump_err():
+        assert proc.stderr is not None
+        for ln in proc.stderr:
+            err_lines.append(ln)
+            _emit(ln)
+
+    t1 = threading.Thread(target=_pump_out, daemon=True)
+    t2 = threading.Thread(target=_pump_err, daemon=True)
+    t1.start()
+    t2.start()
+    try:
+        proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        t1.join(timeout=2)
+        t2.join(timeout=2)
+        out = "".join(out_lines)
         return {"ok": False, "error": f"{script} masih jalan setelah {timeout} detik dan dihentikan; cek Portfolio / Solscan "
                 "sebelum coba lagi (sebagian langkah mungkin udah terkirim).", "stdout": out[-2000:]}
-    res = last_json(r.stdout)
+    finally:
+        t1.join(timeout=5)
+        t2.join(timeout=5)
+        for p in (proc.stdout, proc.stderr):
+            if p:
+                try:
+                    p.close()
+                except OSError:
+                    pass
+    stdout = "".join(out_lines)
+    stderr = "".join(err_lines)
+    res = last_json(stdout)
     if res is not None:
         log_rpc(script, args, res)
         return res
-    return {"ok": r.returncode == 0, "error": (r.stderr.strip() or r.stdout.strip())[-600:], "stdout": r.stdout[-2000:]}
+    return {"ok": proc.returncode == 0, "error": (stderr.strip() or stdout.strip())[-600:], "stdout": stdout[-2000:]}
 
 
 _wallet_cache: dict = {}
