@@ -587,26 +587,21 @@ def solana_portfolio(wallet: str, cfg: dict, balances_fn=None) -> dict | None:
         g = by_pool.get(pid)
         pos_id = str(r.get("position") or "")
         in_rng = bool(r.get("inRange"))
+        is_below = bool(r.get("below"))
+        r_min = float(r["rangeMin"]) if r.get("rangeMin") not in (None, "") else None
+        r_max = float(r["rangeMax"]) if r.get("rangeMax") not in (None, "") else None
+        px = float(r["price"]) if r.get("price") not in (None, "") else None
         if g is None:
             val_sol = float(r.get("poolBalancesSol") or 0)
             fee_sol = float(r.get("poolUnclaimedSol") or 0)
             pnl_sol = float(r.get("poolPnlSol") if r.get("poolPnlSol") is not None else (r.get("pnlSol") or 0))
             dep_sol = float(r.get("poolDepositSol") or 0)
-            state = "below" if r.get("below") else ("in" if in_rng else "above")
             raw_pnl_pct = r.get("poolPnlPct") if r.get("poolPnlPct") is not None else r.get("pnlPct")
             try:
                 pnl_pct = round(float(raw_pnl_pct), 2) if raw_pnl_pct not in (None, "") else (round(pnl_sol / dep_sol * 100.0, 2) if dep_sol > 0 else 0.0)
             except Exception:
                 pnl_pct = 0.0
-            r_min = float(r["rangeMin"]) if r.get("rangeMin") not in (None, "") else None
-            r_max = float(r["rangeMax"]) if r.get("rangeMax") not in (None, "") else None
-            px = float(r["price"]) if r.get("price") not in (None, "") else None
-            range_pct = round(((px - r_min) / (r_max - r_min)) * 100.0, 2) if (px is not None and r_min is not None and r_max is not None and r_max > r_min) else None
-            width_pct = round(((r_max - r_min) / r_min) * 100.0, 2) if (r_min and r_max and r_min > 0) else None
-            edge_pct = round(min(abs(px - r_min) / px, abs(r_max - px) / px) * 100.0, 2) if (state == "in" and px and r_min is not None and r_max is not None and px > 0) else None
             mcap = float(r["mcapUsd"]) if r.get("mcapUsd") not in (None, "") else None
-            cap_lo = round(mcap * (r_min / px), 2) if (mcap and px and r_min and px > 0) else None
-            cap_hi = round(mcap * (r_max / px), 2) if (mcap and px and r_max and px > 0) else None
             bstep = r.get("binStep")
             fee_pct = r.get("baseFeePct") if r.get("baseFeePct") is not None else r.get("lpFeePct")
             g = {
@@ -616,10 +611,11 @@ def solana_portfolio(wallet: str, cfg: dict, balances_fn=None) -> dict | None:
                 "quoteSymbol": "SOL",
                 "dex": f"DLMM {bstep}bp" if bstep else "DLMM",
                 "binStep": bstep,
-                "lpFeePct": round(float(fee_pct), 2) if fee_pct not in (None, "") else 0,
+                "lpFeePct": round(float(fee_pct), 2) if fee_pct not in (None, "") else None,
                 "positions": [{"tokenId": pos_id or pid[:8]}],
                 "posCount": 1,
                 "inRangeCount": 1 if in_rng else 0,
+                "_belowCount": 1 if is_below else 0,
                 "ofPool": 1,
                 "nth": 1,
                 "valueUsd": round(val_sol * sol_usd, 2),
@@ -627,27 +623,41 @@ def solana_portfolio(wallet: str, cfg: dict, balances_fn=None) -> dict | None:
                 "pnlUsd": round(pnl_sol * sol_usd, 2),
                 "depositUsd": round(dep_sol * sol_usd, 2),
                 "pnlPct": pnl_pct,
-                "state": state,
                 "heldHours": round(float(r["heldMin"]) / 60, 2) if r.get("heldMin") not in (None, "") else None,
                 "rangeMin": r_min,
                 "rangeMax": r_max,
                 "price": px,
-                "rangePct": range_pct,
-                "widthPct": width_pct,
-                "edgePct": edge_pct,
                 "mcapUsd": mcap,
-                "capLo": cap_lo,
-                "capHi": cap_hi,
                 "events": r.get("events") or [],
             }
             by_pool[pid] = g
-        elif pos_id:
-            g["positions"].append({"tokenId": pos_id})
-            g["posCount"] = len(g["positions"])
+        else:
+            if pos_id:
+                g["positions"].append({"tokenId": pos_id})
+                g["posCount"] = len(g["positions"])
             if in_rng:
                 g["inRangeCount"] = int(g.get("inRangeCount") or 0) + 1
+            if is_below:
+                g["_belowCount"] = int(g.get("_belowCount") or 0) + 1
+            if r_min is not None:
+                g["rangeMin"] = r_min if g["rangeMin"] is None else min(g["rangeMin"], r_min)
+            if r_max is not None:
+                g["rangeMax"] = r_max if g["rangeMax"] is None else max(g["rangeMax"], r_max)
+            if px is not None and g.get("price") is None:
+                g["price"] = px
 
-    rows = list(by_pool.values())
+    rows = []
+    for g in by_pool.values():
+        below_all = int(g.pop("_belowCount", 0)) >= int(g.get("posCount") or 1)
+        g["state"] = "in" if int(g.get("inRangeCount") or 0) > 0 else ("below" if below_all else "above")
+        r_min, r_max, px = g.get("rangeMin"), g.get("rangeMax"), g.get("price")
+        g["rangePct"] = round(((px - r_min) / (r_max - r_min)) * 100.0, 2) if (px is not None and r_min is not None and r_max is not None and r_max > r_min) else None
+        g["widthPct"] = round(((r_max - r_min) / r_min) * 100.0, 2) if (r_min and r_max and r_min > 0) else None
+        g["edgePct"] = round(min(abs(px - r_min) / px, abs(r_max - px) / px) * 100.0, 2) if (g["state"] == "in" and px and r_min is not None and r_max is not None and px > 0) else None
+        mcap = g.get("mcapUsd")
+        g["capLo"] = round(mcap * (r_min / px), 2) if (mcap and px and r_min and px > 0) else None
+        g["capHi"] = round(mcap * (r_max / px), 2) if (mcap and px and r_max and px > 0) else None
+        rows.append(g)
     val_usd = round(float(pf.get("valueSol") or 0) * sol_usd, 2)
     fee_usd = round(float(pf.get("unclaimedSol") or 0) * sol_usd, 2)
     pnl_usd = round(float(pf.get("pnlSol") or 0) * sol_usd, 2)
@@ -723,7 +733,15 @@ def execute_solana(action: str, body: dict, wallet: str, cfg: dict) -> dict:
         )
         return d_node.run("open_ladder.mjs", args, timeout=900)
 
-    if action in ("close", "claim"):
+    if action == "claim":
+        pool, pos_ids = _resolve_positions()
+        if not pool or not pos_ids:
+            return {"ok": False, "error": "posisi Solana tidak ketemu (refresh portfolio dulu)"}
+        results = [d_node.run("claim_fee.mjs", ["--pool", pool, "--position", pid], timeout=300) for pid in pos_ids]
+        ok = all(r.get("ok") for r in results)
+        return {"ok": ok, "results": results, "error": next((r.get("error") for r in results if not r.get("ok")), None)}
+
+    if action == "close":
         pool, pos_ids = _resolve_positions()
         if not pool or not pos_ids:
             return {"ok": False, "error": "posisi Solana tidak ketemu (refresh portfolio dulu)"}
@@ -1585,6 +1603,17 @@ def enrich_portfolio_apy(chain_id: str, pf: dict, cached_pools: dict | None = No
             d24h = fpd.get("24h")
             v24 = vol.get("24h")
             tvl = hit.get("tvlUsd")
+            if p.get("lpFeePct") in (None, 0) and hit.get("lpFeePct") is not None:
+                p["lpFeePct"] = hit["lpFeePct"]
+            if p.get("mcapUsd") is None and hit.get("mcapUsd"):
+                mcap = float(hit["mcapUsd"])
+                p["mcapUsd"] = round(mcap, 2)
+                px, r_min, r_max = p.get("price") or p.get("priceUsd"), p.get("rangeMin"), p.get("rangeMax")
+                if px and float(px) > 0:
+                    if r_min is not None and p.get("capLo") is None:
+                        p["capLo"] = round(mcap * (float(r_min) / float(px)), 2)
+                    if r_max is not None and p.get("capHi") is None:
+                        p["capHi"] = round(mcap * (float(r_max) / float(px)), 2)
         if d24h is None:
             live = _fetch_single_pool_apy(chain_id, pid_raw, p.get("lpFeePct"))
             if live:
