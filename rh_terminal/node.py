@@ -78,20 +78,78 @@ def _log(script: str, args: list[str], res: dict) -> None:
         pass
 
 
-def run(script: str, args: list[str], timeout: int = 300) -> dict:
+def run(script: str, args: list[str], timeout: int = 300, on_step=None) -> dict:
+    import threading
     missing = ready()
     if missing:
         return {"ok": False, "error": missing}
     try:
-        r = subprocess.run(["node", str(EXECUTOR / script), *args], capture_output=True, text=True,
-                           timeout=timeout, env=dict(os.environ))
+        proc = subprocess.Popen(
+            ["node", str(EXECUTOR / script), *args],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, env=dict(os.environ),
+        )
+    except OSError as exc:
+        return {"ok": False, "error": f"node gagal jalan: {exc}"}
+
+    out_lines: list[str] = []
+    err_lines: list[str] = []
+
+    def _emit(line: str) -> None:
+        if not on_step:
+            return
+        s = line.strip()
+        if not s or (s.startswith("{") and s.endswith("}")):
+            return
+        if s.startswith("@@P "):
+            try:
+                ev = json.loads(s[4:])
+                msg = ev.get("msg") or ev.get("stage") or s[4:]
+                on_step(str(msg), hash_=ev.get("hash"), ok=ev.get("ok"))
+                return
+            except Exception:
+                pass
+        on_step(s)
+
+    def _pump_out():
+        assert proc.stdout is not None
+        for ln in proc.stdout:
+            out_lines.append(ln)
+            _emit(ln)
+
+    def _pump_err():
+        assert proc.stderr is not None
+        for ln in proc.stderr:
+            err_lines.append(ln)
+            _emit(ln)
+
+    t1 = threading.Thread(target=_pump_out, daemon=True)
+    t2 = threading.Thread(target=_pump_err, daemon=True)
+    t1.start()
+    t2.start()
+    try:
+        proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
+        proc.kill()
+        t1.join(timeout=2)
+        t2.join(timeout=2)
         return {"ok": False, "error": f"{script} nggak selesai dalam {timeout} detik (cek tx di explorer sebelum coba lagi)"}
-    res = last_json(r.stdout)
+    finally:
+        t1.join(timeout=5)
+        t2.join(timeout=5)
+        for p in (proc.stdout, proc.stderr):
+            if p:
+                try:
+                    p.close()
+                except OSError:
+                    pass
+    stdout = "".join(out_lines)
+    stderr = "".join(err_lines)
+    res = last_json(stdout)
     if res is not None:
         _log(script, args, res)
         return res
-    return {"ok": False, "error": (r.stderr.strip() or r.stdout.strip())[-600:]}
+    return {"ok": False, "error": (stderr.strip() or stdout.strip())[-600:]}
 
 
 def key_configured() -> bool:
