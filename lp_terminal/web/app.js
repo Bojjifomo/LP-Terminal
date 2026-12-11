@@ -373,7 +373,8 @@ function renderPools() {
       + (r.clone ? `<span class="rank clone" title="Kloningan: ${r.clone.others} token lain pakai simbol ini${r.clone.original ? ", yang paling tua " + esc(r.clone.original) : ""}">🧬</span>` : "");
     const star = `<button class="star ${watched(r.pool) ? "on" : ""}" data-star="${r.pool}" title="watchlist">${watched(r.pool) ? "★" : "☆"}</button>`;
     const sub = `${r.lpFeePct}%${r.dynamicFee ? " dyn" : ""} · ${age(r.ageHours)} · <span class="${cls(r.chg["24h"])}">${fmtPct(r.chg["24h"], 0, true)} 24h</span>${r.traders1h ? " · " + r.traders1h + " trader" : ""}${r.feeApr ? " · APR " + fmtPct(r.feeApr, 0) : ""}`;
-    const zap = `<div class="zap"><button data-zap="${size / 2}">⚡${mU(size / 2)}</button><button data-zap="${size}">⚡${mU(size)}</button><button class="edit" data-zap="ask">✏️</button></div>`;
+    const zapAmt = u => (chainId() === "solana" && ethUsd()) ? fmtEth(u / ethUsd()) : mU(u);
+    const zap = `<div class="zap"><button data-zap="${size / 2}">⚡${zapAmt(size / 2)}</button><button data-zap="${size}">⚡${zapAmt(size)}</button><button class="edit" data-zap="ask">✏️</button></div>`;
     cards.push(`<div class="pcard ${r.pool === state.sel ? "sel" : ""}" data-pool="${r.pool}">
       <div class="pc1">${star}${icon}<b class="psym">${esc(r.symbol)}</b>${qchip(r)}${rank}<span class="spacer"></span><span class="badge ${v.level}">${v.level}</span></div>
       <div class="pc2"><span class="col-tvl"><small>TVL</small>${mU(r.tvlUsd)}</span><span class="col-fees"><small>fee ${w}</small><b class="pos">${fmtPct(r.feePctDay[w], 1)}</b>/hr</span>
@@ -425,8 +426,8 @@ function renderDetail(r, keepChart) {
     <div class="pinfo">Fee ${mU(r.fees["5m"])} / 5m · ${mU(r.fees["1h"])} / jam · ${mU(r.fees["24h"])} / 24j · ${r.swaps["1h"] ?? "--"} swap 1 jam · ${r.traders1h || 0} trader${tx ? " · " + tx : ""}${r.hookName ? " · hook " + esc(r.hookName) : (r.hooks && r.hooks !== "0x0000000000000000000000000000000000000000" ? " · hook " + short(r.hooks) : "")}${r.sizeVsTvlPct != null ? ` · size ${r.sizeVsTvlPct}% dari TVL` : ""}</div>
     ${pg ? `<div class="pinfo">📡 <b>PING #${pg.rank}</b></div>` : ""}
     <div class="zapbig">
-      <button data-zap="${size / 2}">⚡ ${mU(size / 2)} · ${ladderLabel()}</button>
-      <button data-zap="${size}">⚡ ${mU(size)} · ${ladderLabel()}</button>
+      <button data-zap="${size / 2}">⚡ ${(chainId() === "solana" && ethUsd()) ? fmtEth(size / 2 / ethUsd()) : mU(size / 2)} · ${ladderLabel()}</button>
+      <button data-zap="${size}">⚡ ${(chainId() === "solana" && ethUsd()) ? fmtEth(size / ethUsd()) : mU(size)} · ${ladderLabel()}</button>
       <button class="edit" data-zap="ask">✏️ custom</button>
       ${(r.hooks && r.hooks !== "0x0000000000000000000000000000000000000000") || r.dynamicFee ? "" : `<button class="edit" data-tightopen="${r.pool}" title="Range sempit dua sisi di sekitar harga sekarang: sebagian quote ditukar ke token saat buka">🎯 tight</button>`}
     </div>
@@ -564,10 +565,13 @@ function openZap(r, size) {
   $("#modalCard").classList.remove("wide");
   const d = state.data, maxUsd = d.maxPositionUsd, pos = posCfg();
   const exec = state.cfg && state.cfg.executor;
+  const solPx = (chainId() === "solana" && r.quoteSymbol === "SOL") ? ethUsd() : null;
+  const isSolZap = !!(solPx && solPx > 0);
+  const initInput = isSolZap ? +(size / solPx).toFixed(3) : +size.toFixed(2);
   $("#modalCard").innerHTML = `
     <h3>⚡ Zap ${esc(r.symbol)} ${qchip(r)} <span class="muted">fee ${r.lpFeePct}% · ladder ${esc(r.quoteSymbol)}-only</span></h3>
     <div class="acts">
-      <label>$ <input id="zSize" value="${+size.toFixed(2)}"></label>
+      <label>${isSolZap ? "SOL" : "$"} <input id="zSize" value="${initInput}"></label>
       <label>slices <input id="zSlices" value="${pos.ladderSlices || 5}" style="width:50px"></label>
       <label>mulai −% <input id="zTop" value="${pos.rangeTopPct || 0}" style="width:50px"></label>
       <label>bottom −% <input id="zBottom" value="${Math.abs(pos.rangeBottomPct || 60)}" style="width:55px"></label>
@@ -585,9 +589,11 @@ function openZap(r, size) {
   $("#modal").classList.remove("hidden");
   let cur = null, planTimer = null, planSeq = 0, funds = null;
   const draw = () => {
-    const sz = parseFloat($("#zSize").value) || 0, bottom = parseFloat($("#zBottom").value) || 60;
+    const rawSz = parseFloat($("#zSize").value) || 0;
+    const sz = isSolZap ? rawSz * solPx : rawSz;
+    const bottom = parseFloat($("#zBottom").value) || 60;
     const top = parseFloat($("#zTop").value) || 0, slices = parseInt($("#zSlices").value, 10) || 5;
-    $("#zAlt").textContent = ["USDC", "USDT", "USDG"].includes(r.quoteSymbol) ? r.quoteSymbol : (ethUsd() ? `≈ ${fmtEth(sz / ethUsd())} HYPE` : (r.quoteSymbol || ""));
+    $("#zAlt").textContent = isSolZap ? `≈ ${fmtUsd(sz)}` : (["USDC", "USDT", "USDG"].includes(r.quoteSymbol) ? r.quoteSymbol : (ethUsd() ? `≈ ${fmtEth(sz / ethUsd())}` : (r.quoteSymbol || "")));
     const sizePct = r.tvlUsd ? sz / r.tvlUsd * 100 : null;
     const gateFails = ((r.verdict && r.verdict.gatesFailed) || []).map(nice);
     const warn = [];

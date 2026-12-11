@@ -5,7 +5,7 @@
   const META = {
     elysium: { name: "Elysium", native: "HYPE", unitBtn: "H HYPE", defaultUnit: "usd", quotes: ["USDC", "HYPE"], tight: true, hasDexFilter: true, dexDesc: "USDC/HYPE v3+v4" },
     rh: { name: "Robinhood", native: "ETH", unitBtn: "Ξ ETH", defaultUnit: "usd", quotes: ["USDG", "ETH"], tight: true, hasDexFilter: true, dexDesc: "USDG/ETH v3+v4" },
-    solana: { name: "Solana", native: "SOL", unitBtn: "◎ SOL", defaultUnit: "eth", quotes: ["SOL", "USDC"], tight: false, hasDexFilter: false, dexDesc: "Meteora DLMM" },
+    solana: { name: "Solana", native: "SOL", unitBtn: "◎ SOL", defaultUnit: "usd", quotes: ["SOL", "USDC"], tight: false, hasDexFilter: false, dexDesc: "Meteora DLMM" },
     bnb: { name: "BNB Chain", native: "BNB", unitBtn: "◈ BNB", defaultUnit: "usd", quotes: ["USDT"], tight: true, hasDexFilter: true, dexDesc: "PancakeSwap/Uniswap v3+v4 USDT" },
   };
   let chain = "elysium";
