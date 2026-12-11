@@ -713,14 +713,23 @@ async function act(p, url, body, confirmMsg, okText) {
 }
 const closePos = p => act(p, "/api/trade/close", { ids: idsOf(p) },
   `Close ${posName(p)} (${p.posCount} NFT)?\nTarik 100% likuiditas + klaim fee, satu transaksi.\nToken yang keluar TIDAK dijual (pakai Close+swap kalau mau).`, s => s.dryRun ? "Close." : "closed");
-const claimPos = p => act(p, "/api/trade/claim", { ids: idsOf(p) },
+const claimPos = p => act(p, "/api/trade/claim", { ids: idsOf(p), feesUsd: p.feesUsd || 0 },
   `Claim fee ${posName(p)} (${mU(p.feesUsd)})?\nLikuiditas tetap di tempat, cuma fee yang diambil.`, () => "fee diklaim");
 const shapeWord = p => p.posCount > 1 ? `${p.posCount} slice, lebar tiap slice sama seperti sekarang` : `1 range, lebar ${p.widthPct != null ? p.widthPct.toFixed(2) + "%" : "sama"}`;
+function swapCostNote(p) {
+  const fees = Number(p.feesUsd || 0), val = Number(p.valueUsd || 0), lpFee = Number(p.lpFeePct || 0.3);
+  if (p.state === "above") return `\n✓ Posisi 100% ${p.quoteSymbol} — tidak ada token yang perlu di-swap (biaya swap ≈ $0).`;
+  const tokenFrac = p.state === "below" ? 1.0 : 0.5;
+  const estPct = lpFee + 0.4; // pool fee + ~0.4% price impact/slippage
+  const estUsd = val * tokenFrac * (estPct / 100);
+  const warn = fees < estUsd ? `\n⚠ PERINGATAN: fee terkumpul (${fmtUsd(fees)}) masih LEBIH KECIL dari estimasi biaya swap (~${fmtUsd(estUsd)})!` : "";
+  return `\n📊 Fee terkumpul: ${fmtUsd(fees)} · Umur: ${age(p.heldHours)} · Est. biaya swap: ~${fmtUsd(estUsd)} (~${estPct.toFixed(1)}%)${warn}`;
+}
 const swapPos = p => act(p, "/api/trade/closeswap", {},
-  `CLOSE + SWAP ${posName(p)}\nClose, lalu jual token yang keluar ke ${p.quoteSymbol} (batal kalau > max loss di bawah harga pool).\n\nLanjut?`,
+  `CLOSE + SWAP ${posName(p)}\nClose, lalu jual token yang keluar ke ${p.quoteSymbol} (batal kalau > max loss di bawah harga pool).${swapCostNote(p)}\n\nLanjut?`,
   s => s.dryRun ? "Close lolos; jual token baru jalan kalau live." : "closed + swapped");
 const reenterPos = p => act(p, "/api/trade/reenter", {},
-  `RE-ENTRY ${posName(p)}\n1) Close (fee ikut)\n2) Jual token yang keluar ke ${p.quoteSymbol} (batal kalau > max loss di bawah harga pool)\n3) Buka lagi dengan bentuk yang sama: ${shapeWord(p)}, ${p.quoteSymbol} saja, tepat di bawah harga sekarang\n\nTidak ada token yang dibeli. Lanjut?`,
+  `RE-ENTRY ${posName(p)}\n1) Close (fee ikut)\n2) Jual token yang keluar ke ${p.quoteSymbol} (batal kalau > max loss di bawah harga pool)\n3) Buka lagi dengan bentuk yang sama: ${shapeWord(p)}, ${p.quoteSymbol} saja, tepat di bawah harga sekarang${swapCostNote(p)}\n\nTidak ada token yang dibeli. Lanjut?`,
   s => s.noop ? "Range sudah tepat di bawah harga dengan bentuk yang sama: tidak ada yang diubah." : s.dryRun ? `Close lolos; range baru ${shapeWord(p)}, ${p.quoteSymbol} saja, baru jalan kalau live.` : "re-entry selesai, range sama di harga sekarang");
 async function cleanupWallet(btn) {
   if (!guard()) return;
@@ -1105,6 +1114,10 @@ function safePfRow(p) {
   p.poolApy24h = numOrNull(p.poolApy24h);
   p.poolVol24h = numOrNull(p.poolVol24h);
   p.poolTvlUsd = numOrNull(p.poolTvlUsd);
+  p.claimedUsd = numOr0(p.claimedUsd);
+  p.realizedDayPct = numOrNull(p.realizedDayPct);
+  p.feePerHourUsd = numOrNull(p.feePerHourUsd);
+  p.breakevenHours = numOrNull(p.breakevenHours);
   p.lpFeePct = numOrNull(p.lpFeePct);
   p.positions = Array.isArray(p.positions) && p.positions.length ? p.positions : [{ tokenId: String(p.id || p.pool || "?").slice(0, 10) }];
   p.posCount = Number(p.posCount || p.positions.length || 1);
@@ -1173,10 +1186,14 @@ function loadAllOverview() {
       return `<button class="ov-pill ${act}" onclick="window.__lpSwitchChain && window.__lpSwitchChain('${cid}')" title="Pindah ke ${esc(c.name || cid)}">${esc(c.icon || "")} <b>${esc(c.short || cid.toUpperCase())}</b> ${c.count || 0} pos · ${fmtUsd(c.netUsd || 0)}</button>`;
     }).join(" ");
     el.classList.remove("hidden");
+    const capInfo = ov.totalWalletUsd != null
+      ? `<span>idle <b>${fmtUsd(ov.totalWalletUsd)}</b> <span class="muted">(${ov.deployedPct ?? 0}% deployed)</span></span>`
+      : "";
     el.innerHTML = `<span class="muted">🌐 <b>ALL 4 CHAINS</b></span>
       <span>posisi <b>${fmtUsd(ov.totalNetUsd)}</b> (${ov.totalPosCount || 0})</span>
       <span>fees <b class="pos">${fmtUsd(ov.totalFeesUsd)}</b></span>
       <span>PnL <b class="${cls(ov.totalPnlUsd)}">${ov.totalPnlUsd > 0 ? "+" : ""}${fmtUsd(ov.totalPnlUsd)}</b></span>
+      ${capInfo}
       <span class="spacer"></span>${pills}`;
   }).catch(() => {});
 }
@@ -1191,6 +1208,11 @@ function renderRiskRadar(pf) {
     if (p.state === "below") alerts.push(`<span class="rchip">🔴 <b>${esc(name)}</b> keluar range bawah</span>`);
     else if (p.state === "above" && (p.posCount || 1) <= 1) alerts.push(`<span class="rchip warn">🟠 <b>${esc(name)}</b> di atas range (fee stop)</span>`);
     else if (p.edgePct != null && p.edgePct <= 5) alerts.push(`<span class="rchip warn">⚡ <b>${esc(name)}</b> mepet tepi (${p.edgePct.toFixed(1)}%)</span>`);
+    if (p.poolFeeDay24h != null && p.poolFeeDay24h < 2) {
+      alerts.push(`<span class="rchip warn">📉 <b>${esc(name)}</b> pool sepi (${p.poolFeeDay24h.toFixed(1)}%/d)</span>`);
+    } else if (p.poolFeeDay1h != null && p.poolFeeDay1h < 1) {
+      alerts.push(`<span class="rchip warn">📉 <b>${esc(name)}</b> 1h sepi (${p.poolFeeDay1h.toFixed(1)}%/d)</span>`);
+    }
     for (const ev of (p.events || [])) {
       alerts.push(`<span class="rchip ${ev.kind === "close" ? "" : "warn"}">⚠ <b>${esc(name)}</b>: ${esc(ev.msg)}</span>`);
     }
@@ -1235,6 +1257,7 @@ function renderPortfolio() {
   if (!(pf.rows || []).length) $("#pfEmpty").textContent = chainId() === "solana" ? "Nggak ada posisi Meteora DLMM terbuka di wallet ini." : "Nggak ada posisi v3/v4 terbuka di wallet ini.";
   const cards = [];
   const fmtPosId = id => { const s = String(id || ""); return s.length > 14 ? short(s) : "#" + s; };
+  const rulesMap = (pf.auto && pf.auto.rules) || {};
   $("#positions tbody").innerHTML = (pf.rows || []).map(p => {
     const ev = p.events || [];
     const exit = ev.find(e => e.kind === "close"), alerts = ev.filter(e => e.kind === "alert").map(e => e.msg);
@@ -1264,9 +1287,12 @@ function renderPortfolio() {
     const apyLine = (hasD24 || hasD1)
       ? `<span class="sub" title="${esc(apyTip)}">pool 24h <b class="${apyCls}">${hasD24 ? d24.toFixed(2) + "%/d" : "--"}</b>${isFinite(apy24) ? ` <span class="muted">(${fmtApy(apy24)})</span>` : ""}${hasD1 ? ` · 1h <b class="${d1 >= 4 ? "pos" : d1 >= 1 ? "warn" : "neg"}">${d1.toFixed(2)}%/d</b>` : ""}</span>`
       : "";
+    const realLine = p.realizedDayPct != null
+      ? `<span class="sub">earned <b class="${p.realizedDayPct >= 4 ? "pos" : p.realizedDayPct >= 1 ? "warn" : "muted"}">${p.realizedDayPct.toFixed(2)}%/d</b>${p.breakevenHours != null ? ` · <span class="warn" title="Perkiraan jam fee menutup IL/loss saat ini">BE ≈ ${p.breakevenHours < 48 ? p.breakevenHours.toFixed(1) + "h" : (p.breakevenHours / 24).toFixed(1) + "d"}</span>` : ""}</span>`
+      : "";
     const dep = `${p.depositEst ? "≈" : ""}${mU(p.depositUsd)}`;
     const pnl = `<span class="big ${cls(p.pnlUsd)}">${p.pnlUsd > 0 ? "+" : ""}${mU(p.pnlUsd)}</span><span class="sub"><span class="${cls(p.pnlPct)}">${fmtPct(p.pnlPct, 2, true)}</span> · ${mAlt(p.pnlUsd)}</span>
-      <span class="sub">nilai ${mU(p.valueUsd)} · fee <span class="pos">${mU(p.feesUsd)}</span>${p.claimedUsd ? ` · claimed ${mU(p.claimedUsd)}` : ""} · deposit <span ${p.depositEst ? `title="Posisi ini tidak dibuka dari terminal: deposit dihitung dari likuiditas seolah satu sisi, jadi bisa kegedean."` : ""}>${dep}</span></span>`;
+      <span class="sub">nilai ${mU(p.valueUsd)} · fee <span class="pos">${mU(p.feesUsd)}</span>${p.claimedUsd ? ` · claimed ${mU(p.claimedUsd)}` : ""} · deposit <span ${p.depositEst ? `title="Posisi ini tidak dibuka dari terminal: deposit dihitung dari likuiditas seolah satu sisi, jadi bisa kegedean."` : ""}>${dep}</span></span>${realLine}`;
     const dis = busy ? "disabled" : "";
     const btns = `<button class="btn ${exit ? "danger" : ""}" data-act="close" data-id="${p.id}" ${dis}>${exit ? "Exit → close" : "Close"}</button>
       <button class="btn" data-act="claim" data-id="${p.id}" ${p.feesUsd > 0 && !busy ? "" : "disabled"}>Claim</button>
@@ -1274,10 +1300,12 @@ function renderPortfolio() {
       <button class="btn ${state.depthOpen[p.id] ? "on" : ""}" data-act="depth" data-id="${p.id}" title="Liquidity depth pool di sekitar posisi ini">📊 Depth</button>
       <button class="btn go" data-act="reenter" data-id="${p.id}" ${dis} title="Close + jual token ke ${esc(p.quoteSymbol)} + buka lagi range yang sama (${esc(p.quoteSymbol)} saja) di harga sekarang">Re-entry</button>${flipBtn(p, dis)}`;
     const res = busy ? `<div class="res rowres muted">⏳ ${esc(busy)}</div>` : note ? `<div class="res rowres ${note.ok ? "" : "neg"}">${note.html}</div>` : "";
-    cards.push(`<div class="lcard"><div class="lc1"><div><b class="psym">${head}</b><div class="sub">${sub}</div>${apyLine}</div>
+    const rRule = rulesMap[p.id];
+    const mobAutoLbl = rRule && rRule.status === "armed" ? "⚙ Auto rules · nyala ▾" : "⚙ Auto rules (off) ▾";
+    cards.push(`<div class="lcard"><div class="lc1"><div><b class="psym">${head}</b><div class="sub">${sub}</div>${apyLine}${realLine}</div>
       <div class="r"><div class="pnlbig ${cls(p.pnlUsd)}">${p.pnlUsd > 0 ? "+" : ""}${mU(p.pnlUsd)}</div><div class="sub"><span class="${cls(p.pnlPct)}">${fmtPct(p.pnlPct, 2, true)}</span></div></div></div>
       <div class="lc2"><span><small>nilai</small>${mU(p.valueUsd)}</span><span><small>fee</small>${mU(p.feesUsd)}</span><span><small>deposit</small>${dep}</span><span><small>mcap</small>${mU(p.mcapUsd)}</span></div>
-      ${rangeStrip(p)}${depthBox(p)}<div class="lc3">${status}</div><div class="lbtns">${btns}</div>${res}${autoCell(p)}</div>`);
+      ${rangeStrip(p)}${depthBox(p)}<div class="lc3">${status}</div><div class="lbtns">${btns}</div>${res}<details class="mob-auto"><summary>${mobAutoLbl}</summary>${autoCell(p)}</details></div>`);
     return `<tr class="${busy ? "busy" : ""}"><td><span class="sym">${head}</span><span class="sub">${sub}</span>${apyLine}</td><td class="r">${pnl}</td><td>${rangeStrip(p)}</td><td>${status}</td>
       <td>${btns}${res}${autoCell(p)}<a href="https://dexscreener.com/${({elysium:'elysium',rh:'robinhood',solana:'solana',bnb:'bsc'}[window.__lpChain]||'elysium')}/${p.pool}" target="_blank" rel="noopener">dex ↗</a></td></tr>
       ${state.depthOpen[p.id] ? `<tr class="depthrow"><td colspan="5">${depthBox(p)}</td></tr>` : ""}`;

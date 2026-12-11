@@ -941,6 +941,20 @@ def _record_bnb_open(ids: list[str], total_deposit_usd: float | None, kind: str 
     _save_bnb_meta(meta)
 
 
+def _record_bnb_claim(ids: list[str], claimed_usd: float | None) -> None:
+    clean = [str(x) for x in (ids or []) if str(x).isdigit()]
+    if not clean or not claimed_usd or float(claimed_usd) <= 0:
+        return
+    meta = _load_bnb_meta()
+    now = time.time()
+    per = float(claimed_usd) / len(clean)
+    for tid in clean:
+        entry = meta.get(tid) or {"openedAt": now}
+        entry["claimedUsd"] = round(float(entry.get("claimedUsd") or 0.0) + per, 4)
+        meta[tid] = entry
+    _save_bnb_meta(meta)
+
+
 def _enrich_bnb_portfolio(res: dict) -> dict:
     rows = res.get("rows") or []
     if not rows:
@@ -955,6 +969,7 @@ def _enrich_bnb_portfolio(res: dict) -> dict:
     for r in rows:
         pos_list = r.get("positions") or []
         dep_sum = 0.0
+        claimed_sum = 0.0
         earliest = None
         kind_override = None
         for p in pos_list:
@@ -967,16 +982,19 @@ def _enrich_bnb_portfolio(res: dict) -> dict:
                 meta[tid] = m
                 dirty = True
             dep_sum += float(m.get("depositUsd") or p.get("valueUsd") or 0.0)
+            claimed_sum += float(m.get("claimedUsd") or 0.0)
             oa = float(m.get("openedAt") or now)
             earliest = oa if earliest is None else min(earliest, oa)
             if m.get("kind") == "ask":
                 kind_override = "ask"
         val = float(r.get("valueUsd") or 0.0)
         fees = float(r.get("feesUsd") or 0.0)
+        claimed = round(claimed_sum, 2)
         dep = round(dep_sum, 2) if dep_sum > 0 else val
-        pnl = round(val + fees - dep, 2)
+        pnl = round(val + fees + claimed - dep, 2)
         pnl_pct = round((pnl / dep) * 100.0, 2) if dep > 0 else 0.0
         r["depositUsd"] = dep
+        r["claimedUsd"] = claimed
         r["pnlUsd"] = pnl
         r["pnlPct"] = pnl_pct
         r["heldHours"] = round(max(0.0, (now - (earliest or now)) / 3600.0), 2)
@@ -1329,6 +1347,10 @@ def execute_bnb(action: str, body: dict, wallet: str, cfg: dict, on_step=None) -
         res = _run_bnb_node(args + extra, timeout=600, on_step=on_step)
         if action == "reenter":
             return _track_v4(res, kind="ladder")
+        if action == "claim" and res.get("ok") and not res.get("dryRun"):
+            c_usd = res.get("claimedUsd") if res.get("claimedUsd") is not None else body.get("feesUsd")
+            if c_usd:
+                _record_bnb_claim(ids, float(c_usd))
         return res
 
     if action == "flip":
@@ -1576,6 +1598,20 @@ def enrich_portfolio_apy(chain_id: str, pf: dict, cached_pools: dict | None = No
         p["poolApy24h"] = round(float(d24h) * 365.0, 1) if d24h is not None else None
         p["poolVol24h"] = round(float(v24), 2) if v24 is not None else None
         p["poolTvlUsd"] = round(float(tvl), 2) if tvl is not None else None
+        # Realized position fee yield (earned/day) + IL breakeven hours across all 4 chains
+        tot_fees = float(p.get("feesUsd") or 0.0) + float(p.get("claimedUsd") or 0.0)
+        dep = float(p.get("depositUsd") or p.get("valueUsd") or 0.0)
+        hrs = float(p.get("heldHours") or 0.0)
+        pnl_usd = float(p.get("pnlUsd") or 0.0)
+        if dep > 0 and hrs >= 0.08 and tot_fees > 0:
+            fph = tot_fees / hrs
+            p["feePerHourUsd"] = round(fph, 4)
+            p["realizedDayPct"] = round((tot_fees / dep) * (24.0 / hrs) * 100.0, 2)
+            p["breakevenHours"] = round(abs(pnl_usd) / fph, 1) if pnl_usd < -0.01 and fph > 0 else None
+        else:
+            p["feePerHourUsd"] = None
+            p["realizedDayPct"] = None
+            p["breakevenHours"] = None
     return pf
 
 

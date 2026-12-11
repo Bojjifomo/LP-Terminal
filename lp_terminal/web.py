@@ -316,7 +316,7 @@ def get_overview(force: bool = False) -> dict:
     """Multi-chain ALL overview: aggregates live positions, fees, PnL, and wallet balances across all 3 chains."""
     init_runtime()
     by_chain = {}
-    tot_net = tot_fees = tot_pnl = tot_dep = 0.0
+    tot_net = tot_fees = tot_pnl = tot_dep = tot_wallet = 0.0
     tot_pos = 0
 
     def _one(cid: str):
@@ -324,6 +324,10 @@ def get_overview(force: bool = False) -> dict:
             pf = get_portfolio(cid, "", force=force)
             b = pf.get("balances") or {}
             net_val = pf.get("valueUsd") if pf.get("valueUsd") is not None else pf.get("netUsd")
+            w_usd = pf.get("walletUsd")
+            if w_usd is None and b:
+                nat_px = float(pf.get("solUsd") or pf.get("bnbUsd") or pf.get("ethUsd") or 0)
+                w_usd = float(b.get("usdc") or 0) + (float(b.get("hype") or 0) + float(b.get("whype") or 0)) * nat_px
             return cid, {
                 "name": chains.CHAINS[cid]["name"], "short": chains.CHAINS[cid]["short"],
                 "icon": chains.CHAINS[cid]["icon"], "wallet": ADAPTERS[cid].wallet_from_env(),
@@ -332,12 +336,13 @@ def get_overview(force: bool = False) -> dict:
                 "feesUsd": round(float(pf.get("feesUsd") or 0), 2),
                 "pnlUsd": round(float(pf.get("pnlUsd") or 0), 2),
                 "depositUsd": round(float(pf.get("depositUsd") or 0), 2),
+                "walletUsd": round(float(w_usd or 0), 2),
                 "quote": b.get("usdc"), "quoteSymbol": b.get("quoteSymbol") or chains.CHAINS[cid]["defaultQuote"],
                 "native": b.get("hype"), "nativeSymbol": b.get("nativeSymbol") or chains.CHAINS[cid]["nativeSymbol"],
             }
         except Exception as exc:
             return cid, {"name": chains.CHAINS[cid]["name"], "short": chains.CHAINS[cid]["short"],
-                         "count": 0, "netUsd": 0, "feesUsd": 0, "pnlUsd": 0, "depositUsd": 0, "error": str(exc)[:120]}
+                         "count": 0, "netUsd": 0, "feesUsd": 0, "pnlUsd": 0, "depositUsd": 0, "walletUsd": 0, "error": str(exc)[:120]}
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(chains.CHAIN_ORDER)) as ex:
         for cid, info in ex.map(_one, chains.CHAIN_ORDER):
@@ -346,14 +351,18 @@ def get_overview(force: bool = False) -> dict:
             tot_fees += float(info.get("feesUsd") or 0)
             tot_pnl += float(info.get("pnlUsd") or 0)
             tot_dep += float(info.get("depositUsd") or 0)
+            tot_wallet += float(info.get("walletUsd") or 0)
             tot_pos += int(info.get("count") or 0)
 
+    tot_cap = tot_net + tot_wallet
     return {
         "t": time.time(),
         "totalNetUsd": round(tot_net, 2),
         "totalFeesUsd": round(tot_fees, 2),
         "totalPnlUsd": round(tot_pnl, 2),
         "totalDepositUsd": round(tot_dep, 2),
+        "totalWalletUsd": round(tot_wallet, 2),
+        "deployedPct": round(tot_net / tot_cap * 100, 1) if tot_cap > 0 else 0.0,
         "totalPnlPct": round(tot_pnl / tot_dep * 100, 2) if tot_dep else None,
         "totalPosCount": tot_pos,
         "byChain": by_chain,
