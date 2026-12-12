@@ -91,6 +91,8 @@ const mU = usd => {
   if (!isFinite(n)) return "--";
   return state.unit === "eth" && ethUsd() ? fmtEth(n / ethUsd()) : fmtUsd(n);
 };
+// On BNB Chain, market cap and open-position sizing are always read in USD ($), never divided by BNB price.
+const mcapFmt = usd => chainId() === "bnb" ? fmtUsd(usd) : mU(usd);
 const mAlt = usd => {
   const n = toNum(usd);
   return !isFinite(n) || !ethUsd() ? "" : state.unit === "eth" ? fmtUsd(n) : fmtEth(n / ethUsd());
@@ -373,12 +375,12 @@ function renderPools() {
       + (r.clone ? `<span class="rank clone" title="Kloningan: ${r.clone.others} token lain pakai simbol ini${r.clone.original ? ", yang paling tua " + esc(r.clone.original) : ""}">🧬</span>` : "");
     const star = `<button class="star ${watched(r.pool) ? "on" : ""}" data-star="${r.pool}" title="watchlist">${watched(r.pool) ? "★" : "☆"}</button>`;
     const sub = `${r.lpFeePct}%${r.dynamicFee ? " dyn" : ""} · ${age(r.ageHours)} · <span class="${cls(r.chg["24h"])}">${fmtPct(r.chg["24h"], 0, true)} 24h</span>${r.traders1h ? " · " + r.traders1h + " trader" : ""}${r.feeApr ? " · APR " + fmtPct(r.feeApr, 0) : ""}`;
-    const zapAmt = u => (chainId() === "solana" && ethUsd()) ? fmtEth(u / ethUsd()) : mU(u);
+    const zapAmt = u => (chainId() === "solana" && ethUsd()) ? fmtEth(u / ethUsd()) : chainId() === "bnb" ? fmtUsd(u) : mU(u);
     const zap = `<div class="zap"><button data-zap="${size / 2}">⚡${zapAmt(size / 2)}</button><button data-zap="${size}">⚡${zapAmt(size)}</button><button class="edit" data-zap="ask">✏️</button></div>`;
     cards.push(`<div class="pcard ${r.pool === state.sel ? "sel" : ""}" data-pool="${r.pool}">
       <div class="pc1">${star}${icon}<b class="psym">${esc(r.symbol)}</b>${qchip(r)}${rank}<span class="spacer"></span><span class="badge ${v.level}">${v.level}</span></div>
       <div class="pc2"><span class="col-tvl"><small>TVL</small>${mU(r.tvlUsd)}</span><span class="col-fees"><small>fee ${w}</small><b class="pos">${fmtPct(r.feePctDay[w], 1)}</b>/hr</span>
-        <span class="col-fee1h"><small>1 jam</small>${fmtPct(fee1hPct, 2)}</span><span class="col-mcap"><small>mcap</small>${mU(r.mcapUsd)}</span></div>
+        <span class="col-fee1h"><small>1 jam</small>${fmtPct(fee1hPct, 2)}</span><span class="col-mcap"><small>mcap</small>${mcapFmt(r.mcapUsd)}</span></div>
       <div class="pc3">${sub}</div>
       ${reasons ? `<div class="pc3 muted">${esc(reasons)}</div>` : ""}${zap}</div>`);
     return `<tr data-pool="${r.pool}" class="${r.pool === state.sel ? "sel" : ""}">
@@ -386,7 +388,7 @@ function renderPools() {
       <td class="r col-tvl"><span class="big">${mU(r.tvlUsd)}</span><span class="sub">vol ${mU(r.vol[w])}</span></td>
       <td class="r col-fees"><span class="big pos">${mU(r.fees[w])}</span><span class="sub">${fmtPct(r.feePctDay[w], 2)}/hari</span></td>
       <td class="r col-fee1h"><span class="big pos">${fmtPct(fee1hPct, 2)}</span><span class="sub">${mU(r.fees["1h"])} · ${r.swaps["1h"] ?? "--"} swap</span></td>
-      <td class="r col-mcap"><span class="big">${mU(r.mcapUsd)}</span><span class="sub">${spark(r)} <span class="${cls(r.chg["24h"])}">${fmtPct(r.chg["24h"], 0, true)}</span></span></td>
+      <td class="r col-mcap"><span class="big">${mcapFmt(r.mcapUsd)}</span><span class="sub">${spark(r)} <span class="${cls(r.chg["24h"])}">${fmtPct(r.chg["24h"], 0, true)}</span></span></td>
       <td class="col-score"><span class="badge ${v.level}">● ${v.level} ${v.score > 0 ? "+" : ""}${v.score}</span><span class="reasons">${esc(reasons)}</span></td>
       <td>${zap}</td></tr>`;
   }).join("");
@@ -406,6 +408,7 @@ function renderDetail(r, keepChart) {
   const old = keepChart ? $("#detail .chart") : null;
   const pg = pingOf(r.pool);
   const tx = r.txns && r.txns.h1 ? `${r.txns.h1.buys} buy / ${r.txns.h1.sells} sell (1 jam)` : "";
+  const detZap = u => (chainId() === "solana" && ethUsd()) ? fmtEth(u / ethUsd()) : chainId() === "bnb" ? fmtUsd(u) : mU(u);
   $("#detail").innerHTML = `
     <div class="sheetbar"><button class="btn" data-closesheet>✕ Tutup</button><span class="spacer"></span><b>${esc(r.symbol)}</b></div>
     <div class="dh"><button class="star ${watched(r.pool) ? "on" : ""}" data-star="${r.pool}" title="watchlist">${watched(r.pool) ? "★" : "☆"}</button>
@@ -416,8 +419,8 @@ function renderDetail(r, keepChart) {
       <a href="https://dexscreener.com/${({elysium:'elysium',rh:'robinhood',solana:'solana',bnb:'bsc'}[window.__lpChain]||'elysium')}/${r.pool}" target="_blank" rel="noopener">dex ↗</a>
       <a href="${EXPLORER}/token/${r.token}" target="_blank" rel="noopener">explorer ↗</a></div>
     <div class="stats">
-      <div><label class="muted">harga</label><b>${mU(r.priceUsd)}</b><span class="${cls(r.chg["1h"])}">${fmtPct(r.chg["1h"], 1, true)} 1j</span></div>
-      <div><label class="muted">mcap</label><b>${mU(r.mcapUsd)}</b><span class="${cls(r.chg["24h"])}">${fmtPct(r.chg["24h"], 0, true)} 24j</span></div>
+      <div><label class="muted">harga</label><b>${mcapFmt(r.priceUsd)}</b><span class="${cls(r.chg["1h"])}">${fmtPct(r.chg["1h"], 1, true)} 1j</span></div>
+      <div><label class="muted">mcap</label><b>${mcapFmt(r.mcapUsd)}</b><span class="${cls(r.chg["24h"])}">${fmtPct(r.chg["24h"], 0, true)} 24j</span></div>
       <div><label class="muted">TVL</label><b>${mU(r.tvlUsd)}</b><span class="muted">umur ${age(r.ageHours)}</span></div>
       <div><label class="muted">fee / hari (1j)</label><b class="pos">${fmtPct(r.feePctDay["1h"], 2)}</b><span class="muted">APR ${fmtPct(r.feeApr, 0)} · 24j ${fmtPct(r.feePctDay["24h"], 2)}</span></div>
     </div>
@@ -426,8 +429,8 @@ function renderDetail(r, keepChart) {
     <div class="pinfo">Fee ${mU(r.fees["5m"])} / 5m · ${mU(r.fees["1h"])} / jam · ${mU(r.fees["24h"])} / 24j · ${r.swaps["1h"] ?? "--"} swap 1 jam · ${r.traders1h || 0} trader${tx ? " · " + tx : ""}${r.hookName ? " · hook " + esc(r.hookName) : (r.hooks && r.hooks !== "0x0000000000000000000000000000000000000000" ? " · hook " + short(r.hooks) : "")}${r.sizeVsTvlPct != null ? ` · size ${r.sizeVsTvlPct}% dari TVL` : ""}</div>
     ${pg ? `<div class="pinfo">📡 <b>PING #${pg.rank}</b></div>` : ""}
     <div class="zapbig">
-      <button data-zap="${size / 2}">⚡ ${(chainId() === "solana" && ethUsd()) ? fmtEth(size / 2 / ethUsd()) : mU(size / 2)} · ${ladderLabel()}</button>
-      <button data-zap="${size}">⚡ ${(chainId() === "solana" && ethUsd()) ? fmtEth(size / ethUsd()) : mU(size)} · ${ladderLabel()}</button>
+      <button data-zap="${size / 2}">⚡ ${detZap(size / 2)} · ${ladderLabel()}</button>
+      <button data-zap="${size}">⚡ ${detZap(size)} · ${ladderLabel()}</button>
       <button class="edit" data-zap="ask">✏️ custom</button>
       ${(r.hooks && r.hooks !== "0x0000000000000000000000000000000000000000") || r.dynamicFee ? "" : `<button class="edit" data-tightopen="${r.pool}" title="Range sempit dua sisi di sekitar harga sekarang: sebagian quote ditukar ke token saat buka">🎯 tight</button>`}
     </div>
@@ -535,10 +538,10 @@ async function quoteFunds(r) {
   const isStable = ["USDC", "USDT", "USDG"].includes(r.quoteSymbol);
   let have;
   if (isStable) have = b.usdc;
-  else if (r.quoteSymbol === "WHYPE") have = (b.whype || 0) + Math.max(0, (b.hype || 0) - gas);   // v3 WHYPE pools take native HYPE too
+  else if (r.quoteSymbol === "WHYPE" || r.quoteSymbol === "WBNB") have = (b.whype || 0) + Math.max(0, (b.hype || 0) - gas);   // v3 WHYPE/WBNB pools take native gas token too
   else have = Math.max(0, (b.hype || 0) - gas);
   const px = isStable ? 1 : (r.quoteUsd || ethUsd());
-  return have == null ? null : { have, sym: r.quoteSymbol === "WHYPE" ? "HYPE/WHYPE" : r.quoteSymbol, usd: px ? have * px : null, px };
+  return have == null ? null : { have, sym: r.quoteSymbol === "WHYPE" ? "HYPE/WHYPE" : r.quoteSymbol === "WBNB" ? "BNB/WBNB" : r.quoteSymbol, usd: px ? have * px : null, px };
 }
 const fundsLine = (f, sz) => {
   if (!f) return "";
@@ -620,11 +623,12 @@ function openZap(r, size) {
     if (!p.ok) { $("#zLadder").innerHTML = `<span class="neg">${esc(p.error || "plan gagal")}</span>`; cur.plan = null; return; }
     const pl = p.plan, mx = Math.max(...pl.slices.map(s => s.amount));
     const unit = pl.quoteSymbol || r.quoteSymbol || "quote";
+    const isBnb = chainId() === "bnb";
     cur.plan = pl;
-    $("#zLadder").innerHTML = `<div class="muted">${pl.slices.length} slice · harga → −${pl.realEnd.toFixed(1)}% · total ${pl.total.toPrecision(6)} ${unit} · isi 1:2:…:${pl.slices.length}</div>
-      <table class="ladder"><tr><th>#</th><th>range (di bawah harga)</th><th class="r">${unit}</th><th></th></tr>
+    $("#zLadder").innerHTML = `<div class="muted">${pl.slices.length} slice · harga → −${pl.realEnd.toFixed(1)}% · total ${isBnb ? `${fmtUsd(cur.sz)} (${pl.total.toPrecision(6)} ${unit})` : `${pl.total.toPrecision(6)} ${unit}`} · isi 1:2:…:${pl.slices.length}</div>
+      <table class="ladder"><tr><th>#</th><th>range (di bawah harga)</th><th class="r">${isBnb ? "$ USD" : unit}</th><th></th></tr>
       ${pl.slices.map((s, i) => `<tr><td>${i + 1}</td><td>−${s.nearPct.toFixed(1)}% → −${s.farPct.toFixed(1)}%</td>
-        <td class="r">${s.amount.toPrecision(5)}</td><td><span class="lbar" style="width:${Math.round(s.amount / mx * 120)}px"></span></td></tr>`).join("")}</table>
+        <td class="r">${isBnb && s.usd != null ? fmtUsd(s.usd) : s.amount.toPrecision(5)}</td><td><span class="lbar" style="width:${Math.round(s.amount / mx * 120)}px"></span></td></tr>`).join("")}</table>
       <div class="muted">Range nempel ke grid tick pool (spacing ${pl.tickSpacing || r.tickSpacing || "?"}), jadi angkanya sedikit beda dari yang diminta.</div>`;
   }
   draw();
@@ -1163,9 +1167,9 @@ function rangeStrip(p) {
   const rp = p.rangePct;
   const pos = rp == null ? null : Math.max(-3, Math.min(103, rp));
   const mk = p.state === "in" ? "in" : p.state === "below" ? "below" : "out";
-  return `<div class="strip"><span>${mU(p.capLo)}</span><div class="rbar"><div class="fill" style="left:0;right:0"></div>${p.posCount > 1 ? `<div class="third"></div>` : ""}${pos != null ? `<div class="mk ${mk}" style="left:${pos}%"></div>` : ""}</div><span>${mU(p.capHi)}</span>
+  return `<div class="strip"><span>${mcapFmt(p.capLo)}</span><div class="rbar"><div class="fill" style="left:0;right:0"></div>${p.posCount > 1 ? `<div class="third"></div>` : ""}${pos != null ? `<div class="mk ${mk}" style="left:${pos}%"></div>` : ""}</div><span>${mcapFmt(p.capHi)}</span>
     <b class="${p.state === "in" ? "pos" : p.state === "below" ? "neg" : "warn"}">${rp == null ? "--" : Math.round(Math.max(-999, Math.min(999, rp))) + "%"}</b></div>
-    <span class="sub">${esc(stateWord(p))} · mcap sekarang ${mU(p.mcapUsd)}</span>`;
+    <span class="sub">${esc(stateWord(p))} · mcap sekarang ${mcapFmt(p.mcapUsd)}</span>`;
 }
 function kindChip(p) {
   if (p.kind === "ask") return `<span class="kchip ask" title="Hasil flip: token-only di atas harga">ask${p.posCount > 1 ? " " + p.posCount : ""}${p.rebalances ? " · ↻" + p.rebalances : ""}</span>`;
@@ -1304,7 +1308,7 @@ function renderPortfolio() {
     const mobAutoLbl = rRule && rRule.status === "armed" ? "⚙ Auto rules · nyala ▾" : "⚙ Auto rules (off) ▾";
     cards.push(`<div class="lcard"><div class="lc1"><div><b class="psym">${head}</b><div class="sub">${sub}</div>${apyLine}${realLine}</div>
       <div class="r"><div class="pnlbig ${cls(p.pnlUsd)}">${p.pnlUsd > 0 ? "+" : ""}${mU(p.pnlUsd)}</div><div class="sub"><span class="${cls(p.pnlPct)}">${fmtPct(p.pnlPct, 2, true)}</span></div></div></div>
-      <div class="lc2"><span><small>nilai</small>${mU(p.valueUsd)}</span><span><small>fee</small>${mU(p.feesUsd)}</span><span><small>deposit</small>${dep}</span><span><small>mcap</small>${mU(p.mcapUsd)}</span></div>
+      <div class="lc2"><span><small>nilai</small>${mU(p.valueUsd)}</span><span><small>fee</small>${mU(p.feesUsd)}</span><span><small>deposit</small>${dep}</span><span><small>mcap</small>${mcapFmt(p.mcapUsd)}</span></div>
       ${rangeStrip(p)}${depthBox(p)}<div class="lc3">${status}</div><div class="lbtns">${btns}</div>${res}<details class="mob-auto"><summary>${mobAutoLbl}</summary>${autoCell(p)}</details></div>`);
     return `<tr class="${busy ? "busy" : ""}"><td><span class="sym">${head}</span><span class="sub">${sub}</span>${apyLine}</td><td class="r">${pnl}</td><td>${rangeStrip(p)}</td><td>${status}</td>
       <td>${btns}${res}${autoCell(p)}<a href="https://dexscreener.com/${({elysium:'elysium',rh:'robinhood',solana:'solana',bnb:'bsc'}[window.__lpChain]||'elysium')}/${p.pool}" target="_blank" rel="noopener">dex ↗</a></td></tr>

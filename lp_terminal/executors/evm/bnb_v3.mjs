@@ -568,6 +568,9 @@ async function cmdPortfolio(owner, provider, knownV4Ids = []) {
     g.edgePct = g.state === "in" && priceUsd > 0
       ? Number((Math.min(Math.abs(priceUsd - priceLo) / priceUsd, Math.abs(priceHi - priceUsd) / priceUsd) * 100).toFixed(2))
       : null;
+    g.abovePct = g.state === "above" && priceHi > 0
+      ? Number((((priceUsd - priceHi) / priceHi) * 100).toFixed(2))
+      : null;
     g.mcapUsd = sup > 0 ? Number((sup * priceUsd).toFixed(2)) : null;
     g.capLo = sup > 0 ? Number((sup * priceLo).toFixed(2)) : null;
     g.capHi = sup > 0 ? Number((sup * priceHi).toFixed(2)) : null;

@@ -424,6 +424,35 @@ def run_trade_action(chain_id: str, action: str, params: dict) -> dict:
         return err
 
 
+def _resolve_auto_wallet(chain_id: str) -> tuple[str, bool]:
+    """Resolve (wallet, key_ready) for auto loops across all 4 chains, including DLMM_PRIVATE_KEY and key-derived addresses."""
+    ad = ADAPTERS[chain_id]
+    w = ad.wallet_from_env()
+    has_key = ad.key_configured()
+    if chain_id == "solana":
+        has_key = has_key or bool((os.environ.get("DLMM_PRIVATE_KEY") or os.environ.get("DLMM_KEYPAIR") or "").strip())
+    if has_key and not w:
+        try:
+            if chain_id == "solana":
+                import dlmm_terminal.node as d_node
+                tw = d_node.trade_wallet()
+                w = str(tw.get("pubkey") or "").strip() if tw.get("ok") else ""
+            elif chain_id == "elysium":
+                import elysium_terminal.node as e_node
+                tw = e_node.trade_wallet()
+                w = str(tw.get("address") or "").strip() if tw.get("ok") else ""
+            elif chain_id == "rh":
+                import rh_terminal.node as r_node
+                tw = r_node.trade_wallet()
+                w = str(tw.get("address") or "").strip() if tw.get("ok") else ""
+            elif chain_id == "bnb":
+                tw = engines._run_bnb_node(["--action", "wallet"], timeout=20)
+                w = str(tw.get("address") or "").strip() if tw.get("ok") else ""
+        except Exception:
+            pass
+    return w, has_key
+
+
 def _chain_auto_loop(chain_id: str) -> None:
     store = STORES[chain_id]
     store.recover(time.time())
@@ -433,8 +462,8 @@ def _chain_auto_loop(chain_id: str) -> None:
         time.sleep(wait_s)
         try:
             ad = ADAPTERS[chain_id]
-            w = ad.wallet_from_env()
-            if not w or not ad.key_configured():
+            w, has_key = _resolve_auto_wallet(chain_id)
+            if not w or not has_key:
                 continue
             tkey = f"auto:{chain_id}"
             feed.task_start(tkey, chain_id, "auto", f"[{ad.meta['short']}] Cek auto rules", detail="Evaluasi TP/SL/Trail/Claim…")
