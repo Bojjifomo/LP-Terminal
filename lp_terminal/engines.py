@@ -153,6 +153,13 @@ def normalize_rh_portfolio(pf: dict) -> dict:
                 if row.get("pnlPct") is not None and row["pnlPct"] <= -10:
                     evs.append({"kind": "alert", "rule": "pnl", "msg": f"PnL {row['pnlPct']:+.1f}% ≤ -10%"})
                 row["events"] = evs
+        if row.get("abovePct") is None and row.get("state") == "above":
+            px = row.get("priceUsd") if row.get("priceUsd") is not None else row.get("price")
+            rmax = row.get("rangeMax")
+            if px is not None and rmax is not None and float(rmax) > 0:
+                row["abovePct"] = round((float(px) - float(rmax)) / float(rmax) * 100.0, 2)
+            elif row.get("mcapUsd") is not None and row.get("capHi") is not None and float(row["capHi"]) > 0:
+                row["abovePct"] = round((float(row["mcapUsd"]) - float(row["capHi"])) / float(row["capHi"]) * 100.0, 2)
         rows.append(row)
 
     if flips_dirty:
@@ -296,7 +303,7 @@ def execute_elysium(action: str, body: dict, wallet: str, cfg: dict, store, on_s
         if row is None:
             return {"ok": False, "error": "posisi tidak ketemu (refresh portfolio dulu)"}
         res = eng.do_reentry(row, w, cfg, auto_=auto_)
-        if res.get("newId"):
+        if res.get("newId") and not auto_:
             store.move(row["id"], res["newId"], {"lastFire": time.time()})
         return res
 
@@ -308,7 +315,7 @@ def execute_elysium(action: str, body: dict, wallet: str, cfg: dict, store, on_s
         if row.get("hooked") or row.get("dynamicFee"):
             return {"ok": False, "error": "pool ber-hook / fee dinamis: flip tidak didukung"}
         res = eng.do_flip(row, w, to, auto_=auto_)
-        if res.get("newId"):
+        if res.get("newId") and not auto_:
             store.move(row["id"], res["newId"], {"lastFire": time.time(), "flipReady": None, "flipNotified": None})
         return res
 
@@ -417,6 +424,9 @@ def execute_rh(action: str, body: dict, wallet: str, cfg: dict, on_step=None) ->
             on_step(f"Menjalankan reenter.mjs ({action}, {len(ids)} NFT)…")
         res = r_node.run("reenter.mjs", args + extra, timeout=900, on_step=on_step)
         res["practice"] = prac
+        if action == "reenter" and res.get("ok") and not res.get("dryRun"):
+            pool_id = str(body.get("pool") or (row or {}).get("pool") or "")
+            res.setdefault("newId", str(body.get("id") or (f"rh-{pool_id[:10]}" if pool_id else "")))
         return res
 
     if action == "flip":
@@ -425,12 +435,15 @@ def execute_rh(action: str, body: dict, wallet: str, cfg: dict, on_step=None) ->
         if not ids:
             return {"ok": False, "error": "posisi RH tidak ketemu (refresh portfolio dulu)"}
         to = str(body.get("to") or ("bid" if (row or {}).get("kind") == "ask" else "ask"))
-        res = r_node.run("reenter.mjs", ["--ids", ",".join(ids), "--flip", to] + extra, timeout=900)
+        res = r_node.run("reenter.mjs", ["--ids", ",".join(ids), "--flip", to] + extra, timeout=900, on_step=on_step)
         res["practice"] = prac
-        if res.get("ok") and not res.get("dryRun") and res.get("positions"):
-            dep_usd = (row or {}).get("valueUsd")
-            kind = "ask" if to == "ask" else "ladder"
-            record_rh_flip([str(x) for x in res["positions"]], kind, dep_usd)
+        if res.get("ok") and not res.get("dryRun"):
+            if res.get("positions"):
+                dep_usd = (row or {}).get("valueUsd")
+                kind = "ask" if to == "ask" else "ladder"
+                record_rh_flip([str(x) for x in res["positions"]], kind, dep_usd)
+            pool_id = str(body.get("pool") or (row or {}).get("pool") or "")
+            res.setdefault("newId", str(body.get("id") or (f"rh-{pool_id[:10]}" if pool_id else "")))
         return res
 
     if action == "cleanup":
@@ -672,6 +685,7 @@ def solana_portfolio(wallet: str, cfg: dict, balances_fn=None) -> dict | None:
         g["rangePct"] = round(((px - r_min) / (r_max - r_min)) * 100.0, 2) if (px is not None and r_min is not None and r_max is not None and r_max > r_min) else None
         g["widthPct"] = round(((r_max - r_min) / r_min) * 100.0, 2) if (r_min and r_max and r_min > 0) else None
         g["edgePct"] = round(min(abs(px - r_min) / px, abs(r_max - px) / px) * 100.0, 2) if (g["state"] == "in" and px and r_min is not None and r_max is not None and px > 0) else None
+        g["abovePct"] = round(((px - r_max) / r_max) * 100.0, 2) if (g["state"] == "above" and px and r_max and r_max > 0) else None
         mcap = g.get("mcapUsd")
         g["capLo"] = round(mcap * (r_min / px), 2) if (mcap and px and r_min and px > 0) else None
         g["capHi"] = round(mcap * (r_max / px), 2) if (mcap and px and r_max and px > 0) else None
@@ -793,14 +807,22 @@ def execute_solana(action: str, body: dict, wallet: str, cfg: dict, on_step=None
                      "--top", str(float(body.get("top") or 0)), "--strategy", str(body.get("strategy") or "spot")]
         if on_step:
             on_step(f"Menjalankan reenter.mjs ({action} · {len(pos_ids)} posisi)…")
-        return d_node.run("reenter.mjs", args, timeout=1500, on_step=on_step)
+        res = d_node.run("reenter.mjs", args, timeout=1500, on_step=on_step)
+        if action == "reenter" and res.get("ok") and not res.get("dryRun"):
+            res.setdefault("newId", str(body.get("id") or f"sol-{pool[:10]}"))
+        return res
 
     if action == "flip":
         pool, pos_ids = _resolve_positions()
         if not pool or not pos_ids:
             return {"ok": False, "error": "posisi Solana tidak ketemu (refresh portfolio dulu)"}
         to = str(body.get("to") or "ask")
-        return d_node.run("flip_bidask.mjs", ["--pool", pool, "--positions", ",".join(pos_ids), "--to", to], timeout=900)
+        if on_step:
+            on_step(f"Menjalankan flip_bidask.mjs (→ {to} · {len(pos_ids)} posisi)…")
+        res = d_node.run("flip_bidask.mjs", ["--pool", pool, "--positions", ",".join(pos_ids), "--to", to], timeout=900, on_step=on_step)
+        if res.get("ok") and not res.get("dryRun"):
+            res.setdefault("newId", str(body.get("id") or f"sol-{pool[:10]}"))
+        return res
 
     if action == "swap":
         mint = str(body.get("mint") or body.get("token") or "").strip()
@@ -1371,7 +1393,10 @@ def execute_bnb(action: str, body: dict, wallet: str, cfg: dict, on_step=None) -
     def _track_v4(res: dict, dep_usd: float | None = None, kind: str | None = None) -> dict:
         if res.get("ok") and not res.get("dryRun") and res.get("positions"):
             pos_ids = [str(x) for x in res["positions"]]
-            if res.get("dex") == "Uniswap v4" and owner:
+            dex_name = str(res.get("dex") or "")
+            dex_key = "uni-v4" if dex_name == "Uniswap v4" else ("uni-v3" if dex_name == "Uniswap v3" else "pcs-v3")
+            res.setdefault("newId", f"bnb-{dex_key}-{pos_ids[0]}")
+            if dex_name == "Uniswap v4" and owner:
                 _save_bnb_v4_ids(owner, pos_ids, replace=False)
             d_val = res.get("depositUsd") if res.get("depositUsd") is not None else dep_usd
             _record_bnb_open(pos_ids, float(d_val) if d_val else None, kind=kind)

@@ -294,7 +294,15 @@ def decide(rule: dict, row: dict, g: dict, now: float) -> dict:
     if want == "reentry" and side == "above":
         # as in DLMM Flip Terminal: only once the price holds a few % over the range's top, and not right
         # after a pump (the entry check of the pool now). The hold timer starts at the threshold.
-        over, need = row.get("abovePct"), float(g.get("reentryAbovePct") or 0)
+        over = row.get("abovePct")
+        if over is None:
+            px = row.get("priceUsd") if row.get("priceUsd") is not None else row.get("price")
+            rmax = row.get("rangeMax")
+            if px is not None and rmax is not None and float(rmax) > 0:
+                over = (float(px) - float(rmax)) / float(rmax) * 100.0
+            elif row.get("mcapUsd") is not None and row.get("capHi") is not None and float(row["capHi"]) > 0:
+                over = (float(row["mcapUsd"]) - float(row["capHi"])) / float(row["capHi"]) * 100.0
+        need = float(g.get("reentryAbovePct") or 0)
         if over is not None and over < need:
             patch["outSince"] = None
             return out("none", f"harga {over:+.1f}% di atas range · re-entry di +{need:g}%")
@@ -420,6 +428,8 @@ class Store:
         with self._lock:
             d = self._read()
             rule = d["rules"].pop(old, None)
+            if rule is None:
+                rule = d["rules"].get(new)
             if rule is None:
                 return
             rule.update({k: v for k, v in patch.items() if v is not None})
