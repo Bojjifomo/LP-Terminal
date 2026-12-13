@@ -445,6 +445,56 @@ class TestWebServer(unittest.TestCase):
         self.assertEqual(w, "4rEqgTestWallet")
         self.assertTrue(has_key)
 
+    def test_solana_cleanup_and_async_trade_jobs(self):
+        import time
+        from unittest.mock import patch
+        from lp_terminal import engines, web
+
+        # 1) Solana cleanup.mjs emits `mint` without `token`; normalizer must expose `token`
+        raw = {
+            "ok": True,
+            "mode": "send",
+            "tokens": [
+                {"mint": "So11111111111111111111111111111111111111112", "amount": 0.1, "status": "sold via jupiter", "cls": "sold"},
+                {"mint": "PunchMint1111111111111111111111111111111111", "amount": 500, "status": "dust (< 0.005 SOL): left", "cls": "dust"},
+            ],
+            "closed": 2,
+            "rentSol": 0.00408,
+        }
+        norm = engines._normalize_cleanup_result(raw)
+        self.assertEqual(len(norm["tokens"]), 2)
+        self.assertEqual(norm["tokens"][0]["token"], "So11111111111111111111111111111111111111112")
+        self.assertEqual(norm["tokens"][1]["token"], "PunchMint1111111111111111111111111111111111")
+        self.assertEqual(norm["closed"], 2)
+
+        # 2) Async trade job returns pending immediately, then resolves to final result
+        def _slow_trade(cid, action, params):
+            time.sleep(0.05)
+            return {"ok": True, "chain": cid, "action": action, "tokens": norm["tokens"]}
+
+        with patch.object(web, "run_trade_action", side_effect=_slow_trade):
+            started = web.start_trade_job("solana", "cleanup", {"async": True})
+            self.assertTrue(started["ok"])
+            self.assertTrue(started["pending"])
+            jid = started["jobId"]
+            self.assertTrue(bool(jid))
+
+            res = None
+            for _ in range(40):
+                st = web.get_trade_job(jid)
+                if not st.get("pending"):
+                    res = st
+                    break
+                time.sleep(0.02)
+            self.assertIsNotNone(res)
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["action"], "cleanup")
+            self.assertEqual(len(res["tokens"]), 2)
+
+        # 3) Unknown jobId returns clean error
+        miss = web.get_trade_job("nonexistent-job")
+        self.assertFalse(miss["ok"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -838,9 +838,30 @@ def execute_solana(action: str, body: dict, wallet: str, cfg: dict, on_step=None
     if action == "cleanup":
         if on_step:
             on_step("Menjalankan cleanup.mjs (jual sisa token → SOL)…")
-        return d_node.run("cleanup.mjs", ["--maxloss", str(float(body.get("maxloss") or cfg["trade"]["maxLossPct"]))], timeout=600, on_step=on_step)
+        res = d_node.run("cleanup.mjs", ["--maxloss", str(float(body.get("maxloss") or cfg["trade"]["maxLossPct"]))], timeout=600, on_step=on_step)
+        return _normalize_cleanup_result(res)
 
     return {"ok": False, "error": f"aksi Solana '{action}' belum didukung"}
+
+
+def _normalize_cleanup_result(res: dict) -> dict:
+    """Ensure cleanup token entries always expose a string `token` field (Solana cleanup.mjs emits `mint`)."""
+    if not isinstance(res, dict):
+        return {"ok": False, "error": "invalid cleanup response"}
+    raw_tokens = res.get("tokens")
+    if isinstance(raw_tokens, list):
+        norm = []
+        for t in raw_tokens:
+            if not isinstance(t, dict):
+                continue
+            item = dict(t)
+            tok = str(item.get("token") or item.get("mint") or "").strip()
+            item["token"] = tok
+            if tok and not item.get("mint"):
+                item["mint"] = tok
+            norm.append(item)
+        res = {**res, "tokens": norm}
+    return res
 
 
 def swap_tokens_for(chain_id: str, wallet: str) -> list[dict] | None:

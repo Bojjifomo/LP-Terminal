@@ -19,6 +19,7 @@ import threading
 import time
 import traceback
 import urllib.parse
+import uuid
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -424,6 +425,58 @@ def run_trade_action(chain_id: str, action: str, params: dict) -> dict:
         return err
 
 
+_TRADE_JOBS_LOCK = threading.Lock()
+_TRADE_JOBS: dict[str, dict] = {}
+
+
+def start_trade_job(chain_id: str, action: str, params: dict) -> dict:
+    """Run a trade action in a background thread and return a pollable jobId immediately."""
+    job_id = uuid.uuid4().hex[:12]
+    job = {
+        "id": job_id,
+        "chain": chain_id,
+        "action": action,
+        "status": "running",
+        "startedAt": time.time(),
+        "finishedAt": None,
+        "result": None,
+    }
+    with _TRADE_JOBS_LOCK:
+        _TRADE_JOBS[job_id] = job
+        if len(_TRADE_JOBS) > 100:
+            oldest = sorted(_TRADE_JOBS.values(), key=lambda j: j["startedAt"])[:20]
+            for old in oldest:
+                if old["status"] != "running":
+                    _TRADE_JOBS.pop(old["id"], None)
+
+    clean_params = {k: v for k, v in (params or {}).items() if k != "async"}
+
+    def _run() -> None:
+        try:
+            res = run_trade_action(chain_id, action, clean_params)
+        except Exception as exc:
+            res = {"ok": False, "error": str(exc)[:260]}
+        with _TRADE_JOBS_LOCK:
+            job["result"] = res if isinstance(res, dict) else {"ok": False, "error": "invalid result"}
+            job["status"] = "done"
+            job["finishedAt"] = time.time()
+
+    threading.Thread(target=_run, daemon=True, name=f"trade-{chain_id}-{action}-{job_id[:6]}").start()
+    return {"ok": True, "pending": True, "jobId": job_id, "chain": chain_id, "action": action}
+
+
+def get_trade_job(job_id: str) -> dict:
+    """Return pending status or final result for an async trade job."""
+    jid = str(job_id or "").strip()
+    with _TRADE_JOBS_LOCK:
+        job = _TRADE_JOBS.get(jid)
+        if not job:
+            return {"ok": False, "error": "job trade tidak ditemukan (server mungkin baru restart)"}
+        if job["status"] == "running":
+            return {"ok": True, "pending": True, "jobId": jid, "elapsed": round(time.time() - job["startedAt"], 1)}
+        return dict(job["result"] or {"ok": False, "error": "hasil job kosong"})
+
+
 def _resolve_auto_wallet(chain_id: str) -> tuple[str, bool]:
     """Resolve (wallet, key_ready) for auto loops across all 4 chains, including DLMM_PRIVATE_KEY and key-derived addresses."""
     ad = ADAPTERS[chain_id]
@@ -574,6 +627,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(get_overview(q.get("force") == "1"))
             if u.path == "/api/heartbeat":
                 return self._json({"ok": True})
+            if u.path == "/api/trade/job":
+                return self._json(get_trade_job(q.get("id") or ""))
             if u.path == "/api/pools":
                 return self._json(get_pools(ch, q.get("force") == "1"))
             if u.path == "/api/search":
@@ -811,6 +866,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True, "auto": STORES[ch].view()})
             if u.path.startswith("/api/trade/"):
                 action = u.path.split("/api/trade/", 1)[1]
+                if body.get("async") or q.get("async") == "1":
+                    return self._json(start_trade_job(ch, action, body))
                 return self._json(run_trade_action(ch, action, body))
         except (KeyError, ValueError) as exc:
             return self._json({"ok": False, "error": str(exc)}, 400)

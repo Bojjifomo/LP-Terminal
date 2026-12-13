@@ -497,9 +497,29 @@ const trade = {
       if (!p) throw new Error("dibatalin");
       this.pin = p;
     }
+    const isLongTrade = url.startsWith("/api/trade/");
     try {
-      return await getJson(url, { method: "POST", headers: { "Content-Type": "application/json", "X-ELY-Trade": "1" },
-        body: JSON.stringify(Object.assign({}, body, { pin: this.pin })) }, 900000);
+      const payload = Object.assign({}, body, { pin: this.pin }, isLongTrade ? { async: true } : {});
+      const init = await getJson(url, { method: "POST", headers: { "Content-Type": "application/json", "X-ELY-Trade": "1" },
+        body: JSON.stringify(payload) }, isLongTrade ? 30000 : 900000);
+      if (!init || !init.pending || !init.jobId) return init;
+      const deadline = Date.now() + 900000;
+      let netErrs = 0;
+      while (Date.now() < deadline) {
+        await new Promise(r => setTimeout(r, 1500));
+        try {
+          const st = await getJson(`/api/trade/job?id=${encodeURIComponent(init.jobId)}`, null, 15000);
+          netErrs = 0;
+          if (!st || !st.pending) return st;
+        } catch (pe) {
+          netErrs += 1;
+          if (netErrs >= 12) {
+            throw new Error("Koneksi terputus saat menunggu hasil. Transaksi tetap jalan di server — cek tab Activity & refresh portfolio.");
+          }
+          await new Promise(r => setTimeout(r, 1000));
+        }
+      }
+      throw new Error("Menunggu hasil terlalu lama (>15 menit). Cek tab Activity & refresh portfolio.");
     } catch (e) {
       if (/PIN/.test(e.message)) this.pin = null;
       throw e;
@@ -735,15 +755,22 @@ const swapPos = p => act(p, "/api/trade/closeswap", {},
 const reenterPos = p => act(p, "/api/trade/reenter", {},
   `RE-ENTRY ${posName(p)}\n1) Close (fee ikut)\n2) Jual token yang keluar ke ${p.quoteSymbol} (batal kalau > max loss di bawah harga pool)\n3) Buka lagi dengan bentuk yang sama: ${shapeWord(p)}, ${p.quoteSymbol} saja, tepat di bawah harga sekarang${swapCostNote(p)}\n\nTidak ada token yang dibeli. Lanjut?`,
   s => s.noop ? "Range sudah tepat di bawah harga dengan bentuk yang sama: tidak ada yang diubah." : s.dryRun ? `Close lolos; range baru ${shapeWord(p)}, ${p.quoteSymbol} saja, baru jalan kalau live.` : "re-entry selesai, range sama di harga sekarang");
+const tokLbl = t => (t && (t.symbol || String(t.token || t.mint || "?").slice(0, 8))) || "?";
 async function cleanupWallet(btn) {
   if (!guard()) return;
-  if (!practice() && !confirm("CLEANUP wallet\nJual sisa token dari posisi lu (yang nilainya ≥ $1) ke USDC/HYPE lewat pool terdalamnya, batal per token kalau > max loss di bawah harga pool.\nUSDC/HYPE/WHYPE nggak dijual. Lanjut?")) return;
+  const confirmMsg = chainId() === "solana"
+    ? "CLEANUP wallet Solana\nJual sisa token dari posisi lu (≥ 0.005 SOL) ke SOL lewat Jupiter/DLMM + tutup empty token account (balikin rent SOL).\nSOL/wSOL/USDC/USDT nggak dijual. Lanjut?"
+    : "CLEANUP wallet\nJual sisa token dari posisi lu (yang nilainya ≥ $1) ke USDC/HYPE lewat pool terdalamnya, batal per token kalau > max loss di bawah harga pool.\nUSDC/HYPE/WHYPE nggak dijual. Lanjut?";
+  if (!practice() && !confirm(confirmMsg)) return;
   btn.disabled = true;
   const old = btn.textContent;
   btn.textContent = "cleanup…";
+  activity.kick();
   try {
     const s = await trade.call("/api/trade/cleanup", {});
-    alert(s.ok ? (s.dryRun ? "PRACTICE: simulasi.\n\n" : "Cleanup selesai.\n\n") + ((s.tokens || []).map(t => `${t.symbol || t.token.slice(0, 8)}: ${t.status}`).join("\n") || "Nggak ada sisa token.") : "Gagal: " + (s.error || "?"));
+    const lines = (s.tokens || []).map(t => `${tokLbl(t)}: ${t.status || t.cls || "ok"}`);
+    if (s.closed) lines.push(`Closed ${s.closed} empty account (+${Number(s.rentSol || 0).toFixed(4)} SOL rent)`);
+    alert(s.ok ? (s.dryRun ? "PRACTICE: simulasi.\n\n" : "Cleanup selesai.\n\n") + (lines.join("\n") || "Nggak ada sisa token.") : "Gagal: " + (s.error || "?"));
     loadPortfolio(true);
   } catch (e) { alert("Gagal: " + (e.message || e)); }
   finally { btn.disabled = false; btn.textContent = old; }
@@ -1252,7 +1279,7 @@ function renderPortfolio() {
   const lefts = pf.leftovers || [];
   $("#pfLeft").classList.toggle("hidden", !lefts.length);
   $("#pfLeft").innerHTML = lefts.length ? `<span class="muted">💩 token sisa dari close:</span> ` + lefts.map(l =>
-    `<span class="${l.status === "failed" ? "neg" : l.status === "done" ? "muted" : "warn"}">${esc(l.symbol || l.token.slice(0, 8))}: ${esc(l.msg || l.status)}</span>`).join(" · ")
+    `<span class="${l.status === "failed" ? "neg" : l.status === "done" ? "muted" : "warn"}">${esc(tokLbl(l))}: ${esc(l.msg || l.status)}</span>`).join(" · ")
     + (lefts.some(l => l.status === "failed") ? ` · <span class="muted">pakai Cleanup</span>` : "") : "";
   const ap = $("#autoPause");
   if (ap) ap.onclick = () => setAutoGlobal({ paused: !g.paused });
@@ -1445,7 +1472,7 @@ async function openSwap(token) {
 }
 function paintSwap() {
   const d = sw.info;
-  const opts = sw.tokens.map(t => `<option value="${t.token}" ${t.token === sw.token ? "selected" : ""}>${esc(t.symbol || t.token.slice(0, 8))} · ${fmtNum(t.balance)} · ${t.valueUsd ? mU(t.valueUsd) : "harga ?"}</option>`).join("");
+  const opts = sw.tokens.map(t => `<option value="${esc(t.token || t.mint || "")}" ${(t.token || t.mint) === sw.token ? "selected" : ""}>${esc(tokLbl(t))} · ${fmtNum(t.balance)} · ${t.valueUsd ? mU(t.valueUsd) : "harga ?"}</option>`).join("");
   const chip = (attr, v, cur, label) => `<button class="btn mini ${+v === +cur ? "go" : ""}" ${attr}="${v}">${label}</button>`;
   const customVal = sw.token && !sw.tokens.some(t => t.token === sw.token) ? sw.token : "";
   $("#modalCard").innerHTML = `<h3>🔁 Swap → USDC <span class="muted">${d.practice ? "PRACTICE: cuma simulasi" : "LIVE · KyberSwap"}</span></h3>
@@ -1499,7 +1526,7 @@ function quoteSwap(debounce) {
 async function doSwap() {
   const t = sw.tokens.find(x => x.token === sw.token), r = sw.last;
   if (!sw.token || !guard()) return;
-  const sym = (t && t.symbol) || (r && r.symbol) || sw.token.slice(0, 8);
+  const sym = (t && t.symbol) || (r && r.symbol) || String(sw.token || "?").slice(0, 8);
   const msg = `Swap ${sw.pct === 100 ? "SEMUA" : sw.pct + "%"} ${sym}${r && r.kyber ? ` → ≈ ${fmtNum(r.kyber.out)} ${r.quote} (minimal ${fmtNum(r.kyber.min)})` : " → USDC"}?\n\nSlippage ${sw.slip}%. Dikirim pakai key di .env.`;
   if (!practice() && !confirm(msg)) return;
   const b = $("#swGo");
