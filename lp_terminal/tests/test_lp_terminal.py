@@ -398,6 +398,103 @@ class TestWebServer(unittest.TestCase):
         self.assertEqual(len(d_sol["segments"]), 1)
         self.assertTrue(d_sol["lo"] < d_sol["tick"] < d_sol["hi"])
 
+    def test_auto_reentry_all_four_chains(self):
+        import os
+        from unittest.mock import patch
+        from lp_terminal import engines, web
+        from lp_terminal.core import auto
+
+        # 1) abovePct fallback from priceUsd/rangeMax (RH, Solana, BNB)
+        g = dict(auto.DEFAULT_GLOBAL, holdSec=60, reentryAbovePct=5.0, respectEntryCheck=False)
+        rule = {**auto.clean_rule({"above": "reentry"}), "status": "armed", "outSince": 1000.0, "outSide": "above"}
+        near = {"id": "sol-pool1", "state": "above", "price": 1.02, "rangeMax": 1.0, "valueUsd": 400.0}
+        far = {"id": "sol-pool1", "state": "above", "price": 1.06, "rangeMax": 1.0, "valueUsd": 400.0}
+        self.assertEqual(auto.decide(rule, near, g, 1100.0)["action"], "none")
+        self.assertIn("+2.0%", auto.decide(rule, near, g, 1100.0)["reason"])
+        self.assertEqual(auto.decide(rule, far, g, 1100.0)["action"], "reentry")
+
+        # 2) run_once re-arms rule on newId across chains & never gets stuck in 'running'
+        with tempfile.TemporaryDirectory() as td:
+            st = auto.Store(Path(td))
+            st.set_global({"holdSec": 0, "reentryAbovePct": 5.0, "respectEntryCheck": False})
+            st.set_rule("bnb-pcs-v3-10", {"above": "reentry"}, {"pool": "0xp", "symbol": "CAKE"}, 900.0)
+            row = {"id": "bnb-pcs-v3-10", "pool": "0xp", "symbol": "CAKE", "state": "above",
+                   "priceUsd": 2.20, "rangeMax": 2.00, "valueUsd": 500.0}
+            done = auto.run_once(st, [row], False, 1000.0, lambda a, r, rw, d: {"ok": True, "dryRun": False, "newId": "bnb-pcs-v3-11"})
+            self.assertEqual(len(done), 1)
+            self.assertTrue(done[0]["ok"])
+            rules = st.view()["rules"]
+            self.assertNotIn("bnb-pcs-v3-10", rules)
+            self.assertEqual(rules["bnb-pcs-v3-11"]["status"], "armed")
+            self.assertEqual(rules["bnb-pcs-v3-11"]["count"], 1)
+
+            # Double-move safety: even if execute pre-moved old->new, auto.run_once still re-arms new
+            st.set_rule("v4-1", {"above": "reentry"}, {"pool": "0xe", "symbol": "HYPE"}, 1000.0)
+            def _pre_move(a, r, rw, d):
+                st.move("v4-1", "v4-2", {"lastFire": 2000.0})
+                return {"ok": True, "dryRun": False, "newId": "v4-2"}
+            auto.run_once(st, [{"id": "v4-1", "state": "above", "abovePct": 8.0, "valueUsd": 300.0}], False, 2000.0, _pre_move)
+            self.assertEqual(st.view()["rules"]["v4-2"]["status"], "armed")
+
+        # 3) _resolve_auto_wallet finds Solana wallet even with only DLMM_PRIVATE_KEY
+        import dlmm_terminal.node as d_node
+        web.init_runtime()
+        with patch.dict(os.environ, {"DLMM_PRIVATE_KEY": "fakekey", "SOLANA_PRIVATE_KEY": "", "SOLANA_WALLET": ""}, clear=False), \
+             patch.object(d_node, "trade_wallet", return_value={"ok": True, "pubkey": "4rEqgTestWallet"}):
+            w, has_key = web._resolve_auto_wallet("solana")
+        self.assertEqual(w, "4rEqgTestWallet")
+        self.assertTrue(has_key)
+
+    def test_solana_cleanup_and_async_trade_jobs(self):
+        import time
+        from unittest.mock import patch
+        from lp_terminal import engines, web
+
+        # 1) Solana cleanup.mjs emits `mint` without `token`; normalizer must expose `token`
+        raw = {
+            "ok": True,
+            "mode": "send",
+            "tokens": [
+                {"mint": "So11111111111111111111111111111111111111112", "amount": 0.1, "status": "sold via jupiter", "cls": "sold"},
+                {"mint": "PunchMint1111111111111111111111111111111111", "amount": 500, "status": "dust (< 0.005 SOL): left", "cls": "dust"},
+            ],
+            "closed": 2,
+            "rentSol": 0.00408,
+        }
+        norm = engines._normalize_cleanup_result(raw)
+        self.assertEqual(len(norm["tokens"]), 2)
+        self.assertEqual(norm["tokens"][0]["token"], "So11111111111111111111111111111111111111112")
+        self.assertEqual(norm["tokens"][1]["token"], "PunchMint1111111111111111111111111111111111")
+        self.assertEqual(norm["closed"], 2)
+
+        # 2) Async trade job returns pending immediately, then resolves to final result
+        def _slow_trade(cid, action, params):
+            time.sleep(0.05)
+            return {"ok": True, "chain": cid, "action": action, "tokens": norm["tokens"]}
+
+        with patch.object(web, "run_trade_action", side_effect=_slow_trade):
+            started = web.start_trade_job("solana", "cleanup", {"async": True})
+            self.assertTrue(started["ok"])
+            self.assertTrue(started["pending"])
+            jid = started["jobId"]
+            self.assertTrue(bool(jid))
+
+            res = None
+            for _ in range(40):
+                st = web.get_trade_job(jid)
+                if not st.get("pending"):
+                    res = st
+                    break
+                time.sleep(0.02)
+            self.assertIsNotNone(res)
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["action"], "cleanup")
+            self.assertEqual(len(res["tokens"]), 2)
+
+        # 3) Unknown jobId returns clean error
+        miss = web.get_trade_job("nonexistent-job")
+        self.assertFalse(miss["ok"])
+
 
 if __name__ == "__main__":
     unittest.main()
