@@ -78,17 +78,19 @@ def review(rows: list[dict], days: float | None = None, now: float | None = None
                   (sum(float(x["pnlPct"]) for x in no_best_wo) / len(no_best_wo))) == (avg_w < avg_wo))
         rules.append({"flag": fl, "nWith": len(with_f), "avgWith": round(avg_w, 2),
                       "nWithout": len(without_f), "avgWithout": round(avg_wo, 2), "holdsWithoutBest": holds})
+    from .risk_roadmap import journal_expectancy
     return {
         "n": len(valid), "totalRaw": len(rows), "pnlUsd": round(total_usd, 2),
         "avgPct": round(sum(float(x["pnlPct"]) for x in valid) / len(valid), 2) if valid else None,
         "winRatePct": round(len(wins) / len(valid) * 100, 1) if valid else None,
+        "expectancy": journal_expectancy(valid),
         "coins": coins, "chains": chains, "rules": rules, "recent": list(reversed(rows[-25:])),
     }
 
 
 def to_csv(rows: list[dict]) -> str:
     buf = io.StringIO()
-    cols = ["ts", "chain", "symbol", "pool", "how", "auto", "depositUsd", "pnlUsd", "pnlPct", "heldHours", "level", "flags"]
+    cols = ["ts", "chain", "symbol", "pool", "how", "auto", "depositUsd", "pnlUsd", "pnlPct", "heldHours", "level", "flags", "counterThesis", "volTriageNote"]
     w = csv.DictWriter(buf, fieldnames=cols)
     w.writeheader()
     for r in rows:

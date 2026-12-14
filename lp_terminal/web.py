@@ -629,6 +629,20 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True})
             if u.path == "/api/trade/job":
                 return self._json(get_trade_job(q.get("id") or ""))
+            if u.path == "/api/risk-roadmap":
+                from .core import risk_roadmap
+                atr_pct = float(q.get("atr_pct") or 4.0)
+                regime = str(q.get("regime") or "normal")
+                sleeve_usd = float(q.get("sleeve_usd") or 10000.0)
+                stop_loss_pct = float(q.get("stop_loss_pct") or 10.0)
+                max_risk_pct = float(q.get("max_risk_pct") or 1.5)
+                return self._json({
+                    "ok": True,
+                    "range": risk_roadmap.suggest_range_width(atr_pct, regime=regime),
+                    "sizing": risk_roadmap.size_position_with_stop(
+                        sleeve_usd, stop_loss_pct, max_risk_pct=max_risk_pct
+                    ),
+                })
             if u.path == "/api/pools":
                 return self._json(get_pools(ch, q.get("force") == "1"))
             if u.path == "/api/search":
