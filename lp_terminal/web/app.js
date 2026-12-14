@@ -603,6 +603,26 @@ function openZap(r, size) {
     <div id="zBody" style="margin-top:10px"></div>
     <div id="zFunds"></div>
     <div id="zLadder" class="muted">Plan ladder…</div>
+    <div id="zRiskWrap" style="margin-top:10px;padding:8px 10px;border:1px solid var(--bd,#2b3140);border-radius:8px;background:rgba(255,255,255,.02)">
+      <div class="acts" style="margin:0 0 6px;gap:8px;align-items:center">
+        <span class="muted" style="font-weight:600">🧭 Risk Roadmap</span>
+        <select id="zRegime" style="font-size:12px">
+          <option value="normal">Regime: Normal</option>
+          <option value="calm">Regime: Calm</option>
+          <option value="high_vol">Regime: High Vol</option>
+          <option value="bond_stress">Regime: Bond Stress</option>
+        </select>
+        <span class="muted small" id="zRiskHint">menghitung saran range…</span>
+      </div>
+      <div class="aform" style="gap:6px">
+        <label style="font-size:12px">Counter-thesis <span id="zCtReq" class="muted">(opsional &lt; $1,000)</span>
+          <input id="zCounterThesis" placeholder="Apa yang bisa bikin tesis LP ini salah?" autocomplete="off" style="width:100%">
+        </label>
+        <label id="zVtRow" class="hidden" style="font-size:12px">Vol Triage Note <span class="warn">(wajib saat High Vol / Bond Stress)</span>
+          <input id="zVolTriage" placeholder="Apa yang benar-benar berubah? Fee/TVR naik atau likuiditas mati?" autocomplete="off" style="width:100%">
+        </label>
+      </div>
+    </div>
     <div class="acts">
       <button class="btn go" id="zOpen" ${trade.ready() ? "" : "disabled"} title="${esc(trade.why())}">${trade.ready() ? (practice() ? "🧪 Simulasi ladder" : "⚡ Buka ladder") : "🔒 " + esc(trade.why())}</button>
       <a class="btn" href="https://dexscreener.com/${({elysium:'elysium',rh:'robinhood',solana:'solana',bnb:'bsc'}[window.__lpChain]||'elysium')}/${r.pool}" target="_blank" rel="noopener">DexScreener ↗</a>
@@ -610,13 +630,34 @@ function openZap(r, size) {
       <span class="spacer"></span><button class="btn" id="zClose">Tutup</button>
     </div><div class="res" id="zMsg">${exec ? `⚠ Executor: ${esc(exec)}` : ""}</div>`;
   $("#modal").classList.remove("hidden");
-  let cur = null, planTimer = null, planSeq = 0, funds = null;
+  let cur = null, planTimer = null, planSeq = 0, funds = null, riskSeq = 0;
+  async function loadRiskHint() {
+    const seq = ++riskSeq;
+    const reg = ($("#zRegime") && $("#zRegime").value) || "normal";
+    const hv = reg === "high_vol" || reg === "bond_stress";
+    if ($("#zVtRow")) $("#zVtRow").classList.toggle("hidden", !hv);
+    const atr = Math.max(2, Math.min(25, Math.abs(Number((r.chg && r.chg["24h"]) || 4)) / 2 || 4));
+    const sleeve = Number((state.pf && state.pf.valueUsd) || 10000) || 10000;
+    try {
+      const rr = await getJson(`/api/risk-roadmap?atr_pct=${atr.toFixed(1)}&regime=${encodeURIComponent(reg)}&sleeve_usd=${sleeve.toFixed(0)}&stop_loss_pct=${Math.max(5, (cur ? cur.bottom : 15) / 2).toFixed(1)}`, null, 8000);
+      if (seq !== riskSeq || !$("#zRiskHint")) return;
+      if (rr && rr.ok && rr.range) {
+        const hw = rr.range.recommendedHalfWidthPct || {};
+        $("#zRiskHint").innerHTML = `Half-width <b>±${hw.min}%–${hw.max}%</b> · Tight: <b class="${rr.range.tightBinsAllowed ? "pos" : "warn"}">${rr.range.tightBinsAllowed ? "OK" : "NO"}</b> · Max size <b>${fmtUsd(rr.sizing && rr.sizing.recommendedPositionUsd)}</b>`;
+      }
+    } catch (e) {}
+  }
   const draw = () => {
     const rawSz = parseFloat($("#zSize").value) || 0;
     const sz = isSolZap ? rawSz * solPx : rawSz;
     const bottom = parseFloat($("#zBottom").value) || 60;
     const top = parseFloat($("#zTop").value) || 0, slices = parseInt($("#zSlices").value, 10) || 5;
     $("#zAlt").textContent = isSolZap ? `≈ ${fmtUsd(sz)}` : (["USDC", "USDT", "USDG"].includes(r.quoteSymbol) ? r.quoteSymbol : (ethUsd() ? `≈ ${fmtEth(sz / ethUsd())}` : (r.quoteSymbol || "")));
+    if ($("#zCtReq")) {
+      const req = sz >= 1000;
+      $("#zCtReq").className = req ? "warn" : "muted";
+      $("#zCtReq").textContent = req ? "(wajib ≥ $1,000)" : "(opsional < $1,000)";
+    }
     const sizePct = r.tvlUsd ? sz / r.tvlUsd * 100 : null;
     const gateFails = ((r.verdict && r.verdict.gatesFailed) || []).map(nice);
     const warn = [];
@@ -652,7 +693,9 @@ function openZap(r, size) {
       <div class="muted">Range nempel ke grid tick pool (spacing ${pl.tickSpacing || r.tickSpacing || "?"}), jadi angkanya sedikit beda dari yang diminta.</div>`;
   }
   draw();
+  loadRiskHint();
   ["#zSize", "#zBottom", "#zTop", "#zSlices"].forEach(s => { $(s).oninput = draw; });
+  if ($("#zRegime")) $("#zRegime").onchange = loadRiskHint;
   $("#zClose").onclick = closeModal;
   $("#zSkip").onclick = async () => {
     const reason = prompt("Alasan skip?", "");
@@ -671,6 +714,20 @@ function openZap(r, size) {
   if (trade.ready()) quoteFunds(r).then(f => { funds = f; paintFunds(); });
   $("#zOpen").onclick = async () => {
     if (!trade.ready() || !cur.plan) return;
+    const ct = ($("#zCounterThesis") && $("#zCounterThesis").value || "").trim();
+    const vt = ($("#zVolTriage") && $("#zVolTriage").value || "").trim();
+    const reg = ($("#zRegime") && $("#zRegime").value) || "normal";
+    const hv = reg === "high_vol" || reg === "bond_stress";
+    if (cur.sz >= 1000 && !ct) {
+      $("#zMsg").innerHTML = `<span class="neg">⛔ Pre-Trade Checklist: wajib isi Counter-thesis untuk campaign ≥ $1,000.</span>`;
+      if ($("#zCounterThesis")) $("#zCounterThesis").focus();
+      return;
+    }
+    if (hv && !vt) {
+      $("#zMsg").innerHTML = `<span class="neg">⛔ Pre-Trade Checklist: wajib isi Vol Triage Note saat regime High Vol / Bond Stress.</span>`;
+      if ($("#zVolTriage")) $("#zVolTriage").focus();
+      return;
+    }
     const over = [...cur.gateFails, ...(cur.over ? ["di atas cap loss budget"] : [])];
     if (over.length && !confirm(`Entry check bilang jangan:\n${over.join("\n")}\n\nTetap buka? (dicatat sebagai override)`)) return;
     const szLabel = isSolZap ? `${cur.rawSz} SOL (${fmtUsd(cur.sz)})` : fmtUsd(cur.sz);
@@ -679,7 +736,7 @@ function openZap(r, size) {
     btn.disabled = true;
     try {
       $("#zMsg").textContent = practice() ? "Simulasi di chain…" : "Approve (kalau perlu) + simulasi + kirim… (±10–60 detik)";
-      const openBody = { pool: r.pool, symbol: r.symbol, usd: cur.sz, slices: cur.slices, top: cur.top, bottom: cur.bottom, override: over.length > 0 };
+      const openBody = { pool: r.pool, symbol: r.symbol, usd: cur.sz, slices: cur.slices, top: cur.top, bottom: cur.bottom, override: over.length > 0, counterThesis: ct, volTriageNote: vt, regime: reg };
       if (isSolZap) openBody.sol = cur.rawSz;
       const s = await trade.call("/api/trade/open", openBody);
       $("#zMsg").innerHTML = s.ok ? `${stepsHtml(s)}<br>${s.dryRun ? "✓ Simulasi lolos." : `✓ Ladder kebuka${(s.positions || []).length ? ": posisi #" + s.positions.join(", #") : ""}.`}${practiceNote(s)}`
@@ -1542,7 +1599,7 @@ async function doSwap() {
   activity.kick();
 }
 
-// ---------- 📊 review + journal ----------
+// ---------- 📊 review + journal + expectancy ----------
 async function openReview(days) {
   days = days == null ? +store.get("reviewDays", 30) : days;
   store.set("reviewDays", days);
@@ -1551,26 +1608,92 @@ async function openReview(days) {
   const sign = v => v == null ? "--" : `<span class="${cls(v)}">${v > 0 ? "+" : ""}${mU(v)}</span>`;
   const ruleName = k => k.startsWith("level:") ? `entry ${k.slice(6)}` : k.startsWith("gate:") ? `gate gagal: ${k.slice(5)} (override)` :
     ({ pump1h: "flag pump 1 jam", drop6h: "flag turun 6 jam", tvl: "flag TVL tipis", pool: "flag pool muda", "vol/mcap": "flag vol/mcap", clone: "flag kloningan", hook: "flag pool ber-hook", sellers: "flag seller dominan", night: "flag entry malam" }[k] || k);
+  const totalN = typeof r.chains === "number" ? r.chains : (r.n || 0);
+  const exp = r.expectancy || null;
+  const totalWins = r.wins != null ? r.wins : (exp ? exp.wins : 0);
+  const expHtml = exp && exp.tradesN > 0 ? `
+    <div class="vbox ${exp.investorATrap ? "WAIT" : exp.expectancyUsd > 0 ? "OPEN" : "CAREFUL"}" style="margin:8px 0 12px">
+      <span class="lv">${esc(exp.verdict || "EXPECTANCY")}</span>
+      <span>Payoff <b>${exp.payoffRatio != null ? exp.payoffRatio + "x" : "--"}</b> · Expectancy <b>${sign(exp.expectancyUsd)}/tx</b> · Profit Factor <b>${exp.profitFactor != null ? exp.profitFactor + "x" : "--"}</b> · Worst <b>${exp.worstLossPct}%</b> (butuh <b>+${exp.recoveryNeededPct}%</b> balik modal)</span>
+      ${exp.investorATrap ? `<div class="neg" style="margin-top:4px">🚨 <b>INVESTOR-A TRAP:</b> Win rate tinggi (${exp.winRatePct}%) tapi tail loss memakan semua profit. Kencangkan stop-loss & kurangi size!</div>` : ""}
+    </div>` : "";
   $("#modalCard").classList.add("wide");
-  $("#modalCard").innerHTML = `<h3>📊 Review <span class="muted">posisi yang udah ditutup dari terminal ini</span></h3>
+  $("#modalCard").innerHTML = `<h3>📊 Review &amp; Expectancy <span class="muted">posisi yang udah ditutup dari terminal ini</span></h3>
     <div class="acts">${[7, 30, 0].map(d => `<button class="btn ${d === days ? "on" : ""}" data-rdays="${d}">${d ? d + " hari" : "semua"}</button>`).join("")}
-      <span class="spacer"></span><a class="btn" href="/api/journal.csv" download>⬇ Jurnal CSV</a></div>
-    ${!r.chains ? `<div class="empty">Belum ada posisi yang ditutup (live) sejak jurnal dimulai. Practice nggak dicatat.</div>` : `
-    <div class="tnums"><span><small>posisi</small><b>${r.chains}</b></span><span><small>PnL total</small><b>${sign(r.pnlUsd)}</b></span>
-      <span><small>menang</small><b>${r.wins}/${r.chains}</b></span><span><small>dengan entry check</small><b>${r.withEntry}</b></span></div>
+      <span class="spacer"></span><button class="btn" id="rRiskBtn">🧭 Risk Roadmap</button><a class="btn" href="/api/journal.csv" download>⬇ Jurnal CSV</a></div>
+    ${!totalN ? `<div class="empty">Belum ada posisi yang ditutup (live) sejak jurnal dimulai. Practice nggak dicatat.</div>` : `
+    <div class="tnums"><span><small>posisi</small><b>${totalN}</b></span><span><small>PnL total</small><b>${sign(r.pnlUsd)}</b></span>
+      <span><small>menang</small><b>${totalWins}/${totalN}${r.winRatePct != null ? ` (${r.winRatePct}%)` : ""}</b></span>
+      <span><small>${r.withEntry != null ? "dengan entry check" : "avg %"}</small><b>${r.withEntry != null ? r.withEntry : (r.avgPct != null ? fmtPct(r.avgPct, 2, true) : "--")}</b></span></div>
+    ${expHtml}
     <h4>Per koin</h4>
-    <table class="rtable"><tr><th>koin</th><th class="r">posisi</th><th class="r">PnL</th><th class="r">fee</th><th class="r">harga (PnL − fee)</th><th class="r">menang</th></tr>
-      ${r.coins.map(c => `<tr><td>${esc(c.symbol)}</td><td class="r">${c.n}</td><td class="r">${sign(c.pnlUsd)}</td><td class="r pos">${mU(c.feesUsd)}</td><td class="r">${sign(c.priceUsd)}</td><td class="r">${c.wins}/${c.n}</td></tr>`).join("")}</table>
+    <table class="rtable"><tr><th>koin</th><th class="r">posisi</th><th class="r">PnL</th><th class="r">${r.coins && r.coins[0] && r.coins[0].feesUsd != null ? "fee" : "avg %"}</th><th class="r">menang</th></tr>
+      ${(r.coins || []).map(c => `<tr><td>${c.chain ? `<span class="muted">${esc(c.chain)}</span> ` : ""}${esc(c.symbol)}</td><td class="r">${c.n}</td><td class="r">${sign(c.pnlUsd)}</td><td class="r">${c.feesUsd != null ? `<span class="pos">${mU(c.feesUsd)}</span>` : fmtPct(c.avgPct, 2, true)}</td><td class="r">${c.wins}/${c.n}</td></tr>`).join("")}</table>
     <h4>Aturan filter <span class="muted">rata-rata PnL posisi yang kena aturan itu vs sisanya</span></h4>
-    ${r.rules.length ? `<table class="rtable"><tr><th>aturan saat entry</th><th class="r">kena</th><th class="r">rata-rata</th><th class="r">sisanya</th><th>tanpa ${esc(r.bestCoin || "koin terbaik")}</th></tr>
-      ${r.rules.map(x => `<tr><td>${esc(ruleName(x.rule))}</td><td class="r">${x.n}</td><td class="r">${sign(x.avgPnlUsd)}</td><td class="r">${x.restN ? sign(x.restAvgPnlUsd) : "--"}</td>
+    ${(r.rules || []).length ? `<table class="rtable"><tr><th>aturan saat entry</th><th class="r">kena</th><th class="r">rata-rata</th><th class="r">sisanya</th><th>tanpa ${esc(r.bestCoin || "koin terbaik")}</th></tr>
+      ${r.rules.map(x => `<tr><td>${esc(ruleName(x.rule || x.flag || ""))}</td><td class="r">${x.n != null ? x.n : x.nWith}</td><td class="r">${x.avgPnlUsd != null ? sign(x.avgPnlUsd) : fmtPct(x.avgWith, 2, true)}</td><td class="r">${x.restAvgPnlUsd != null ? sign(x.restAvgPnlUsd) : (x.avgWithout != null ? fmtPct(x.avgWithout, 2, true) : "--")}</td>
         <td>${x.holdsWithoutBest == null ? `<span class="muted">kurang data</span>` : x.holdsWithoutBest ? "tetap sama" : `<span class="warn">kebalik</span>`}</td></tr>`).join("")}</table>`
       : `<div class="muted">Belum ada posisi yang dibuka dari terminal ini dengan entry check tercatat.</div>`}`}
     <p class="muted">${esc(r.note || "")} Re-entry dan flip dihitung satu rangkaian dengan posisi awalnya. ${r.unknown ? r.unknown + " rangkaian tanpa angka PnL dilewati." : ""}</p>
     <div class="acts"><span class="spacer"></span><button class="btn" id="rClose">Tutup</button></div>`;
   $("#modal").classList.remove("hidden");
   $("#rClose").onclick = closeModal;
+  if ($("#rRiskBtn")) $("#rRiskBtn").onclick = () => openRiskRoadmap();
   $("#modalCard").querySelectorAll("[data-rdays]").forEach(b => b.onclick = () => openReview(+b.dataset.rdays));
+}
+
+// ---------- 🧭 risk roadmap calculator ----------
+async function openRiskRoadmap() {
+  const defSleeve = Math.round(Number((state.pf && state.pf.valueUsd) || 10000) || 10000);
+  $("#modalCard").classList.add("wide");
+  $("#modalCard").innerHTML = `<h3>🧭 Risk Roadmap <span class="muted">range width · stop-based sizing · recovery math</span></h3>
+    <div class="aform" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px">
+      <label>ATR Harian (%) <input id="rrAtr" type="number" step="0.5" value="4"></label>
+      <label>Macro / Vol Regime
+        <select id="rrRegime">
+          <option value="calm">Calm (1.0x)</option>
+          <option value="normal" selected>Normal (1.25x)</option>
+          <option value="high_vol">High Vol (1.6x)</option>
+          <option value="bond_stress">Bond Stress (1.75x)</option>
+        </select>
+      </label>
+      <label>LP Sleeve ($) <input id="rrSleeve" type="number" step="100" value="${defSleeve}"></label>
+      <label>Stop-Loss (%) <input id="rrSl" type="number" step="1" value="15"></label>
+      <label>Max Risk / Trade (%) <input id="rrRisk" type="number" step="0.25" value="1.5"></label>
+    </div>
+    <div id="rrOut" style="margin:12px 0"><span class="muted">Menghitung…</span></div>
+    <h4>Tabel Recovery Math <span class="muted">berapa % profit yang dibutuhkan untuk balik modal</span></h4>
+    <table class="rtable">
+      <tr><th>Drawdown</th><th class="r">−10%</th><th class="r">−20%</th><th class="r">−30%</th><th class="r">−50%</th><th class="r">−75%</th><th class="r">−90%</th></tr>
+      <tr><td>Gain balik modal</td><td class="r">+11.1%</td><td class="r">+25.0%</td><td class="r warn">+42.9%</td><td class="r warn">+100.0%</td><td class="r neg">+300.0%</td><td class="r neg">+900.0%</td></tr>
+    </table>
+    <div class="acts"><span class="spacer"></span><button class="btn" id="rrClose">Tutup</button></div>`;
+  $("#modal").classList.remove("hidden");
+  $("#rrClose").onclick = closeModal;
+  async function calc() {
+    const atr = parseFloat($("#rrAtr").value) || 4;
+    const reg = $("#rrRegime").value || "normal";
+    const sleeve = parseFloat($("#rrSleeve").value) || 10000;
+    const sl = parseFloat($("#rrSl").value) || 15;
+    const risk = parseFloat($("#rrRisk").value) || 1.5;
+    try {
+      const d = await getJson(`/api/risk-roadmap?atr_pct=${atr}&regime=${encodeURIComponent(reg)}&sleeve_usd=${sleeve}&stop_loss_pct=${sl}&max_risk_pct=${risk}`, null, 8000);
+      if (!d || !d.ok) { $("#rrOut").innerHTML = `<span class="neg">Gagal: ${esc((d && d.error) || "?")}</span>`; return; }
+      const rg = d.range || {}, sz = d.sizing || {}, hw = rg.recommendedHalfWidthPct || {};
+      $("#rrOut").innerHTML = `
+        <div class="tnums">
+          <span><small>Half-Width Range</small><b>±${hw.min}% – ±${hw.max}%</b></span>
+          <span><small>Tight Bins</small><b class="${rg.tightBinsAllowed ? "pos" : "warn"}">${rg.tightBinsAllowed ? "✓ BOLEH" : "⛔ HINDARI"}</b></span>
+          <span><small>Max Position Size</small><b class="pos">${fmtUsd(sz.recommendedPositionUsd)} (${sz.positionSleevePct}%)</b></span>
+          <span><small>Max Loss / Stop</small><b class="neg">−${fmtUsd(sz.maxLossUsd)}</b></span>
+          <span><small>Stop Recovery Gain</small><b class="warn">+${sz.stopRecoveryGainPct}%</b></span>
+        </div>`;
+    } catch (e) {
+      $("#rrOut").innerHTML = `<span class="neg">Gagal hitung: ${esc(e.message || e)}</span>`;
+    }
+  }
+  ["#rrAtr", "#rrRegime", "#rrSleeve", "#rrSl", "#rrRisk"].forEach(s => { $(s).oninput = calc; $(s).onchange = calc; });
+  calc();
 }
 
 // ---------- 🔎 narrative + LP tape (pool detail) ----------
@@ -2014,6 +2137,8 @@ $("#swapBtn2").onclick = () => openSwap();
 $("#cleanupBtn2").onclick = () => cleanupWallet($("#cleanupBtn2"));
 $("#reviewBtn").onclick = () => openReview();
 $("#reviewBtn2").onclick = () => openReview();
+if ($("#riskBtn")) $("#riskBtn").onclick = () => openRiskRoadmap();
+if ($("#riskBtn2")) $("#riskBtn2").onclick = () => openRiskRoadmap();
 $("#loadWallet").onclick = () => loadPortfolio(true);
 $("#wallet").addEventListener("keydown", e => { if (e.key === "Enter") loadPortfolio(true); });
 document.querySelectorAll("#bottomnav button").forEach(b => b.onclick = () => {
