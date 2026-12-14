@@ -45,6 +45,12 @@ const tiny = a => {
 };
 const chainId = () => window.__lpChain || "elysium";
 const chainMeta = () => window.__lpChainMeta || { name: "Elysium", native: "HYPE", defaultUnit: "usd", dexDesc: "v3+v4" };
+const chainTradeCopy = () => ({
+  elysium: { quote: "USDC", dex: "KyberSwap", fallback: "pool Uniswap", caHint: "0x…", isSol: false },
+  rh: { quote: "USDG", dex: "Uniswap", fallback: "pool RH", caHint: "0x…", isSol: false },
+  solana: { quote: "SOL", dex: "Jupiter", fallback: "pool Meteora DLMM", caHint: "Base58 mint…", isSol: true },
+  bnb: { quote: "USDT/BNB", dex: "PancakeSwap", fallback: "pool v3/v4", caHint: "0x…", isSol: false },
+}[chainId()] || { quote: "USDC", dex: "DEX", fallback: "pool", caHint: "0x…", isSol: false });
 const toNum = v => (v == null || v === "" || typeof v === "boolean") ? NaN : Number(v);
 const fmtUsd = v => {
   const n = toNum(v);
@@ -261,7 +267,10 @@ function rowsView() {
     if ($("#hideSkip").checked && r.verdict.level === "SKIP") return false;
     if (tvlMin && !((r.tvlUsd || 0) >= tvlMin)) return false;
     if (quote === "HYPE" && r.quoteSymbol !== "HYPE" && r.quoteSymbol !== "WHYPE") return false;
-    if (quote === "USDC" && r.quoteSymbol !== "USDC") return false;
+    else if (quote === "ETH" && r.quoteSymbol !== "ETH" && r.quoteSymbol !== "WETH") return false;
+    else if (quote === "SOL" && r.quoteSymbol !== "SOL" && r.quoteSymbol !== "WSOL") return false;
+    else if (quote === "BNB" && r.quoteSymbol !== "BNB" && r.quoteSymbol !== "WBNB") return false;
+    else if (quote && !["HYPE", "ETH", "SOL", "BNB"].includes(quote) && r.quoteSymbol !== quote) return false;
     const dex = ($("#dex") && $("#dex").value) || "";
     if (dex === "v4" && r.dex !== "v4") return false;
     if (dex === "v3" && r.dex === "v4") return false;
@@ -353,7 +362,7 @@ function renderPools() {
   $("#count").textContent = state.search ? "" : `${rows.length} dari ${d.rows.length} pool`;
   $("#poolsEmpty").classList.toggle("hidden", rows.length > 0);
   const ix0 = d.index || {};
-  if (!rows.length) $("#poolsEmpty").textContent = state.search ? "Nggak ada pool USDC/HYPE (v3/v4) buat itu."
+  if (!rows.length) $("#poolsEmpty").textContent = state.search ? `Nggak ada pool ${chainMeta().name} (${chainMeta().dexDesc || "pool"}) buat itu.`
     : state.mode === "watch" ? "Belum ada pool di watchlist: klik ☆ di pool yang mau lu mainin."
     : state.mode === "ping" ? "Nggak ada pool yang lolos filter PING sekarang (atur di ⚙)."
     : ix0.error ? "Index error: " + ix0.error
@@ -493,7 +502,7 @@ const trade = {
   },
   async call(url, body) {
     if (this.info && this.info.pin && !this.info.local && !this.pin) {
-      const p = prompt("PIN trading (ELYSIUM_WEB_PIN):");
+      const p = prompt("PIN trading (LP_WEB_PIN):");
       if (!p) throw new Error("dibatalin");
       this.pin = p;
     }
@@ -1471,28 +1480,29 @@ async function openSwap(token) {
   paintSwap();
 }
 function paintSwap() {
-  const d = sw.info;
+  const d = sw.info, tc = chainTradeCopy();
   const opts = sw.tokens.map(t => `<option value="${esc(t.token || t.mint || "")}" ${(t.token || t.mint) === sw.token ? "selected" : ""}>${esc(tokLbl(t))} · ${fmtNum(t.balance)} · ${t.valueUsd ? mU(t.valueUsd) : "harga ?"}</option>`).join("");
   const chip = (attr, v, cur, label) => `<button class="btn mini ${+v === +cur ? "go" : ""}" ${attr}="${v}">${label}</button>`;
-  const customVal = sw.token && !sw.tokens.some(t => t.token === sw.token) ? sw.token : "";
-  $("#modalCard").innerHTML = `<h3>🔁 Swap → USDC <span class="muted">${d.practice ? "PRACTICE: cuma simulasi" : "LIVE · KyberSwap"}</span></h3>
+  const customVal = sw.token && !sw.tokens.some(t => (t.token || t.mint) === sw.token) ? sw.token : "";
+  $("#modalCard").innerHTML = `<h3>🔁 Swap → ${esc(tc.quote)} <span class="muted">${d.practice ? "PRACTICE: cuma simulasi" : `LIVE · ${esc(tc.dex)}`}</span></h3>
     <div class="aform">
-      ${sw.tokens.length ? `<label>Token wallet <select id="swTok">${opts}</select></label>` : `<p class="muted">Belum ada sisa token dari ladder. Paste alamat kontrak (CA) shitcoin di bawah buat swap langsung ke USDC via KyberSwap.</p>`}
-      <label>Atau CA token lain <input id="swCustom" value="${esc(customVal)}" placeholder="0x… (opsional, untuk token di luar daftar)" spellcheck="false" autocomplete="off"></label>
+      ${sw.tokens.length ? `<label>Token wallet <select id="swTok">${opts}</select></label>` : `<p class="muted">Belum ada sisa token dari ladder. Paste alamat kontrak (CA) di bawah buat swap langsung ke ${esc(tc.quote)} via ${esc(tc.dex)}.</p>`}
+      <label>Atau CA token lain <input id="swCustom" value="${esc(customVal)}" placeholder="${esc(tc.caHint)} (opsional, untuk token di luar daftar)" spellcheck="false" autocomplete="off"></label>
       <label>Berapa <span class="swchips">${[25, 50, 75, 100].map(v => chip("data-swpct", v, sw.pct, v === 100 ? "MAX" : v + "%")).join(" ")}</span></label>
       <label>Slippage <span class="swchips">${[0.5, 1, 3, 5, 10].map(v => chip("data-swslip", v, sw.slip, v + "%")).join(" ")}
         <input id="swSlip" value="${sw.slip}" inputmode="decimal" style="width:60px"> %</span></label>
     </div>
-    <div id="swQuote" class="swquote muted">${sw.token ? "quote…" : "Pilih token atau paste CA 0x… buat quote KyberSwap → USDC."}</div>
-    <p class="muted small">Semua token langsung dijual ke <b>USDC</b> lewat <b>KyberSwap</b> (aggregator seluruh DEX Elysium), dengan fallback pool Uniswap kalau ada.
+    <div id="swQuote" class="swquote muted">${sw.token ? "quote…" : `Pilih token atau paste CA ${esc(tc.caHint)} buat quote ${esc(tc.dex)} → ${esc(tc.quote)}.`}</div>
+    <p class="muted small">Semua token langsung dijual ke <b>${esc(tc.quote)}</b> lewat <b>${esc(tc.dex)}</b>, dengan fallback ${esc(tc.fallback)} kalau ada.
       Transaksi batal kalau hasilnya di bawah quote − slippage, atau quote-nya > ${d.maxBelowMarketPct}% di bawah harga pool (rute rusak). Ubah default di ⚙ → Swap.</p>
-    <div class="acts"><button class="btn go" id="swGo" ${sw.token ? "" : "disabled"}>Swap → USDC</button><span class="spacer"></span><button class="btn" id="swClose">Tutup</button></div>`;
+    <div class="acts"><button class="btn go" id="swGo" ${sw.token ? "" : "disabled"}>Swap → ${esc(tc.quote)}</button><span class="spacer"></span><button class="btn" id="swClose">Tutup</button></div>`;
   $("#swClose").onclick = closeModal;
   if ($("#swTok")) $("#swTok").onchange = e => { sw.token = e.target.value; if ($("#swCustom")) $("#swCustom").value = ""; $("#swGo").disabled = !sw.token; quoteSwap(); };
   $("#swCustom").oninput = e => {
-    const v = e.target.value.trim().toLowerCase();
-    if (/^0x[0-9a-f]{40}$/.test(v)) { sw.token = v; $("#swGo").disabled = false; quoteSwap(true); }
-    else if (!v && sw.tokens.length) { sw.token = $("#swTok") ? $("#swTok").value : sw.tokens[0].token; $("#swGo").disabled = !sw.token; quoteSwap(true); }
+    const raw = e.target.value.trim();
+    const valid = tc.isSol ? /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(raw) : /^0x[0-9a-fA-F]{40}$/.test(raw);
+    if (valid) { sw.token = tc.isSol ? raw : raw.toLowerCase(); $("#swGo").disabled = false; quoteSwap(true); }
+    else if (!raw && sw.tokens.length) { sw.token = $("#swTok") ? $("#swTok").value : (sw.tokens[0].token || sw.tokens[0].mint); $("#swGo").disabled = !sw.token; quoteSwap(true); }
   };
   $("#swSlip").oninput = e => { const v = parseFloat(e.target.value); if (v > 0 && v <= 50) { sw.slip = v; store.set("swapSlip", v); quoteSwap(true); } };
   $("#modalCard").querySelectorAll("[data-swpct]").forEach(b => b.onclick = () => { sw.pct = +b.dataset.swpct; paintSwap(); });
@@ -1503,31 +1513,32 @@ function paintSwap() {
 function quoteSwap(debounce) {
   clearTimeout(sw.timer);
   if (!sw.token) return;
+  const tc = chainTradeCopy();
   sw.timer = setTimeout(async () => {
     const seq = ++sw.seq, el = $("#swQuote");
     if (!el) return;
-    el.innerHTML = `<span class="spin">⏳</span> quote KyberSwap → USDC…`;
+    el.innerHTML = `<span class="spin">⏳</span> quote ${esc(tc.dex)} → ${esc(tc.quote)}…`;
     let r;
-    try { r = await getJson(`/api/swap/quote?token=${sw.token}&pct=${sw.pct}&slippage=${sw.slip}`, null, 30000); } catch (e) { r = { ok: false, error: e.message }; }
+    try { r = await getJson(`/api/swap/quote?token=${encodeURIComponent(sw.token)}&pct=${sw.pct}&slippage=${sw.slip}`, null, 30000); } catch (e) { r = { ok: false, error: e.message }; }
     if (seq !== sw.seq || !$("#swQuote")) return;
     sw.last = r;
     if (!r.ok || !r.kyber) {
-      $("#swQuote").innerHTML = `<span class="warn">KyberSwap: ${esc(r.error || "nggak ada rute")}</span><br><span class="muted">Swap tetap bisa kalau ada pool Uniswap (batas ${esc(String(sw.info.maxBelowMarketPct))}% / max loss).</span>`;
+      $("#swQuote").innerHTML = `<span class="warn">${esc(tc.dex)}: ${esc(r.error || "nggak ada rute")}</span><br><span class="muted">Swap tetap bisa kalau ada ${esc(tc.fallback)} (batas ${esc(String(sw.info.maxBelowMarketPct))}% / max loss).</span>`;
       return;
     }
     const k = r.kyber, bad = r.belowPct != null && r.belowPct > sw.info.maxBelowMarketPct;
     $("#swQuote").innerHTML = `<div class="swbig">${fmtNum(r.amount)} ${esc(r.symbol || "")} ${r.inUsd ? `<span class="muted">(${mU(r.inUsd)} di harga pool)</span>` : ""}</div>
-      <div class="swbig">→ <b>${fmtNum(k.out)} ${esc(r.quote)}</b> ${r.outUsd != null ? `<span class="muted">${mU(r.outUsd)}</span>` : ""}</div>
-      <div>minimal diterima <b>${fmtNum(k.min)} ${esc(r.quote)}</b> (slippage ${r.slippagePct}%)${r.belowPct != null ? ` · <span class="${bad ? "neg" : r.belowPct > 5 ? "warn" : "pos"}">${r.belowPct > 0 ? r.belowPct.toFixed(1) + "% di bawah" : "di atas"} harga pool</span>` : ""}</div>
-      <div class="muted">rute KyberSwap: ${esc((k.dexes || []).join(", ") || "?")}${k.gasUsd ? ` · gas ≈ ${mU(k.gasUsd)}` : ""}</div>
-      ${bad ? `<div class="neg">Quote ini kejauhan di bawah harga pool: KyberSwap nggak dipakai, terminal coba lewat pool Uniswap.</div>` : ""}`;
+      <div class="swbig">→ <b>${fmtNum(k.out)} ${esc(r.quote || tc.quote)}</b> ${r.outUsd != null ? `<span class="muted">${mU(r.outUsd)}</span>` : ""}</div>
+      <div>minimal diterima <b>${fmtNum(k.min)} ${esc(r.quote || tc.quote)}</b> (slippage ${r.slippagePct}%)${r.belowPct != null ? ` · <span class="${bad ? "neg" : r.belowPct > 5 ? "warn" : "pos"}">${r.belowPct > 0 ? r.belowPct.toFixed(1) + "% di bawah" : "di atas"} harga pool</span>` : ""}</div>
+      <div class="muted">rute ${esc(tc.dex)}: ${esc((k.dexes || []).join(", ") || "?")}${k.gasUsd ? ` · gas ≈ ${mU(k.gasUsd)}` : ""}</div>
+      ${bad ? `<div class="neg">Quote ini kejauhan di bawah harga pool: ${esc(tc.dex)} nggak dipakai, terminal coba lewat ${esc(tc.fallback)}.</div>` : ""}`;
   }, debounce ? 450 : 0);
 }
 async function doSwap() {
-  const t = sw.tokens.find(x => x.token === sw.token), r = sw.last;
+  const t = sw.tokens.find(x => (x.token || x.mint) === sw.token), r = sw.last, tc = chainTradeCopy();
   if (!sw.token || !guard()) return;
   const sym = (t && t.symbol) || (r && r.symbol) || String(sw.token || "?").slice(0, 8);
-  const msg = `Swap ${sw.pct === 100 ? "SEMUA" : sw.pct + "%"} ${sym}${r && r.kyber ? ` → ≈ ${fmtNum(r.kyber.out)} ${r.quote} (minimal ${fmtNum(r.kyber.min)})` : " → USDC"}?\n\nSlippage ${sw.slip}%. Dikirim pakai key di .env.`;
+  const msg = `Swap ${sw.pct === 100 ? "SEMUA" : sw.pct + "%"} ${sym}${r && r.kyber ? ` → ≈ ${fmtNum(r.kyber.out)} ${r.quote || tc.quote} (minimal ${fmtNum(r.kyber.min)})` : ` → ${tc.quote}`}?\n\nSlippage ${sw.slip}%. Dikirim pakai key di .env.`;
   if (!practice() && !confirm(msg)) return;
   const b = $("#swGo");
   b.disabled = true; b.textContent = "jalan…";
@@ -1535,10 +1546,10 @@ async function doSwap() {
   try {
     const s = await trade.call("/api/trade/swap", { token: sw.token, pct: sw.pct, slippage: sw.slip });
     if (!s.ok) throw new Error(s.error);
-    toast(s.dryRun ? `🧪 swap ${sym} → USDC disimulasikan${s.note ? ": " + s.note : ""}` : `✓ ${sym} kejual → USDC${s.route ? " · " + s.route : ""}`);
+    toast(s.dryRun ? `🧪 swap ${sym} → ${tc.quote} disimulasikan${s.note ? ": " + s.note : ""}` : `✓ ${sym} kejual → ${tc.quote}${s.route ? " · " + s.route : ""}`);
     closeModal();
     if (state.wallet) loadPortfolio();
-  } catch (e) { alert("Swap gagal: " + e.message); b.disabled = false; b.textContent = "Swap"; }
+  } catch (e) { alert("Swap gagal: " + e.message); b.disabled = false; b.textContent = `Swap → ${tc.quote}`; }
   activity.kick();
 }
 

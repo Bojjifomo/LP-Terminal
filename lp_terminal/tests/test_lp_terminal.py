@@ -304,6 +304,8 @@ class TestWebServer(unittest.TestCase):
         import dlmm_terminal.node as d_node
 
         # 1) Live ephemeral tasks in feed.recent()
+        with feed._lock:
+            feed._tasks.clear()
         feed.task_start("pools:solana", "solana", "scan", "[SOL] Scan pools", detail="Ambil pool DLMM…")
         feed.task_update("pools:solana", "Memproses 77 pool…")
         snap = feed.recent("all")

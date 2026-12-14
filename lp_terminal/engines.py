@@ -339,7 +339,7 @@ def execute_elysium(action: str, body: dict, wallet: str, cfg: dict, store, on_s
         lst = eng.cleanup_list(w)
         args = ["--tokens", json.dumps(lst), "--minusd", str(float(body.get("minusd") or 1)),
                 "--maxloss", str(float(body.get("maxloss") or cfg["trade"]["maxLossPct"]))]
-        return eng.run_trade("cleanup.mjs", args, w, 900, kind="cleanup", auto_=auto_, title="Cleanup: jual sisa token → USDC")
+        return _normalize_cleanup_result(eng.run_trade("cleanup.mjs", args, w, 900, kind="cleanup", auto_=auto_, title="Cleanup: jual sisa token → USDC"))
 
     return {"ok": False, "error": f"aksi Elysium '{action}' tidak dikenal"}
 
@@ -454,12 +454,12 @@ def execute_rh(action: str, body: dict, wallet: str, cfg: dict, on_step=None) ->
             on_step(f"Menjalankan cleanup.mjs ({len(lst)} token)…")
         res = r_node.run("cleanup.mjs", args + extra, timeout=900, on_step=on_step)
         res["practice"] = prac
-        return res
+        return _normalize_cleanup_result(res)
 
     if action == "swap":
         tok = str(body.get("token") or "").strip().lower()
         lst = eng.cleanup_list(w)
-        t = next((x for x in lst if x["token"] == tok), None)
+        t = next((x for x in lst if str(x.get("token") or "").lower() == tok), None)
         if not t:
             return {"ok": False, "error": "token tidak ada di daftar wallet RH"}
         args = ["--pool", t["pool"], "--amount", "all", "--maxloss", str(cfg["trade"]["maxLossPct"])]
@@ -778,7 +778,11 @@ def execute_solana(action: str, body: dict, wallet: str, cfg: dict, on_step=None
         pool, pos_ids = _resolve_positions()
         if not pool or not pos_ids:
             return {"ok": False, "error": "posisi Solana tidak ketemu (refresh portfolio dulu)"}
-        results = [d_node.run("claim_fee.mjs", ["--pool", pool, "--position", pid], timeout=300) for pid in pos_ids]
+        results = []
+        for idx, pid in enumerate(pos_ids, 1):
+            if on_step:
+                on_step(f"Klaim fee posisi {idx}/{len(pos_ids)} ({pid[:8]}…)…")
+            results.append(d_node.run("claim_fee.mjs", ["--pool", pool, "--position", pid], timeout=300, on_step=on_step))
         ok = all(r.get("ok") for r in results)
         return {"ok": ok, "results": results, "error": next((r.get("error") for r in results if not r.get("ok")), None)}
 
@@ -1447,7 +1451,10 @@ def execute_bnb(action: str, body: dict, wallet: str, cfg: dict, on_step=None) -
                 "--slippage", str(float(body.get("slippage") or cfg["trade"].get("slippagePct", 1)))]
         res = _run_bnb_node(args + extra, timeout=600, on_step=on_step)
         if action == "reenter":
-            return _track_v4(res, kind="ladder")
+            res = _track_v4(res, kind="ladder")
+            if res.get("ok") and not res.get("dryRun") and not res.get("noop") and body.get("id"):
+                res.setdefault("newId", str(body["id"]))
+            return res
         if action == "claim" and res.get("ok") and not res.get("dryRun"):
             c_usd = res.get("claimedUsd") if res.get("claimedUsd") is not None else body.get("feesUsd")
             if c_usd:
@@ -1460,7 +1467,10 @@ def execute_bnb(action: str, body: dict, wallet: str, cfg: dict, on_step=None) -
             return {"ok": False, "error": "posisi BNB tidak ketemu (refresh portfolio dulu)"}
         to = str(body.get("to") or "ask")
         args = ["--action", "flip", "--pool", pool, "--ids", ",".join(ids), "--to", to]
-        return _track_v4(_run_bnb_node(args + extra, timeout=600, on_step=on_step), kind="ask" if to == "ask" else "ladder")
+        res = _track_v4(_run_bnb_node(args + extra, timeout=600, on_step=on_step), kind="ask" if to == "ask" else "ladder")
+        if res.get("ok") and not res.get("dryRun") and not res.get("noop") and body.get("id"):
+            res.setdefault("newId", str(body["id"]))
+        return res
 
     if action == "swap":
         tok = str(body.get("token") or "").strip()
@@ -1473,7 +1483,7 @@ def execute_bnb(action: str, body: dict, wallet: str, cfg: dict, on_step=None) -
         args = ["--action", "cleanup", "--tokens", json.dumps(body.get("tokens") or []),
                 "--minusd", str(float(body.get("minusd") or 1)),
                 "--slippage", str(float(body.get("slippage") or cfg["trade"].get("slippagePct", 1)))]
-        return _run_bnb_node(args + extra, timeout=600, on_step=on_step)
+        return _normalize_cleanup_result(_run_bnb_node(args + extra, timeout=600, on_step=on_step))
 
     return {"ok": False, "error": f"aksi BNB '{action}' belum didukung"}
 
