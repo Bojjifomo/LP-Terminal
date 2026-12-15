@@ -1,0 +1,206 @@
+# CODEBASE_MAP — `Bojjifomo/LP-Terminal`
+
+> Generated via `/office-map` on 2026-12-15 01:46 UTC · **176 files** (65,957 lines).  
+> Unified 4-Chain LP Execution Terminal (Elysium · Robinhood Chain · Solana DLMM · BNB Chain, port 8899).  
+> **Minimal-Context Rule**: Read this map first and open ONLY the 1–5 target files needed.
+
+## `(root)`
+
+| File | Lines | Purpose | Primary Exports / Symbols |
+| :--- | ---: | :--- | :--- |
+| `README.md` | 51 | ◈ LP Terminal | – |
+
+## `dlmm_terminal`
+
+| File | Lines | Purpose | Primary Exports / Symbols |
+| :--- | ---: | :--- | :--- |
+| `dlmm_terminal/PANDUAN_MAC_HP.md` | 186 | DLMM Web di Mac mini + MacBook + HP — Panduan Setup | – |
+| `dlmm_terminal/README.md` | 321 | DLMM Terminal: filter entry + auto exit (Solana LP) | – |
+| `dlmm_terminal/__init__.py` | 4 | DLMM terminal: entry filter + exit monitor for SOL-quoted Meteora DLMM pools. | – |
+| `dlmm_terminal/__main__.py` | 3 | – | – |
+| `dlmm_terminal/activity.py` | 53 | Fee activity over the last 24h, from hourly history: catches "dead, then suddenly alive" | `features`, `revived`, `describe` |
+| `dlmm_terminal/api.py` | 109 | Tiny Meteora DLMM data API client (stdlib only, no key needed). | `urlopen`, `get`, `pool`, `list_pools`, `ohlcv`, `open_portfolio`, `position_pnl`, `portfolio` |
+| `dlmm_terminal/benchmark.py` | 236 | Benchmark wallet: what kind of pools a proven LP wallet enters, and does a live pool look like that. | `group_entries`, `entry_features`, `build`, `profile`, `bands_for`, `match`, `candidate_dims` |
+| `dlmm_terminal/blast.py` | 218 | Top-N pool blast: one Telegram message every N minutes, laid out like the | `vol_mcap_fit`, `dex_5m`, `token_stats`, `row`, `top`, `ago`, `layer2`, `filter_text` |
+| `dlmm_terminal/cli.py` | 885 | DLMM terminal CLI. | `env_files`, `load_env`, `env_report`, `load_config`, `append`, `read_rows`, `notify`, `candles_1h` |
+| `dlmm_terminal/exits.py` | 119 | Exit rules for an open SOL-only DLMM position (spec section 4). | `Tick`, `State`, `evaluate` |
+| `dlmm_terminal/filters.py` | 190 | Entry filter: features -> gates -> flags -> decision (spec sections 1, 5). | `sol_side`, `token_of`, `to_token_in_sol`, `fee_apr`, `features`, `max_position_sol`, `planned_size_sol`, `gates` |
+| `dlmm_terminal/install_signal.sh` | 127 | bin/sh | – |
+| `dlmm_terminal/node.py` | 191 | Bridge to the Node executor (Meteora SDK) and a raw-transaction relay. | `rpc_url`, `ready`, `log_rpc`, `last_json`, `run`, `key_configured`, `trade_wallet`, `ladder_args` |
+| `dlmm_terminal/settings.py` | 163 | Settings you change from the web (⚙): a flat overlay on config.json in data/settings.json. | `get_path`, `set_path`, `load`, `apply`, `clean`, `save`, `reset`, `form` |
+| `dlmm_terminal/web.py` | 787 | DLMM terminal, web version: Meteora DLMM SOL pools with the spec v1 entry check, | `dex_market`, `verdict`, `token_pools`, `pool_rows`, `ping_rows`, `prefs_load`, `prefs_set`, `watchlist` |
+| `dlmm_terminal/executor/claim_fee.mjs` | 69 | Claim accrued swap fees from one Meteora DLMM position WITHOUT removing liquidity or closing it. | `arg` |
+| `dlmm_terminal/executor/cleanup.mjs` | 92 | Wallet cleanup: sell leftover tokens to SOL (Jupiter) and close empty token accounts (their rent comes back). | – |
+| `dlmm_terminal/executor/close_position.mjs` | 97 | Close one Meteora DLMM position: remove 100% liquidity, claim fees, close the account. | `arg` |
+| `dlmm_terminal/executor/flip_bidask.mjs` | 152 | Native Meteora DLMM Bid-Ask Flip on Solana (same bin range width as previous position, NO swap). | `child`, `tokenBalance` |
+| `dlmm_terminal/executor/keys.mjs` | 21 | The trading key, from the environment only (never from a request): | `loadSigner` |
+| `dlmm_terminal/executor/ladder.mjs` | 34 | RH ladder plan, the same as MET.planLadder in "MET Pool". Pure: no RPC. | `planLadder` |
+| `dlmm_terminal/executor/open_ladder.mjs` | 255 | Open a SOL-only ladder on a Meteora DLMM pool, RH style: `slices` positions of equal | `buildSlice`, `sendWithRetry` |
+| `dlmm_terminal/executor/reenter.mjs` | 148 | Close ladder positions of one pool, sell the token that came out back to SOL, and (re-entry) open the | `child` |
+| `dlmm_terminal/executor/rpc.mjs` | 116 | One place that decides which RPC a script talks to, and counts every request, so the | `PUBLIC_RPC`, `isTransientFetchError`, `resilientFetch`, `countingFetch`, `keyedUrl`, `tradeConnection`, `withReadConnection`, `rpcStats` |
+| `dlmm_terminal/executor/sell.mjs` | 33 | Sell a token the wallet holds for SOL (Jupiter, else its Meteora DLMM pool), with the max-loss guard. | – |
+| `dlmm_terminal/executor/swap.mjs` | 220 | Sell a token for SOL: Jupiter first, then straight into the token's Meteora DLMM SOL pool when | `WSOL`, `getJson`, `jupQuote`, `bestDlmmPool`, `dlmmQuote`, `dlmmPools`, `simErr`, `logSale` |
+| `dlmm_terminal/executor/test_ladder.mjs` | 22 | node dlmm_terminal/executor/test_ladder.mjs — the RH ladder plan (no RPC). | – |
+| `dlmm_terminal/executor/test_rpc.mjs` | 58 | Offline test for HTTP/2 GOAWAY / UND_ERR_INFO retry in rpc.mjs | – |
+| `dlmm_terminal/executor/wallet.mjs` | 8 | Prints the trading wallet's address (never the key): {"ok":true,"pubkey":"..."} | – |
+| `dlmm_terminal/scriptable/DLMM Rules.js` | 1006 | icon-color: deep-purple; icon-glyph: filter; | `tieQuotient`, `pyFixed`, `makeConfig`, `getPath`, `setPath`, `applySettings`, `cleanSetting`, `settingsScreen` |
+| `dlmm_terminal/scriptable/MET Pool.js` | 4145 | Variables used by Scriptable. | `readSettings`, `writeSettings`, `normStrategy`, `reloadConfig`, `specLog`, `specLogRows`, `fmtSol`, `fmtUsd` |
+| `dlmm_terminal/scriptable/MET Portfolio.js` | 4492 | Variables used by Scriptable. | `readSettings`, `writeSettings`, `exitFrom`, `reloadSettings`, `pingRanks`, `exitStatePath`, `loadExitState`, `saveExitState` |
+| `dlmm_terminal/scriptable/MET Secrets.example.js` | 129 | ============================================================================ | – |
+| `dlmm_terminal/scriptable/PANDUAN_IPHONE.md` | 172 | DLMM Terminal di iPhone — Panduan Install | – |
+| `dlmm_terminal/scriptable/build_iphone_pack.sh` | 26 | bin/bash | – |
+| `dlmm_terminal/scriptable/stamp_rules.py` | 43 | Stamp dlmm_terminal/config.json and data/benchmark.json into "DLMM Rules.js". | `strip_notes`, `stamp`, `main` |
+| `dlmm_terminal/scriptable/test_rules.mjs` | 44 | MET Portfolio's exit rules, run outside Scriptable: node dlmm_terminal/scriptable/test_rules.mjs | – |
+| `dlmm_terminal/scriptable/tests/harness_pool.mjs` | 85 | Runs "MET Pool.js" (app mode) in Node against the live Meteora API, with Scriptable's UI classes stubbed, | – |
+| `dlmm_terminal/scriptable/tests/make_golden.py` | 124 | Record what the Python terminal says about a fixed set of pools, so the JavaScript twin in | `strip_notes`, `main` |
+| `dlmm_terminal/scriptable/tests/test_dlmm_rules.mjs` | 157 | "DLMM Rules" (phone) against Python's own answers. Run: node dlmm_terminal/scriptable/tests/test_dlmm_rules.mj | `check`, `same` |
+| `dlmm_terminal/share/PANDUAN.md` | 128 | DLMM Terminal — Panduan Mulai | – |
+| `dlmm_terminal/share/build_share.sh` | 24 | bin/bash | – |
+| `dlmm_terminal/tests/__init__.py` | 0 | – | – |
+| `dlmm_terminal/tests/test_auto_exit.py` | 84 | – | `AutoExitTest` |
+| `dlmm_terminal/tests/test_benchmark.py` | 237 | – | `pos`, `BenchmarkTests`, `BlastTests`, `RevivalTests`, `GmgnFilterTests` |
+| `dlmm_terminal/tests/test_dlmm_terminal.py` | 212 | – | `snap`, `candles`, `FilterTests`, `tick`, `ExitTests`, `EnvTests`, `WebVerdictTests` |
+| `dlmm_terminal/tests/test_settings.py` | 45 | – | `SettingsTest` |
+| `dlmm_terminal/web/app.js` | 1077 | DLMM Web: pools + spec v1 entry check + detail/chart + portfolio exits. | `showFatal`, `loadTokenPools`, `nice`, `spark`, `getJson`, `loadPools`, `loadPing`, `loadWatch` |
+| `dlmm_terminal/web/index.html` | 144 | – | – |
+| `dlmm_terminal/web/style.css` | 287 | – | – |
+
+## `elysium_terminal`
+
+| File | Lines | Purpose | Primary Exports / Symbols |
+| :--- | ---: | :--- | :--- |
+| `elysium_terminal/PANDUAN_MAC_HP.md` | 162 | Elysium Terminal di Mac mini + iPhone + MacBook | – |
+| `elysium_terminal/README.md` | 293 | Elysium Terminal: buka posisi + liat portfolio di Elysium | – |
+| `elysium_terminal/__init__.py` | 1 | Elysium Terminal: LP on Elysium (chain 99901) — Uniswap v4 and Uniswap v3 (ElysiumSwap + official Uniswap). | – |
+| `elysium_terminal/__main__.py` | 3 | – | – |
+| `elysium_terminal/activity.py` | 460 | On-chain swap index for Elysium: Uniswap v4 (PoolManager) and Uniswap v3 (both factories). | `lp_fee_v4`, `lp_fee_v3`, `Index` |
+| `elysium_terminal/auto.py` | 494 | Auto rules per position: take profit, stop loss, and what to do when the price leaves the range. | `clean_global`, `clean_rule`, `is_empty`, `next_to_price`, `decide`, `Store`, `run_once` |
+| `elysium_terminal/chain.py` | 641 | Elysium mainnet (99901) reads: JSON-RPC with fallback, Multicall3, v3 and v4 helpers. | `urlopen`, `get_json`, `RpcError`, `rpc_urls`, `alchemy_daily_cap`, `budget_view`, `rpc_urls`, `rpc` |
+| `elysium_terminal/cli.py` | 277 | Elysium Terminal CLI. | `env_files`, `load_env`, `practice_mode`, `env_report`, `load_config`, `append`, `notify`, `make_index` |
+| `elysium_terminal/depth.py` | 110 | Liquidity depth of one pool around a range: how much liquidity sits at each price. | `window`, `segments`, `read` |
+| `elysium_terminal/feed.py` | 116 | 📡 Aktivitas: what the executor is doing right now, step by step, for the panel in the corner. | `configure`, `clear`, `start`, `step`, `finish`, `recent` |
+| `elysium_terminal/filters.py` | 147 | Entry check for one pool: gates (must pass), flags (warnings), and the verdict. | `best_fee_pct_day`, `fee_pace_24h`, `vol_mcap_24h`, `vol_mcap_fit`, `evaluate`, `max_position_usd`, `planned_size_usd` |
+| `elysium_terminal/groups.py` | 117 | Which position NFTs belong together, so two opens in the same pool stay two rows. | `tag_of`, `load`, `register`, `prune`, `group_positions` |
+| `elysium_terminal/journal.py` | 143 | 📊 Jurnal + Review: what each position you closed made, and which entry rules it went against. | `load`, `record`, `chains`, `review`, `to_csv` |
+| `elysium_terminal/keccak.py` | 61 | Keccak-256 (the Ethereum hash) in pure Python (copied from rh_wallet_finder). | `keccak256`, `selector`, `topic` |
+| `elysium_terminal/kyber.py` | 34 | KyberSwap aggregator quotes for the 🔁 Swap window (read only; the sale itself runs in executor/swap.mjs). | `quote` |
+| `elysium_terminal/lptape.py` | 175 | LP tape (from LP Web): who added or pulled liquidity in a pool lately, how much, and where. | `amounts`, `decode`, `Tape` |
+| `elysium_terminal/market.py` | 86 | DexScreener on chain id `elysium`: TVL, mcap, icons. Free, no key. | `pairs`, `search` |
+| `elysium_terminal/narrative.py` | 200 | 🔎 Narasi: research what a token's story is, who is talking about it, and its red flags, before you open a posi | `token_info`, `prompt`, `ProviderError`, `find_claude`, `ask_claude_code`, `cached`, `research` |
+| `elysium_terminal/node.py` | 144 | Bridge to the Node executor (ethers), which holds the key and signs. | `ready`, `last_json`, `run`, `key_configured`, `trade_wallet`, `ladder_args` |
+| `elysium_terminal/pools.py` | 427 | Pool table: chain index + DexScreener + token metadata, one row per pool, plus PING. | `quote_mode`, `quote_ok`, `mark_clones`, `Book` |
+| `elysium_terminal/portfolio.py` | 459 | A wallet's v3 and v4 LP positions on Elysium, one row per thing you opened, from chain. | `amounts`, `single_sided_quote`, `ladder_deposit_usd`, `v4_position_ids`, `read_v4`, `unclaimed_v4`, `v3_token_ids`, `read_v3` |
+| `elysium_terminal/settings.py` | 187 | Settings you change from the web (⚙): a flat overlay on config.json in data/settings.json. | `get_path`, `set_path`, `load`, `apply`, `clean`, `save`, `reset`, `form` |
+| `elysium_terminal/tight.py` | 411 | Tight-range LP math and pair signals. | `align_range`, `range_status`, `value_split`, `quote_swap_frac`, `gross_yield`, `net_estimate`, `assess`, `realized_move` |
+| `elysium_terminal/web.py` | 1208 | Elysium Terminal, web version: Uniswap v4 and v3 pools on Elysium with the entry check, PING, | `code_version`, `prefs_set`, `watchlist`, `watch_set`, `pool_rows`, `blast_text`, `portfolio_of`, `depth_of` |
+| `elysium_terminal/executor/cleanup.mjs` | 28 | Sell leftover tokens (from ladders) back to the pool's quote. USDC, HYPE and WHYPE are never sold. | – |
+| `elysium_terminal/executor/close.mjs` | 44 | Close (decrease + collect + burn) or claim fees. One transaction. | `closePositions` |
+| `elysium_terminal/executor/lib.mjs` | 605 | Elysium Terminal executor. Chain 99901. | `CHAIN_ID`, `POOL_MANAGER`, `POSITION_MANAGER`, `STATE_VIEW`, `UNIVERSAL_ROUTER`, `PERMIT2`, `ZERO`, `USDC` |
+| `elysium_terminal/executor/open_ladder.mjs` | 75 | Open a quote-only ladder below the price. v4 pool id (32 bytes) or v3 pool address (20 bytes). | – |
+| `elysium_terminal/executor/reenter.mjs` | 182 | Close + swap, and optionally re-open, for one ladder. | – |
+| `elysium_terminal/executor/swap.mjs` | 355 | Sell the non-quote token of a pool back to USDC / HYPE / WHYPE. | `swapInPool`, `sellViaPools`, `KYBER_API`, `kyberCall`, `kyberQuote`, `kyberBuild`, `kyberSell`, `sellToken` |
+| `elysium_terminal/executor/tight.mjs` | 192 | A tight range, start to finish, in one run. | – |
+| `elysium_terminal/executor/wallet.mjs` | 6 | Prints the trading wallet's address. Never prints the key. | – |
+| `elysium_terminal/executor/tests/test_live_sim.mjs` | 126 | Live read-only simulation on Elysium. Sends nothing. | `main` |
+| `elysium_terminal/executor/tests/test_offline.mjs` | 100 | Encoding + ladder math. No RPC, nothing is sent. | – |
+| `elysium_terminal/scriptable/Elysium Pool.js` | 717 | Variables used by Scriptable. | `keccakBytes`, `poolIdOf`, `httpJson`, `rpc`, `multicall`, `getLogs`, `tokenMeta`, `decodeString` |
+| `elysium_terminal/scriptable/Elysium Portfolio.js` | 920 | Variables used by Scriptable. | `keccakBytes`, `poolIdOf`, `httpJson`, `rpc`, `multicall`, `getLogs`, `tokenMeta`, `decodeString` |
+| `elysium_terminal/scriptable/README.md` | 64 | Elysium di iPhone (Scriptable): Pool + Portfolio, baca doang | – |
+| `elysium_terminal/scriptable/build.mjs` | 26 | Builds the two Scriptable files from src/: the shared core goes into each one, so a phone | – |
+| `elysium_terminal/scriptable/src/core.js` | 276 | ============================== CORE (shared) ============================== | `keccakBytes`, `poolIdOf`, `httpJson`, `rpc`, `multicall`, `getLogs`, `tokenMeta`, `decodeString` |
+| `elysium_terminal/scriptable/src/pool.js` | 442 | Variables used by Scriptable. | `scan`, `seedFromDexScreener`, `resolveKeys`, `dexPairs`, `buildRows`, `markClones`, `evaluate`, `sortRows` |
+| `elysium_terminal/scriptable/src/portfolio.js` | 645 | Variables used by Scriptable. | `amounts`, `singleSidedQuote`, `heldIds`, `readPositions`, `poolStates`, `unclaimed`, `balances`, `load` |
+| `elysium_terminal/scriptable/tests/shim.mjs` | 146 | Just enough of Scriptable's API to run the two scripts under Node: widgets are recorded as a | `makeEnv`, `runScript`, `widgetHtml`, `tableText` |
+| `elysium_terminal/scriptable/tests/test_scriptable.mjs` | 164 | Offline checks for the two Scriptable scripts (no network): built files are current, the | `slice` |
+| `elysium_terminal/tests/__init__.py` | 0 | – | – |
+| `elysium_terminal/tests/test_auto.py` | 303 | Offline tests: positions stay separate, and the auto rules do what they say. No RPC, no wallet. | `nft`, `row`, `Grouping`, `Depth`, `Decide`, `Runner` |
+| `elysium_terminal/tests/test_elysium_terminal.py` | 451 | Offline tests: no network. python3 -m unittest elysium_terminal.tests.test_elysium_terminal | `row`, `Selectors`, `Fees`, `ChainMath`, `Ladder`, `Verdict`, `QuoteUniverse`, `Clones` |
+| `elysium_terminal/tests/test_tight.py` | 209 | Offline tests for tight-range math and pair signals. No RPC, no wallet, no broadcast. | `TickWidth`, `YieldUnits`, `Hysteresis`, `Review` |
+| `elysium_terminal/tests/test_upgrades.py` | 286 | Offline tests for the features from DLMM Flip Terminal and LP Web: flip, journal/review, LP tape, | `row`, `FlipDecide`, `FlipRunner`, `Journal`, `LpTape`, `Feed`, `Narrative`, `ActivityLog` |
+| `elysium_terminal/web/app.js` | 1735 | Elysium Terminal web: Uniswap v4 + v3 on Elysium. Entry check, PING, watchlist, ladder zap, portfolio. | `showFatal`, `nice`, `spark`, `getJson`, `loadPools`, `runSearch`, `loadWatch`, `toggleWatch` |
+| `elysium_terminal/web/index.html` | 168 | – | – |
+| `elysium_terminal/web/style.css` | 428 | – | – |
+
+## `lp_terminal`
+
+| File | Lines | Purpose | Primary Exports / Symbols |
+| :--- | ---: | :--- | :--- |
+| `lp_terminal/__init__.py` | 2 | LP Terminal — Unified Multi-Chain LP Terminal (Elysium · Robinhood Chain · Solana DLMM). | – |
+| `lp_terminal/__main__.py` | 4 | – | – |
+| `lp_terminal/cli.py` | 88 | CLI entrypoint for LP Terminal (`python3 -m lp_terminal web`). | `load_env`, `practice_mode`, `load_chain_config`, `main` |
+| `lp_terminal/engines.py` | 1740 | Real on-chain engine bridges for Elysium, Robinhood Chain, and Solana DLMM. | `ensure_elysium`, `ensure_rh`, `record_rh_flip`, `normalize_rh_portfolio`, `ladder_plan`, `execute_elysium`, `execute_rh`, `ensure_solana` |
+| `lp_terminal/import_env.py` | 182 | Import existing .env files from elysium_terminal, rh_terminal, and dlmm_terminal into LP-Terminal. | `parse_env`, `find_sources`, `build_merged`, `import_all`, `main` |
+| `lp_terminal/web.py` | 926 | Unified Multi-Chain Web Server for LP Terminal (Elysium · Robinhood Chain · Solana DLMM). | `init_runtime`, `get_watchlist`, `toggle_watchlist`, `is_allowed_address`, `get_pools`, `get_portfolio`, `get_overview`, `run_trade_action` |
+| `lp_terminal/adapters/__init__.py` | 1 | Chain adapters for LP Terminal (EVM: Elysium + RH; Solana: Meteora DLMM). | – |
+| `lp_terminal/adapters/base.py` | 217 | Common helpers and abstract interface for every chain adapter. | `ssl_context`, `http_json`, `rank_ping`, `ping_payload`, `mark_clones`, `run_node`, `BaseAdapter` |
+| `lp_terminal/adapters/evm/__init__.py` | 1 | EVM adapter package (shared by Elysium & Robinhood Chain). | – |
+| `lp_terminal/adapters/evm/adapter.py` | 356 | Shared EVM Adapter for Elysium (99901) and Robinhood Chain (4663). | `EvmAdapter` |
+| `lp_terminal/adapters/evm/keccak.py` | 61 | Keccak-256 (the Ethereum hash) in pure Python (copied from rh_wallet_finder). | `keccak256`, `selector`, `topic` |
+| `lp_terminal/adapters/evm/kyber.py` | 36 | KyberSwap aggregator quotes for EVM chains (e.g. Elysium -> USDC). | `quote` |
+| `lp_terminal/adapters/solana/__init__.py` | 1 | Solana Meteora DLMM + Jupiter adapter package. | – |
+| `lp_terminal/adapters/solana/adapter.py` | 213 | Solana Meteora DLMM Adapter (pools via Meteora API, quotes via Jupiter -> USDC). | `SolanaAdapter` |
+| `lp_terminal/adapters/solana/jupiter.py` | 32 | Jupiter swap quotes for Solana tokens -> USDC. | `quote` |
+| `lp_terminal/core/__init__.py` | 1 | Shared chain-agnostic core modules for LP Terminal. | – |
+| `lp_terminal/core/auto.py` | 587 | Auto rules per position: take profit, stop loss, and what to do when the price leaves the range. | `clean_global`, `clean_rule`, `is_empty`, `next_to_price`, `decide_claim`, `decide`, `Store`, `run_once` |
+| `lp_terminal/core/chains.py` | 181 | Chain registry for LP Terminal: Elysium (EVM), Robinhood Chain (EVM), and Solana (Meteora DLMM). | `get_chain` |
+| `lp_terminal/core/feed.py` | 133 | Live multi-chain activity feed (persisted to data/activity_log.jsonl). | `init`, `task_start`, `task_update`, `task_end`, `start`, `step`, `finish`, `clear` |
+| `lp_terminal/core/filters.py` | 147 | Entry check for one pool: gates (must pass), flags (warnings), and the verdict. | `best_fee_pct_day`, `fee_pace_24h`, `vol_mcap_24h`, `vol_mcap_fit`, `evaluate`, `max_position_usd`, `planned_size_usd` |
+| `lp_terminal/core/journal.py` | 98 | Unified multi-chain trade journal & review analytics (data/journal.jsonl). | `record`, `load`, `review`, `to_csv` |
+| `lp_terminal/core/narrative.py` | 61 | Narrative research via local Claude Code CLI (`claude -p`), cached 6h per chain+token. | `find_claude`, `cached`, `research` |
+| `lp_terminal/core/notify.py` | 23 | Multi-chain Telegram notification helper (optional, uses TELEGRAM_BOT_TOKEN & TELEGRAM_CHAT_ID). | `send` |
+| `lp_terminal/core/risk_roadmap.py` | 217 | Top 1% LP Risk Roadmap & Expectancy Guardrails (stdlib only). | `recovery_math`, `suggest_range_width`, `size_position_with_stop`, `journal_expectancy`, `validate_pretrade_checklist` |
+| `lp_terminal/core/settings.py` | 173 | Unified per-chain Settings overlay on top of config.json (data/<chain>/settings.json). | `deep_merge`, `get_path`, `set_path`, `load_overlay`, `apply`, `clean`, `save_overlay`, `form` |
+| `lp_terminal/core/tight.py` | 411 | Tight-range LP math and pair signals. | `align_range`, `range_status`, `value_split`, `quote_swap_frac`, `gross_yield`, `net_estimate`, `assess`, `realized_move` |
+| `lp_terminal/executors/evm/bnb_v3.mjs` | 1115 | BNB Smart Chain (56) V3 LP & Swap Executor (PancakeSwap V3 + Uniswap V3 + KyberSwap BSC) | `parseArgs`, `getProvider`, `getSigner`, `readSlot0`, `poolMeta`, `alignDown`, `alignUp`, `pctToTicks` |
+| `lp_terminal/executors/evm/cleanup.mjs` | 28 | Sell leftover tokens (from ladders) back to the pool's quote. USDC, HYPE and WHYPE are never sold. | – |
+| `lp_terminal/executors/evm/close.mjs` | 44 | Close (decrease + collect + burn) or claim fees. One transaction. | `closePositions` |
+| `lp_terminal/executors/evm/lib.mjs` | 604 | Elysium Terminal executor. Chain 99901. | `CHAIN_ID`, `POOL_MANAGER`, `POSITION_MANAGER`, `STATE_VIEW`, `UNIVERSAL_ROUTER`, `PERMIT2`, `ZERO`, `USDC` |
+| `lp_terminal/executors/evm/open_ladder.mjs` | 75 | Open a quote-only ladder below the price. v4 pool id (32 bytes) or v3 pool address (20 bytes). | – |
+| `lp_terminal/executors/evm/reenter.mjs` | 175 | Close + swap, and optionally re-open, for one ladder. | – |
+| `lp_terminal/executors/evm/swap.mjs` | 355 | Sell the non-quote token of a pool back to USDC / HYPE / WHYPE. | `swapInPool`, `sellViaPools`, `KYBER_API`, `kyberCall`, `kyberQuote`, `kyberBuild`, `kyberSell`, `sellToken` |
+| `lp_terminal/executors/evm/tight.mjs` | 192 | A tight range, start to finish, in one run. | – |
+| `lp_terminal/executors/evm/wallet.mjs` | 6 | Prints the trading wallet's address. Never prints the key. | – |
+| `lp_terminal/executors/solana/cli.mjs` | 90 | Solana DLMM + Jupiter executor CLI for LP Terminal. | `main` |
+| `lp_terminal/tests/__init__.py` | 0 | – | – |
+| `lp_terminal/tests/test_lp_terminal.py` | 500 | Unit and HTTP integration tests for LP Terminal (core + adapters + web API). | `TestCore`, `TestWebServer` |
+| `lp_terminal/tests/test_risk_roadmap.py` | 123 | Unit & endpoint tests for lp_terminal.core.risk_roadmap and journal/web integrations. | `TestRiskRoadmap` |
+| `lp_terminal/web/app.js` | 2201 | Elysium Terminal web: Uniswap v4 + v3 on Elysium. Entry check, PING, watchlist, ladder zap, portfolio. | `showFatal`, `nice`, `spark`, `getJson`, `safeRow`, `loadPools`, `runSearch`, `loadWatch` |
+| `lp_terminal/web/index.html` | 181 | – | – |
+| `lp_terminal/web/multichain.js` | 81 | Multi-chain bridge for LP Terminal (Elysium · RH · Solana DLMM). | – |
+| `lp_terminal/web/style.css` | 454 | – | – |
+| `lp_terminal/web/theme.css` | 532 | – | – |
+
+## `rh_terminal`
+
+| File | Lines | Purpose | Primary Exports / Symbols |
+| :--- | ---: | :--- | :--- |
+| `rh_terminal/PANDUAN_MAC_HP.md` | 249 | RH Terminal di Mac mini + iPhone + MacBook Pro — Panduan Setup | – |
+| `rh_terminal/README.md` | 101 | RH Terminal: LP Uniswap V4 di Robinhood Chain (versi Mac / web) | – |
+| `rh_terminal/__init__.py` | 1 | RH Terminal: Uniswap V4 LP terminal for Robinhood Chain (pools, entry check, ladders, portfolio, exits). | – |
+| `rh_terminal/__main__.py` | 3 | – | – |
+| `rh_terminal/activity.py` | 235 | On-chain swap index: every Uniswap V4 pool quoted in USDG or ETH that is trading now. | `lp_fee`, `Index` |
+| `rh_terminal/chain.py` | 453 | Robinhood Chain (4663) reads: JSON-RPC with fallback, Multicall3, logs, ABI helpers. | `urlopen`, `get_json`, `RpcError`, `LogRangeError`, `endpoints`, `rpc_urls`, `max_log_span`, `health` |
+| `rh_terminal/cli.py` | 310 | RH Terminal CLI. | `env_files`, `secrets_file`, `read_secrets`, `load_env`, `practice_mode`, `env_report`, `load_config`, `append` |
+| `rh_terminal/filters.py` | 147 | Entry check for one pool: gates (must pass), flags (warnings), and the verdict. | `best_fee_pct_day`, `fee_pace_24h`, `vol_mcap_24h`, `vol_mcap_fit`, `evaluate`, `max_position_usd`, `planned_size_usd` |
+| `rh_terminal/keccak.py` | 61 | Keccak-256 (the Ethereum hash) in pure Python (copied from rh_wallet_finder). | `keccak256`, `selector`, `topic` |
+| `rh_terminal/market.py` | 85 | DexScreener: TVL, market cap, price changes, buys/sells, pool age, icon. Free, no key. | `pairs`, `search` |
+| `rh_terminal/node.py` | 177 | Bridge to the Node executor (ethers), which holds the key and signs. | `ready`, `last_json`, `run`, `key_configured`, `trade_wallet`, `ladder_args` |
+| `rh_terminal/pools.py` | 264 | Pool table: chain index + DexScreener + token metadata -> one row per pool, with the | `quote_ok`, `mark_clones`, `Book` |
+| `rh_terminal/portfolio.py` | 317 | A wallet's Uniswap V4 positions on Robinhood Chain, one row per ladder (pool), from chain state. | `amounts`, `single_sided_quote`, `position_ids`, `read_positions`, `unclaimed`, `wallet_balances`, `exit_events`, `portfolio` |
+| `rh_terminal/settings.py` | 184 | Settings you change from the web (⚙): a flat overlay on config.json in data/settings.json. | `get_path`, `set_path`, `load`, `apply`, `clean`, `save`, `reset`, `form` |
+| `rh_terminal/web.py` | 650 | RH Terminal, web version: Uniswap V4 pools on Robinhood Chain with the entry check, PING, | `code_version`, `prefs_set`, `watchlist`, `watch_set`, `pool_rows`, `blast_text`, `portfolio_of`, `auto_load` |
+| `rh_terminal/executor/cleanup.mjs` | 29 | Sell leftover tokens in the wallet to USDG / ETH, each through the pool given for it. | – |
+| `rh_terminal/executor/close.mjs` | 38 | Close (burn: withdraw 100% + collect fees) or claim fees from positions, one transaction. | `closePositions` |
+| `rh_terminal/executor/lib.mjs` | 391 | RH Terminal executor: Uniswap V4 on Robinhood Chain (4663), signed with the key in .env. | `CHAIN_ID`, `POOL_MANAGER`, `POSITION_MANAGER`, `STATE_VIEW`, `UNIVERSAL_ROUTER`, `PERMIT2`, `ZERO`, `USDG` |
+| `rh_terminal/executor/open_ladder.mjs` | 57 | Open an RH ladder in a USDG / ETH / WETH pool, quote-only, below the price. | – |
+| `rh_terminal/executor/reenter.mjs` | 136 | Close + swap, re-entry, or mirrored Bid-Ask flip for the slices of one ladder on Robinhood Chain. | – |
+| `rh_terminal/executor/swap.mjs` | 89 | Sell a token for the pool's quote (USDG or ETH) through the Universal Router, on an exact PoolKey. | `sellToken` |
+| `rh_terminal/executor/wallet.mjs` | 6 | Prints the trading wallet's address (never the key): {"ok":true,"address":"0x..."} | – |
+| `rh_terminal/executor/tests/test_live_sim.mjs` | 171 | Live simulation of every executor action on Robinhood Chain, sending nothing. | `erc20Slots`, `permit2Slot`, `fundedOverrides`, `planFor` |
+| `rh_terminal/scriptable/RH_Pool.js` | 5067 | Variables used by Scriptable. | `weierstrass`, `assertJacPoint`, `constTimeNegate`, `sliceDER`, `parseDERInt`, `parseDERSignature`, `concatBytes`, `bytesToHex` |
+| `rh_terminal/scriptable/RH_Portfolio.js` | 9725 | Variables used by Scriptable. | `weierstrass`, `assertJacPoint`, `constTimeNegate`, `sliceDER`, `parseDERInt`, `parseDERSignature`, `concatBytes`, `bytesToHex` |
+| `rh_terminal/tests/__init__.py` | 0 | – | – |
+| `rh_terminal/tests/test_rh_terminal.py` | 407 | Offline tests: no network. python3 -m unittest rh_terminal.tests.test_rh_terminal | `row`, `LpFee`, `Chain`, `Ladder`, `Verdict`, `Settings`, `Secrets`, `SwapIndex` |
+| `rh_terminal/web/app.js` | 848 | RH Terminal web: Robinhood Chain Uniswap V4 pools + entry check + PING + watchlist + ladder zap, | `showFatal`, `nice`, `spark`, `getJson`, `loadPools`, `runSearch`, `loadWatch`, `toggleWatch` |
+| `rh_terminal/web/index.html` | 145 | – | – |
+| `rh_terminal/web/style.css` | 285 | – | – |
