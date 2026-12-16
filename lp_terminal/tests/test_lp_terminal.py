@@ -495,6 +495,25 @@ class TestWebServer(unittest.TestCase):
         miss = web.get_trade_job("nonexistent-job")
         self.assertFalse(miss["ok"])
 
+    def test_solana_flip_bidask_tracking_and_http_contract(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from lp_terminal import engines
+
+        with tempfile.TemporaryDirectory() as td:
+            with patch.object(engines, "DATA", Path(td)):
+                engines.record_solana_flip(["posAsk111", "posAsk222"], "ask", 350.0)
+                flips = engines._load_solana_flips()
+                self.assertEqual(flips["posAsk111"]["kind"], "ask")
+                self.assertEqual(flips["posAsk222"]["depositUsd"], 350.0)
+
+        code, data = self._post("/api/trade/flip?chain=solana", {"id": "sol-pool123", "to": "ask", "depositUsd": 350.0})
+        self.assertEqual(code, 200)
+        self.assertTrue(data["ok"])
+        self.assertTrue(data.get("dryRun"))
+        feed.clear()
+
 
 if __name__ == "__main__":
     unittest.main()

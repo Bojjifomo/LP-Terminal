@@ -838,26 +838,42 @@ async function cleanupWallet(btn) {
 // ask (token-only, from a flip) the price ran up through = all quote: flip re-opens it below the price.
 function flipTo(p) {
   if (p.hooked || p.dynamicFee) return null;
+  if (window.__lpChain === "solana") {
+    if (p.kind === "ask") return p.state === "below" ? "ask" : "bid";
+    return p.state === "above" ? "bid" : "ask";
+  }
   if (p.kind === "ask") return p.state === "above" ? "bid" : null;
   return p.state === "below" ? "ask" : null;
 }
 function flipBtn(p, dis) {
   const to = flipTo(p);
   if (!to) return "";
-  const ready = (autoOf(p.id) || {}).flipReady;
-  return `<button class="btn ${ready ? "go" : ""}" data-act="flip" data-id="${p.id}" ${dis} title="${to === "ask" ? `Close, lalu buka lagi ${esc(p.symbol)}-nya (nggak dijual) sebagai range bentuk sama di ATAS harga` : `Close, lalu buka lagi ${esc(p.quoteSymbol)}-nya sebagai range bentuk sama di BAWAH harga`}">🔁 Flip → ${to}</button>`;
+  const isSol = window.__lpChain === "solana";
+  const ready = (autoOf(p.id) || {}).flipReady || (p.kind === "ask" ? p.state === "above" : p.state === "below");
+  const label = isSol
+    ? (to === "ask" ? "🔁 Flip BidAsk" : "🔁 Flip → Bid")
+    : `🔁 Flip → ${to}`;
+  const tip = isSol
+    ? (to === "ask"
+        ? `Close posisi lama, pakai ${esc(p.symbol)} yang sudah ke-convert (TIDAK dijual), lalu buka lagi posisi Meteora BidAsk di ATAS harga dengan range sama seperti sebelumnya`
+        : `Close posisi lama, lalu buka lagi SOL sebagai posisi Meteora BidAsk di BAWAH harga dengan range sama seperti sebelumnya`)
+    : (to === "ask"
+        ? `Close, lalu buka lagi ${esc(p.symbol)}-nya (nggak dijual) sebagai range bentuk sama di ATAS harga`
+        : `Close, lalu buka lagi ${esc(p.quoteSymbol)}-nya sebagai range bentuk sama di BAWAH harga`);
+  return `<button class="btn ${ready ? "go" : ""}" data-act="flip" data-id="${p.id}" ${dis} title="${tip}">${label}</button>`;
 }
 const flipPos = p => {
   const to = flipTo(p);
   const isSol = window.__lpChain === "solana";
+  const rngInfo = p.widthPct != null ? ` (lebar range ~${Number(p.widthPct).toFixed(1)}%, bin span sama persis)` : " (range bin sama seperti sebelumnya)";
   const descAsk = isSol
-    ? `3) Dibuka lagi full ${p.symbol} di ATAS harga sekarang pakai natural Meteora BidAsk (range bin sama seperti sebelumnya)`
+    ? `3) Dibuka lagi full ${p.symbol} yang sudah ke-convert di ATAS harga sekarang pakai Meteora BidAsk${rngInfo}`
     : `3) Dibuka lagi full ${p.symbol} di ATAS harga sekarang (${shapeWord(p)}, bobot terbalik Bid-Ask: makin naik makin gede 1:2:...:n)`;
-  return act(p, "/api/trade/flip", { to },
+  return act(p, "/api/trade/flip", { to, depositUsd: p.depositUsd },
     to === "ask"
-      ? `FLIP → ASK ${posName(p)}\n1) Close (fee ikut)\n2) ${p.symbol} yang keluar TIDAK dijual\n${descAsk}\n\nTokennya kejual jadi ${p.quoteSymbol} bertahap saat harga balik naik. Lanjut?`
-      : `FLIP → BID ${posName(p)}\n1) Close (fee ikut)\n2) ${p.quoteSymbol} yang keluar dibuka lagi di BAWAH harga sekarang (${isSol ? "natural Meteora BidAsk, range sama" : "mirrored Bid-Ask 1:2:...:n, makin turun makin gede"})\n\nLanjut?`,
-    s => s.notReady ? "belum ketembus on-chain, nggak dikirim" : s.dryRun ? `Close lolos; flip → ${to} baru jalan kalau live.` : `flip → ${to} selesai`);
+      ? `FLIP → BIDASK (ASK) ${posName(p)}\n1) Close posisi lama (fee ikut di-claim)\n2) ${p.symbol} yang sudah ke-convert TIDAK dijual\n${descAsk}\n\nTokennya kejual jadi ${p.quoteSymbol} bertahap saat harga balik naik. Lanjut?`
+      : `FLIP → BIDASK (BID) ${posName(p)}\n1) Close posisi lama (fee ikut di-claim)\n2) ${p.quoteSymbol} yang keluar dibuka lagi di BAWAH harga sekarang (${isSol ? `Meteora BidAsk${rngInfo}` : "mirrored Bid-Ask 1:2:...:n, makin turun makin gede"})\n\nLanjut?`,
+    s => s.notReady ? "belum ketembus on-chain, nggak dikirim" : s.dryRun ? `Close lolos; flip → ${to} baru jalan kalau live.` : `flip BidAsk → ${to} selesai`);
 };
 
 // ---------- auto rules (per position) ----------

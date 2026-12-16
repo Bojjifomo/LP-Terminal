@@ -600,6 +600,34 @@ def solana_search(term: str, cached_rows: list[dict], cfg: dict) -> list[dict]:
     return hit[:50]
 
 
+def _solana_flips_path() -> Path:
+    return DATA / "solana" / "flips.json"
+
+
+def _load_solana_flips() -> dict:
+    p = _solana_flips_path()
+    try:
+        if p.exists():
+            data = json.loads(p.read_text())
+            if isinstance(data, dict):
+                return data
+    except Exception:
+        pass
+    return {}
+
+
+def record_solana_flip(positions: list[str], kind: str, deposit_usd: float | None = None) -> None:
+    if not positions:
+        return
+    flips = _load_solana_flips()
+    entry = {"kind": kind, "depositUsd": deposit_usd, "ts": int(time.time())}
+    for pid in positions:
+        flips[str(pid)] = entry
+    p = _solana_flips_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(flips, indent=2))
+
+
 def solana_portfolio(wallet: str, cfg: dict, balances_fn=None) -> dict | None:
     """Real on-chain Meteora DLMM portfolio via dlmm_terminal, normalized to unified app.js USD schema."""
     d_web, dlmm_cfg = ensure_solana()
@@ -610,6 +638,7 @@ def solana_portfolio(wallet: str, cfg: dict, balances_fn=None) -> dict | None:
     bal_extra = balances_fn(wallet) if callable(balances_fn) else {}
     wallet_sol = pf.get("walletSol") if pf.get("walletSol") is not None else bal_extra.get("native")
     wallet_usdc = bal_extra.get("quote")
+    sol_flips = _load_solana_flips()
 
     # Group positions by pool so multi-slice ladders show as clean rows matching Elysium/RH
     by_pool: dict[str, dict] = {}
@@ -681,6 +710,9 @@ def solana_portfolio(wallet: str, cfg: dict, balances_fn=None) -> dict | None:
     for g in by_pool.values():
         below_all = int(g.pop("_belowCount", 0)) >= int(g.get("posCount") or 1)
         g["state"] = "in" if int(g.get("inRangeCount") or 0) > 0 else ("below" if below_all else "above")
+        pos_ids = [str(x.get("tokenId") or "") for x in (g.get("positions") or [])]
+        fmeta = next((sol_flips[pid] for pid in pos_ids if pid in sol_flips), None)
+        g["kind"] = str(fmeta.get("kind") or "bid") if isinstance(fmeta, dict) else "bid"
         r_min, r_max, px = g.get("rangeMin"), g.get("rangeMax"), g.get("price")
         g["rangePct"] = round(((px - r_min) / (r_max - r_min)) * 100.0, 2) if (px is not None and r_min is not None and r_max is not None and r_max > r_min) else None
         g["widthPct"] = round(((r_max - r_min) / r_min) * 100.0, 2) if (r_min and r_max and r_min > 0) else None
@@ -816,11 +848,22 @@ def execute_solana(action: str, body: dict, wallet: str, cfg: dict, on_step=None
         pool, pos_ids = _resolve_positions()
         if not pool or not pos_ids:
             return {"ok": False, "error": "posisi Solana tidak ketemu (refresh portfolio dulu)"}
-        to = str(body.get("to") or "ask")
+        to = str(body.get("to") or "ask").lower()
+        if to not in ("ask", "bid"):
+            to = "ask"
         if on_step:
             on_step(f"Menjalankan flip_bidask.mjs (→ {to} · {len(pos_ids)} posisi)…")
         res = d_node.run("flip_bidask.mjs", ["--pool", pool, "--positions", ",".join(pos_ids), "--to", to], timeout=900, on_step=on_step)
         if res.get("ok") and not res.get("dryRun"):
+            new_positions = [str(x) for x in (res.get("positions") or []) if x]
+            if new_positions:
+                dep_usd = None
+                try:
+                    raw_dep = body.get("depositUsd")
+                    dep_usd = float(raw_dep) if raw_dep is not None else None
+                except Exception:
+                    dep_usd = None
+                record_solana_flip(new_positions, "ask" if to == "ask" else "bid", dep_usd)
             res.setdefault("newId", str(body.get("id") or f"sol-{pool[:10]}"))
         return res
 
