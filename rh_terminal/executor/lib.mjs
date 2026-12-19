@@ -347,7 +347,7 @@ export async function sendTx(signer, { to, data, value = 0n, label = "tx" }, { d
 const TRANSFER = ethers.id("Transfer(address,address,uint256)");
 export function receivedFromLogs(logs, owner, tokens) {
   const me = owner.toLowerCase(), out = {};
-  for (const t of tokens) if (t !== ZERO) out[t] = 0n;
+  for (const t of tokens) if (t.toLowerCase() !== ZERO) out[t.toLowerCase()] = 0n;
   for (const l of logs || []) {
     const t = l.address.toLowerCase();
     if (!(t in out) || l.topics[0] !== TRANSFER || l.topics.length < 3) continue;

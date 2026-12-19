@@ -3,14 +3,7 @@
 import {broadcast,receipt,limit,checkQuote,checkTick,floorAmount,withdrawal,attributable,minimum} from "./safety.mjs";
 import { ethers } from "ethers";
 
-const CHAIN_ID = 56;
-const RPCS = [
-  (process.env.BNB_RPC_URL || "").trim(),
-  "https://bsc-dataseed.bnbchain.org",
-  "https://bsc-dataseed1.defibit.io",
-  "https://bsc-dataseed1.ninicoin.io",
-  "https://bsc-dataseed2.bnbchain.org",
-].filter(Boolean);
+import { CHAIN_ID, RPCS, V4_SV } from "./bnb_rpc.mjs";
 
 const USDT = "0x55d398326f99059ff775485246999027b3197955";
 const USDC = "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d";
@@ -20,7 +13,6 @@ const STABLES = new Set([USDT, USDC]);
 const QUOTES = new Set([USDT, USDC, WBNB, ZERO]);
 
 const V4_PM = "0x7a4a5c919ae2541aed11041a1aeee68f1287f95b";
-const V4_SV = "0xd13dd3d6e93f276fafc9db9e6bb47c1180aee0c4";
 const PERMIT2 = "0x000000000022d473030f116ddee9f6b43ac78ba3";
 const MULTICALL3 = "0xcA11bde05977b3631167028862bE2a173976CA11";
 const MULTICALL3_ABI = [

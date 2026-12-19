@@ -1,4 +1,4 @@
-import { trace } from "../../lp_terminal/executors/trace.mjs";
+import { trace, beforeFirstSignature } from "../../lp_terminal/executors/trace.mjs";
 
 export function chunks(active, width, isX, limit=69) {
   if (![active,width,limit].every(Number.isSafeInteger) || width<1 || limit<1 || width>100000)
@@ -72,6 +72,7 @@ export async function sendOnce(connection,tx,signers,stage) {
   tx.lastValidBlockHeight=expiry.lastValidBlockHeight;
   const keys=typeof signers==="function"?signers(tx):signers;
   tx.feePayer=keys[0].publicKey;
+  beforeFirstSignature();
   tx.sign(...keys);
   return submit(connection,tx,expiry,stage);
 }

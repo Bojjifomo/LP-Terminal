@@ -508,6 +508,7 @@ def _run_once(store: Store, rows: list[dict], partial: bool, now: float, execute
       sent      at least one transaction was sent before a failure
       newId     the group id of the position a re-entry opened
     """
+    from . import notify
     say = say or (lambda text: None)
     view = store.view()
     g = view["global"]
@@ -543,7 +544,7 @@ def _run_once(store: Store, rows: list[dict], partial: bool, now: float, execute
         try:
             res = execute(d["action"], rule, row, d) or {}
         except Exception as exc:                      # the executor bridge itself broke
-            res = {"ok": False, "error": str(exc)[:240]}
+            res = {"ok": False, "error": "Executor interrupted", "status": "confirmation_unknown"}
         if res.get("requiresAttention") or res.get("status") in ("partial", "confirmation_unknown"):
             res = {**res, "ok": False, "sent": True, "notReady": False}
         if res.get("notReady") and not res.get("sent"):                             # on chain it is not crossed yet: wait, count nothing
@@ -568,7 +569,10 @@ def _run_once(store: Store, rows: list[dict], partial: bool, now: float, execute
             store.patch(gid, {**patch, "fails": fails, "lastFire": now})
             store.log({"ts": now, "id": gid, "symbol": sym, "kind": "fail", "action": d["action"], "error": err,
                        "sent": bool(res.get("sent"))})
-            say(f"❌ AUTO {sym}: {patch['msg']}")
+            if patch["status"] == "attention":
+                notify.critical(store.dir.name, gid, {**res, "requiresAttention": True})
+            else:
+                say(f"❌ AUTO {sym}: {patch['status']}")
             done.append({"id": gid, "ok": False, "action": d["action"], "msg": patch["msg"]})
             continue
         if d["action"] == "exit":
@@ -589,6 +593,7 @@ def _run_once(store: Store, rows: list[dict], partial: bool, now: float, execute
             patch = {**fired, "status": "armed", "msg": msg, "fails": 0, "count": n, "flipReady": None, "flipNotified": None}
             if not res.get("newId"):
                 store.patch(gid, {**fired, "status":"attention","msg":"Verify new position"})
+                notify.critical(store.dir.name, gid, {**res, "requiresAttention": True, "stage": "verify"})
                 done.append({"id":gid, "ok":False, "requiresAttention":True})
                 continue
             if res.get("newId") and res["newId"] != gid:

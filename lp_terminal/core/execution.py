@@ -2,11 +2,13 @@
 import fcntl
 from contextvars import ContextVar
 
+sign_deadline = ContextVar("sign_deadline", default=0)
 _trace = ContextVar("execution_trace", default="")
 
 
 def child_env(env):
-    return {**env, "LP_EXEC_TRACE": _trace.get()}
+    return {**env, "LP_EXEC_TRACE": _trace.get(),
+            "LP_SIGN_DEADLINE_MS": str(sign_deadline.get() or "")}
 
 
 def events(path):
@@ -125,18 +127,25 @@ def guarded(directory, chain, action, params, execute):
         record = dict(chain=chain, action=action, id=str(params.get("id") or "")[:120],
                       operationId=uuid.uuid4().hex, started=time.time(), status="running", recent=recent)
         trace = root / "execution-events.jsonl"
+        expired = Path(str(trace) + ".expired")
+        expired.unlink(missing_ok=True)
         trace.write_text("")
         write(state, record)
         try:
+            deadline_token = sign_deadline.set(0)
             token = _trace.set(str(trace.resolve()))
             try:
                 result = execute()
             finally:
+                sign_deadline.reset(deadline_token)
                 _trace.reset(token)
             if not isinstance(result, dict) or type(result.get("ok")) is not bool:
                 result = unknown("result")
         except Exception:
             result = unknown()
+        if expired.exists() and trace.stat().st_size == 0:
+            from .preflight import rejected
+            result = rejected("rpc_circuit_open" if expired.read_text() == "circuit" else "expired_before_signature")
         if result.get("requiresAttention") or result.get("status") in ("partial", "confirmation_unknown"):
             result.update(ok=False, requiresAttention=True)
         if not result["ok"] and not (result.get("notReady") or result.get("dryRun") or
@@ -160,4 +169,7 @@ def guarded(directory, chain, action, params, execute):
             result = unknown(log[-1]["stage"], hashes=record["hashes"])
             record.update(status=result["status"], requiresAttention=True, stage=result["stage"])
         write(state, record)
+        if record["requiresAttention"]:
+            result.update(hashes=record["hashes"], completedStages=record["completedStages"],
+                          stage=record["stage"])
         return {**result, "operationId":record["operationId"]}

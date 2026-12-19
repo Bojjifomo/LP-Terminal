@@ -214,3 +214,10 @@
   `dlmm_terminal/executor/test_execution_adversarial.mjs` — offline fault injection.
 - `lp_terminal/core/cockpit.py` — execution status, manual review, global auto pause and checklist preview for the web terminal.
 - `lp_terminal/tests/test_cockpit.py`, `lp_terminal/tests/test_desk.mjs`, `lp_terminal/tests/check_layout.py` — offline API, UI state and responsive browser checks.
+
+### Stage 3 operational safety
+
+- `lp_terminal/core/preflight.py` and `lp_terminal/executors/preflight.mjs` — live unified open, tight-open, flip, reenter and auto gates. A read-only probe uses the primary trading RPC. `LP_SNAPSHOT_MAX_AGE_SEC` defaults to 30 seconds (positive, up to 300). A failed probe or observed rate limit trips a process-local 30-second chain cooldown. The first signature must meet the deadline. Subsequent legs retain their own checks.
+- `lp_terminal/executors/evm/bnb_rpc.mjs` — shared BNB chain, primary RPC and V4 state view constants.
+- `lp_terminal/core/notify.py` — optional Telegram critical alerts with the existing bot and chat configuration. In-memory delivery queue (64), 1.1 seconds between sends and 60-second operation deduplication. Local reconciliation remains authoritative. Offline mode disables delivery.
+- `lp_terminal/tests/test_ops.py`, `lp_terminal/executors/evm/tests/test_parity.mjs` — offline alert, circuit-breaker, snapshot and cross-executor regression checks.

@@ -1,4 +1,4 @@
-import {trace} from "../trace.mjs";
+import { trace, beforeFirstSignature } from "../trace.mjs";
 
 export function limit(pct, cap=5) {
   if (!Number.isFinite(pct) || pct<0.01 || pct>cap) throw Error("Invalid execution limit");
@@ -49,6 +49,7 @@ export function attributable(before,after,received) {
 // Sign once. Log the deterministic transaction hash before transport can become ambiguous.
 export async function broadcast(wallet,request,hashOf,stage) {
   const prepared=await wallet.populateTransaction(request);
+  beforeFirstSignature();
   const raw=await wallet.signTransaction(prepared);
   const hash=hashOf(raw);
   trace(hash,stage);

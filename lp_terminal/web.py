@@ -25,7 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import __version__, engines
-from .core import execution, cockpit
+from .core import execution, cockpit, preflight
 from .adapters.evm.adapter import EvmAdapter
 from .adapters.solana.adapter import SolanaAdapter
 from .cli import DATA, REPO_ROOT, load_chain_config, load_env, practice_mode
@@ -242,6 +242,7 @@ def _fetch_portfolio_live(cid: str, w: str, cfg: dict, force: bool = True) -> di
             pf = engines.bnb_portfolio(w, cfg)
         if pf is None:
             pf = ad.portfolio(w, cfg, force=force)
+        preflight.observe(cid, pf)
         bal = pf.get("balances") or {}
         norm_bal = {
             "usdc": bal.get("usdc") if bal.get("usdc") is not None else bal.get("quote"),
@@ -258,6 +259,9 @@ def _fetch_portfolio_live(cid: str, w: str, cfg: dict, force: bool = True) -> di
             "balances": norm_bal,
             "leftovers": pf.get("leftovers") or [],
         }
+    except Exception as exc:
+        preflight.observe(cid, exc)
+        raise
     finally:
         feed.task_end(tkey)
 
@@ -279,7 +283,7 @@ def _refresh_pf_bg(cid: str, w: str) -> None:
             if w:
                 _jsave(DATA / cid / "pf_cache.json", {"wallet": w.lower(), "data": fresh})
         except Exception as exc:
-            print(f"[pf:{cid}] bg refresh: {exc}", file=sys.stderr, flush=True)
+            print(f"[pf:{cid}] background refresh failed", file=sys.stderr, flush=True)
         finally:
             with _CACHE_LOCK:
                 _REFRESHING.discard(rkey)
@@ -385,7 +389,20 @@ def get_overview(force: bool = False) -> dict:
     }
 
 
-def run_trade_action(chain_id: str, action: str, params: dict) -> dict:
+_pause_lock = threading.Lock()
+
+
+def set_auto_pause(value):
+    with _pause_lock:
+        before = cockpit.paused(DATA)
+        result = cockpit.pause(DATA, value)
+        if before != result["paused"]:
+            notify.critical("global", "all", {"status": "paused" if value else "resumed",
+                                              "operationId": uuid.uuid4().hex})
+        return result
+
+
+def run_trade_action(chain_id: str, action: str, params: dict, *, decision=None) -> dict:
     init_runtime()
     if chain_id not in chains.CHAINS:
         return {"ok": False, "error": "Invalid chain"}
@@ -394,7 +411,25 @@ def run_trade_action(chain_id: str, action: str, params: dict) -> dict:
     def execute():
         if params.get("_auto") and cockpit.paused(DATA):
             return dict(ok=False, sent=False, retryable=True, notReady=True, error="Auto paused")
-        res = _dispatch(chain_id, action, params)
+        if params.get("_auto") or action in ("open", "tight-open", "reenter", "flip", "auto"):
+            pool = params.get("pool")
+            if not pool and params.get("id") and action in ("flip", "reenter"):
+                try:
+                    wallet = ADAPTERS[chain_id].wallet_from_env()
+                    pf = get_portfolio(chain_id, wallet, force=True)
+                    pool = next(r["pool"] for r in pf["rows"] if r["id"] == params["id"])
+                    params["pool"] = pool
+                except Exception:
+                    return preflight.rejected("missing_pool")
+            with preflight.watch_build(chain_id):
+                refusal = preflight.gate(chain_id, pool, decision)
+                if refusal:
+                    return refusal
+                if params.get("_auto") and cockpit.paused(DATA):
+                    return preflight.rejected("auto_paused")
+                res = _dispatch(chain_id, action, params)
+        else:
+            res = _dispatch(chain_id, action, params)
         if action == "claim" and params.get("_convert") and res.get("ok") and not res.get("dryRun"):
             token = str(params.get("token") or "")
             raw = (res.get("received") or {}).get(token.lower() if chain_id != "solana" else token)
@@ -406,7 +441,14 @@ def run_trade_action(chain_id: str, action: str, params: dict) -> dict:
                     return _partial_claim(res, sale)
                 res["swap"] = sale
         return res
-    return execution.guarded(DATA, chain_id, action, params, execute)
+    try:
+        result = execution.guarded(DATA, chain_id, action, params, execute)
+    except Exception:
+        # An unreadable trace or failed final write cannot prove non-submission.
+        result = execution.unknown(action)
+    if result.get("requiresAttention") or result.get("status") in ("partial", "confirmation_unknown"):
+        notify.critical(chain_id, result.get("id") or params.get("id"), result)
+    return result
 
 
 def _partial_claim(claim, sale):
@@ -440,6 +482,8 @@ def _dispatch(chain_id, action, params):
             if action in ("reenter","flip","open","tight-open") and not (
                     res.get("positions") or res.get("newId") or res.get("results") or res.get("opened")):
                 res = execution.unknown(action)
+        if not prac:
+            preflight.observe(cid, res)
         status = "simulated" if res.get("dryRun") else ("done" if res.get("ok") else "failed")
         feed.finish(aid, status, res)
         if res.get("ok") and not res.get("dryRun"):
@@ -455,6 +499,8 @@ def _dispatch(chain_id, action, params):
                 })
         return res
     except Exception as exc:
+        if not prac:
+            preflight.observe(cid, exc)
         err = execution.unknown(action)
         feed.finish(aid, "failed", err)
         return err
@@ -490,7 +536,8 @@ def start_trade_job(chain_id: str, action: str, params: dict) -> dict:
         try:
             res = run_trade_action(chain_id, action, clean_params)
         except Exception as exc:
-            res = {"ok": False, "error": str(exc)[:260]}
+            res = execution.unknown(action)
+            notify.critical(chain_id, clean_params.get("id"), res)
         with _TRADE_JOBS_LOCK:
             job["result"] = res if isinstance(res, dict) else {"ok": False, "error": "invalid result"}
             job["status"] = "done"
@@ -544,6 +591,12 @@ def _resolve_auto_wallet(chain_id: str) -> tuple[str, bool]:
 def _chain_auto_loop(chain_id: str) -> None:
     store = STORES[chain_id]
     store.recover(time.time())
+    try:
+        for item in cockpit.status(DATA, {chain_id: store}, practice_mode())["items"]:
+            if item.get("requiresAttention"):
+                notify.critical(chain_id, item.get("id"), item)
+    except Exception:
+        notify.critical(chain_id, None, execution.unknown("recovery"))
     while True:
         cfg = load_chain_config(chain_id)
         wait_s = max(30, int(float(cfg["web"].get("autoExitCheckMin", 1)) * 60))
@@ -558,7 +611,11 @@ def _chain_auto_loop(chain_id: str) -> None:
             tkey = f"auto:{chain_id}"
             feed.task_start(tkey, chain_id, "auto", f"[{ad.meta['short']}] Cek auto rules", detail="Evaluasi TP/SL/Trail/Claim…")
             try:
+                read_started = time.time()
                 pf = get_portfolio(chain_id, w, force=True)
+                stamp = pf.get("t")
+                decision_snapshot = {**pf, "t": min(read_started, stamp)
+                                     if type(stamp) in (float, int) and 0 < stamp <= time.time() else 0}
 
                 def _exec(action, rule, row, decision):
                     act_map = {"exit": "closeswap", "reentry": "reenter", "flip": "flip", "claim": "claim"}
@@ -567,7 +624,7 @@ def _chain_auto_loop(chain_id: str) -> None:
                         "ids": [p["tokenId"] for p in row.get("positions") or [] if "tokenId" in p],
                         "to": decision.get("to"), "_auto": True,
                         "_convert": decision.get("swapToken"), "token": row.get("token"),
-                    })
+                    }, decision=decision_snapshot)
                     return res
 
                 auto.run_once(store, pf.get("rows") or [], bool(pf.get("partial")), time.time(), _exec,
@@ -575,7 +632,7 @@ def _chain_auto_loop(chain_id: str) -> None:
             finally:
                 feed.task_end(tkey)
         except Exception as exc:
-            print(f"[auto:{chain_id}] {exc}", file=sys.stderr, flush=True)
+            print(f"[auto:{chain_id}] cycle failed", file=sys.stderr, flush=True)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -843,7 +900,7 @@ class Handler(BaseHTTPRequestHandler):
                             pin.encode(), str(body.get("pin","")).encode())))):
                     return self._json({"ok":False,"error":"Local access or PIN required"},403)
                 if u.path == "/api/auto/pause-all":
-                    return self._json(cockpit.pause(DATA, body.get("paused")))
+                    return self._json(set_auto_pause(body.get("paused")))
                 if u.path == "/api/execution/preview":
                     return self._json(cockpit.preview(body))
                 if body.get("chain")!=ch:

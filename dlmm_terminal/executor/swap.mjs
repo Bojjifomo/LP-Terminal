@@ -4,6 +4,7 @@
 //   Jupiter: price impact it reports, and (when a pool is known) the pool's active price.
 //   DLMM:    the pool's active price vs. what the swap quote returns.
 // Used by reenter.mjs (Close+swap / Re-entry / auto exit) and cleanup.mjs.
+import { beforeFirstSignature } from "../../lp_terminal/executors/trace.mjs";
 import { submit, sendOnce, proceeds, checkQuote } from "./safety.mjs";
 import { createRequire } from "node:module";
 import fs from "node:fs";
@@ -165,6 +166,7 @@ async function sellToSolInner(mint, rawAmount, opts) {
     if (dry) return { ...out, dryRun: true, simulated: true };
     checkQuote(q.otherAmountThreshold,fair,maxLossPct,started);
     if (BigInt(q.inAmount)!==amount || q.inputMint!==mint || q.outputMint!==WSOL) throw Error("Unexpected quote");
+    beforeFirstSignature();
     tx.sign([signer]);
     const sig=await submit(connection,tx,{blockhash:tx.message.recentBlockhash,lastValidBlockHeight:sw.lastValidBlockHeight},"swap");
     return settled(out,sig,amount);
