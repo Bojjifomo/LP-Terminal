@@ -212,3 +212,5 @@
 - `dlmm_terminal/executor/safety.mjs` — signed submission, receipts, range and price checks.
 - `lp_terminal/tests/test_execution_adversarial.py`, `lp_terminal/executors/evm/tests/test_execution_adversarial.mjs`,
   `dlmm_terminal/executor/test_execution_adversarial.mjs` — offline fault injection.
+- `lp_terminal/core/cockpit.py` — execution status, manual review, global auto pause and checklist preview for the web terminal.
+- `lp_terminal/tests/test_cockpit.py`, `lp_terminal/tests/test_desk.mjs`, `lp_terminal/tests/check_layout.py` — offline API, UI state and responsive browser checks.

@@ -21,11 +21,12 @@
   const origFetch = window.fetch.bind(window);
   window.fetch = function (input, init) {
     let url = typeof input === "string" ? input : (input && input.url) || "";
+    if (new URL(url,location.href).origin!==location.origin) return Promise.reject(Error("External requests disabled"));
     if (url.startsWith("/api/")) {
       const sep = url.includes("?") ? "&" : "?";
       if (!/[?&]chain=/.test(url)) url = url + sep + "chain=" + encodeURIComponent(window.__lpChain);
       init = Object.assign({}, init);
-      init.headers = Object.assign({}, init.headers || {}, { "X-LP-Chain": window.__lpChain });
+      init.headers = Object.assign({}, init.headers || {}, { "X-LP-Chain": new URL(url,location.href).searchParams.get("chain") || window.__lpChain });
       input = url;
     }
     return origFetch(input, init);
@@ -36,6 +37,7 @@
     const m = META[chain] || META.elysium;
     document.querySelectorAll("#chainSwitch button").forEach(b => {
       b.classList.toggle("on", b.dataset.c === chain);
+      b.setAttribute("aria-pressed",String(b.dataset.c===chain));
       b.onclick = () => switchChain(b.dataset.c);
     });
     const stEth = document.getElementById("stEth");
@@ -63,6 +65,7 @@
 
   document.addEventListener("DOMContentLoaded", applyChrome);
   document.addEventListener("keydown", e => {
+    if (document.querySelector("dialog[open]")) return;
     if (e.key === "Escape") {
       if (typeof window.closeModal === "function") window.closeModal();
       return;

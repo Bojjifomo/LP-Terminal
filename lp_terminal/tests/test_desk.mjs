@@ -1,0 +1,65 @@
+// Exercise the shipped pure renderers and status polling with no network or browser.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+const source=readFileSync(new URL("../web/app.js",import.meta.url),"utf8");
+const section=(a,b)=>source.slice(source.indexOf(a),source.indexOf(b,source.indexOf(a)));
+function setup(){
+  const elements={};
+  const ctx=vm.createContext({
+    $:key=>elements[key]??={classList:{toggle(){},remove(){}}},
+    chainId:()=>"solana", state:{}, fmtUsd:String, esc:String,
+    getJson:async()=>ctx.response
+  });
+  vm.runInContext([
+    section("const toNum =", "\n"),
+    section("function safePfRow","async function loadPortfolio"),
+    section("const desk=","function paintRPC"),
+    "function paintRPC(){}",
+    section("async function syncDesk","async function showAttention"),
+    "this.ui=desk"
+  ].join("\n"),ctx);
+  return ctx;
+}
+const sample={state:"in",price:100,rangeMin:95,rangeMax:120,id:"p"};
+test("single bin centred, near boundary and unavailable data",()=>{
+  const c=setup();
+  assert.equal(c.rangeData({...sample,rangeMin:100,rangeMax:100}).ratio,.5);
+  c.ui.filter="near";
+  assert.equal(c.matchesPosition(sample,{}),true);
+  assert.equal(c.matchesPosition({...sample,price:105},{}),false);
+  assert.equal(c.rangeData({}),null);
+  assert.match(c.rangeStrip(sample),/5.00% ke OOR/);
+});
+test("fee coverage needs actual IL or a hold benchmark",()=>{
+  const c=setup();
+  assert.match(c.breakdown(c.safePfRow({feesUsd:4,pnlUsd:1})),/belum tersedia/);
+  assert.match(c.breakdown(c.safePfRow({feesUsd:4,ilUsd:-2})),/menutup/);
+  assert.match(c.breakdown(c.safePfRow({feesUsd:1,ilUsd:-2})),/Kurang/);
+});
+test("practice, live, malformed status and pause",async()=>{
+  const c=setup();
+  c.response={ok:true,items:[],practice:true,paused:false};
+  await c.syncDesk();
+  assert.equal(c.$("#practiceBar").textContent,"PRACTICE MODE");
+  c.response.practice=false;c.response.paused=true;
+  await c.syncDesk();
+  assert.equal(c.$("#practiceBar").textContent,"LIVE REAL MONEY");
+  assert.equal(c.$("#pauseAll").textContent,"Resume all");
+  c.response={ok:true,items:[]};
+  assert.equal(await c.syncDesk(),null);
+  assert.equal(c.$("#practiceBar").textContent,"MODE UNKNOWN");
+});
+test("chain lock and attention filter distinguish other chains and rule-only holds",()=>{
+  const c=setup();
+  c.ui.filter="attention";
+  c.ui.items=[{locked:true,chain:"bnb"}];
+  assert.equal(c.locked(),"");
+  c.ui.items=[{locked:true,chain:"solana"}];
+  assert.match(c.locked(),/Locked/);
+  c.ui.items=[{id:"p",chain:"solana",requiresAttention:true,ruleOnly:true}];
+  assert.equal(c.locked(),"");
+  assert.equal(c.matchesPosition(sample,{}),true);
+  assert.equal(c.matchesPosition({...sample,id:"q"},{}),false);
+});

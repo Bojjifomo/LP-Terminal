@@ -370,7 +370,7 @@ function renderPools() {
     const v = r.verdict || {}, pg = pingOf(r.pool);
     const reasons = [...(v.reasons || []).filter(x => !x.ok), ...(v.info || [])].slice(0, 2).map(x => nice(x.text)).join(" · ") || ((v.gatesFailed || []).length ? "" : "gates pass");
     const fee1hPct = r.tvlUsd && r.fees["1h"] != null ? r.fees["1h"] / r.tvlUsd * 100 : null;
-    const icon = r.icon ? `<img src="${esc(r.icon)}" alt="" loading="lazy">` : `<span class="ph"></span>`;
+    const icon = localIcon(r.icon) ? `<img src="${esc(r.icon)}" alt="" loading="lazy">` : `<span class="ph"></span>`;
     const rank = (pg ? `<span class="rank ${fresh.has(r.pool) ? "new" : ""}" title="PING #${pg.rank}">📡#${pg.rank}</span>` : "")
       + (r.clone ? `<span class="rank clone" title="Kloningan: ${r.clone.others} token lain pakai simbol ini${r.clone.original ? ", yang paling tua " + esc(r.clone.original) : ""}">🧬</span>` : "");
     const star = `<button class="star ${watched(r.pool) ? "on" : ""}" data-star="${r.pool}" title="watchlist">${watched(r.pool) ? "★" : "☆"}</button>`;
@@ -412,7 +412,7 @@ function renderDetail(r, keepChart) {
   $("#detail").innerHTML = `
     <div class="sheetbar"><button class="btn" data-closesheet>✕ Tutup</button><span class="spacer"></span><b>${esc(r.symbol)}</b></div>
     <div class="dh"><button class="star ${watched(r.pool) ? "on" : ""}" data-star="${r.pool}" title="watchlist">${watched(r.pool) ? "★" : "☆"}</button>
-      <span class="sym">${r.icon ? `<img src="${esc(r.icon)}" alt="">` : ""}<span class="name">${esc(r.symbol)}</span>${qchip(r)}</span>
+      <span class="sym">${localIcon(r.icon) ? `<img src="${esc(r.icon)}" alt="">` : ""}<span class="name">${esc(r.symbol)}</span>${qchip(r)}</span>
       <span class="muted">fee ${r.lpFeePct}%${r.dynamicFee ? " (dinamis)" : ""} · spacing ${r.tickSpacing}</span>
       <span class="addr" title="copy CA token" data-copy="${r.token}">CA ${short(r.token)} ⧉</span>
       <span class="spacer"></span>
@@ -491,15 +491,26 @@ const trade = {
     if (!t.local && !t.pin) return "Trading cuma dari Mac yang jalanin server (atau set LP_WEB_PIN di .env buat dari HP)";
     return "";
   },
-  async call(url, body) {
+  async call(url, body, summary="") {
     if (this.info && this.info.pin && !this.info.local && !this.pin) {
       const p = prompt("PIN trading (ELYSIUM_WEB_PIN):");
       if (!p) throw new Error("dibatalin");
       this.pin = p;
     }
     const isLongTrade = url.startsWith("/api/trade/");
+    if (isLongTrade) {
+      if (desk.submitting) throw Error("Eksekusi lain sedang berjalan");
+      desk.submitting=true;
+    }
     try {
-      const payload = Object.assign({}, body, { pin: this.pin }, isLongTrade ? { async: true } : {});
+      if (isLongTrade) {
+        const latest=await syncDesk();
+        if (!latest || latest.practice!==this.info?.practice) throw Error("Mode berubah. Refresh terminal.");
+        if (locked()) throw Error("Eksekusi terkunci. Periksa Reconciliation.");
+        if (!latest.practice) await confirmLive(url.split("/").pop(),body,summary);
+      }
+      const payload = Object.assign({}, body, { pin: this.pin }, isLongTrade ?
+        { async:true, expectedPractice:this.info.practice } : {});
       const init = await getJson(url, { method: "POST", headers: { "Content-Type": "application/json", "X-ELY-Trade": "1" },
         body: JSON.stringify(payload) }, isLongTrade ? 30000 : 900000);
       if (!init || !init.pending || !init.jobId) return init;
@@ -523,6 +534,8 @@ const trade = {
     } catch (e) {
       if (/PIN/.test(e.message)) this.pin = null;
       throw e;
+    } finally {
+      if (isLongTrade) {desk.submitting=false; syncDesk();}
     }
   },
 };
@@ -540,9 +553,7 @@ function paintWallet() {
   const bar = $("#practiceBar");
   if (bar) {
     bar.classList.toggle("live", live);
-    bar.textContent = live
-      ? `LIVE — tombol mengirim transaksi beneran ke ${({ elysium: "Elysium", rh: "Robinhood", solana: "Solana", bnb: "BNB Chain" }[window.__lpChain] || "chain ini")}.`
-      : "PRACTICE — tombol cuma simulasi (eth_call). Nggak ada yang dikirim.";
+    bar.textContent = typeof t.practice!=="boolean" ? "MODE UNKNOWN" : live ? "LIVE REAL MONEY" : "PRACTICE MODE";
   }
 }
 const post = (url, body) => getJson(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -576,8 +587,8 @@ async function quickZap(r, size) {
     return;
   }
   const verb = practice() ? "Simulasi" : "KIRIM BENERAN";
-  if (!confirm(`${verb}: ladder ${r.symbol}/${r.quoteSymbol} ${fmtUsd(size)}\n${practice() ? "Practice: eth_call, tidak ada yang dikirim." : "Ini transaksi mainnet."}`)) return;
-  toast(practice() ? "Simulasi ladder…" : "Kirim ladder…");
+  if (practice() && !confirm(`${verb}: ladder ${r.symbol}/${r.quoteSymbol} ${fmtUsd(size)}\n${practice() ? "Practice: eth_call, tidak ada yang dikirim." : "Ini transaksi mainnet."}`)) return;
+  if (practice()) toast("Simulasi ladder…");
   try {
     const s = await trade.call("/api/trade/open", { pool: r.pool, symbol: r.symbol, usd: size, override: false });
     toast(s.ok ? (s.dryRun ? `✓ Simulasi ${r.symbol} lolos` : `✓ Ladder ${r.symbol} kebuka`) : `✗ ${s.error || "gagal"}`);
@@ -731,7 +742,6 @@ function openZap(r, size) {
     const over = [...cur.gateFails, ...(cur.over ? ["di atas cap loss budget"] : [])];
     if (over.length && !confirm(`Entry check bilang jangan:\n${over.join("\n")}\n\nTetap buka? (dicatat sebagai override)`)) return;
     const szLabel = isSolZap ? `${cur.rawSz} SOL (${fmtUsd(cur.sz)})` : fmtUsd(cur.sz);
-    if (!practice() && !confirm(`Buka ladder ${r.symbol}/${r.quoteSymbol}?\n${szLabel} · ${cur.plan.slices.length} slice · harga → −${cur.plan.realEnd.toFixed(1)}%\nWallet ${short(trade.info.wallet)}. Ini kirim transaksi beneran.`)) return;
     const btn = $("#zOpen");
     btn.disabled = true;
     try {
@@ -765,14 +775,13 @@ const autoGlobal = () => (state.pf && state.pf.auto && state.pf.auto.global) || 
 
 async function act(p, url, body, confirmMsg, okText) {
   if (!guard() || state.busy[p.id]) return;
-  if (!practice() && !confirm(confirmMsg)) return;
   state.busy[p.id] = practice() ? "simulasi…" : "jalan… (bisa 1–3 menit, jangan ditutup)";
   activity.kick();
   delete state.note[p.id];
   renderPortfolio();
   let target = p.id;
   try {
-    const s = await trade.call(url, Object.assign({ id: p.id, pool: p.pool, symbol: p.symbol }, body));
+    const s = await trade.call(url, Object.assign({ id: p.id, pool: p.pool, symbol: p.symbol }, body), confirmMsg);
     if (s.ok) {
       target = s.newId || s.id || p.id;
       const steps = (s.steps || []).filter(x => x.hash).map(x => `${esc(x.step || "tx")} ${txLink(x.hash)}`).join(" · ");
@@ -1201,6 +1210,8 @@ function safePfRow(p) {
   if (!p || typeof p !== "object") return p;
   const numOrNull = v => { const n = toNum(v); return isFinite(n) ? n : null; };
   const numOr0 = v => { const n = toNum(v); return isFinite(n) ? n : 0; };
+  p._fees=p.feesUsd;
+  p._net=p.pnlUsd;
   p.valueUsd = numOr0(p.valueUsd);
   p.feesUsd = numOr0(p.feesUsd);
   p.depositUsd = numOr0(p.depositUsd);
@@ -1263,13 +1274,223 @@ function stateWord(p) {
   if (p.state === "below") return single ? `harga di BAWAH range: 100% ${p.symbol}` : "lewat bawah ladder (pegang token)";
   return "di celah antar slice";
 }
+// One signer per chain. The server owns the lock and the unresolved-operation record.
+const desk={items:[],mode:null,paused:false,filter:"all",submitting:false,seq:0};
+function localIcon(url) { return typeof url==="string" && /^\/(?![\\/])/.test(url); }
+function locked() {
+  const event=desk.items.find(r=>r.chain===chainId() && !r.ruleOnly);
+  return event ? (event.locked?"Locked · sedang diproses":"Locked · rekonsiliasi") : "";
+}
+function rangeData(p) {
+  let lo=toNum(p.rangeMin), hi=toNum(p.rangeMax), px=toNum(p.price??p.priceUsd??p.tokenUsd);
+  let unit=p.price!=null ? p.quoteSymbol||"" : "USD";
+  if (!(lo>0 && hi>=lo && px>0) && px>0 && [p.tick,p.tickLower,p.tickUpper].every(Number.isFinite)) {
+    [lo,hi]=[p.tickLower,p.tickUpper].map(t=>px*1.0001**((p.flip?-1:1)*(t-p.tick))).sort((a,b)=>a-b);
+  }
+  if (!(lo>0 && hi>=lo && px>0)) {
+    lo=toNum(p.capLo); hi=toNum(p.capHi); px=toNum(p.mcapUsd); unit="MC USD";
+  }
+  if (![px,lo,hi].every(Number.isFinite) || !(lo>0 && hi>=lo && px>0)) return null;
+  const inside=p.state==="in" && px>=lo && px<=hi;
+  const distance=Math.min(Math.abs(px-lo),Math.abs(px-hi))/px*100;
+  const ratio=hi===lo ? (px===lo?.5:px<lo?-1:2) : (px-lo)/(hi-lo);
+  return {lo,hi,px,unit,distance,inside,ratio};
+}
+function matchesPosition(p,rules) {
+  const d=rangeData(p);
+  switch (desk.filter) {
+    case "in":return p.state==="in";
+    case "near":return d?.inside && d.distance<=5;
+    case "out":return ["above","below"].includes(p.state);
+    case "attention":return rules[p.id]?.status==="attention" ||
+      desk.items.some(e=>e.chain===chainId() && e.requiresAttention && (!e.id || e.id===p.id));
+    default:return true;
+  }
+}
 function rangeStrip(p) {
-  const rp = p.rangePct;
-  const pos = rp == null ? null : Math.max(-3, Math.min(103, rp));
-  const mk = p.state === "in" ? "in" : p.state === "below" ? "below" : "out";
-  return `<div class="strip"><span>${mcapFmt(p.capLo)}</span><div class="rbar"><div class="fill" style="left:0;right:0"></div>${p.posCount > 1 ? `<div class="third"></div>` : ""}${pos != null ? `<div class="mk ${mk}" style="left:${pos}%"></div>` : ""}</div><span>${mcapFmt(p.capHi)}</span>
-    <b class="${p.state === "in" ? "pos" : p.state === "below" ? "neg" : "warn"}">${rp == null ? "--" : Math.round(Math.max(-999, Math.min(999, rp))) + "%"}</b></div>
-    <span class="sub">${esc(stateWord(p))} · mcap sekarang ${mcapFmt(p.mcapUsd)}</span>`;
+  const d=rangeData(p);
+  if (!d) return '<div class="rangeViz muted">Harga atau batas belum tersedia</div>';
+  const x=Math.min(232,Math.max(8,24+d.ratio*192));
+  const label=(d.distance<.01 && d.distance>0?"<0.01":d.distance.toFixed(2))+
+    (d.inside?"% ke OOR":"% ke batas");
+  const fmt=v=>Number(v.toPrecision(5)).toString();
+  const color=d.inside?(d.distance<=5?"warn":"pos"):"neg";
+  return `<div class="rangeViz ${color}"><div><b>${fmt(d.px)} ${esc(d.unit)}</b><span>${esc(label)}</span></div>
+    <svg role="img" aria-label="${esc(label)}" viewBox="0 0 240 22">
+      <path d="M8 11H232" stroke="#43516a" stroke-width="2"/>
+      <rect x="24" y="8" width="192" height="6" rx="3" fill="currentColor" opacity=".6"/>
+      <path d="M24 4V18M216 4V18" stroke="currentColor" stroke-width="2"/>
+      <path d="M${x} 1V21" stroke="#fff" stroke-width="2"/>
+      <circle cx="${x}" cy="11" r="4" fill="#101825" stroke="#fff" stroke-width="2"/>
+    </svg><div class="muted"><span>${fmt(d.lo)}</span><span>${fmt(d.hi)}</span></div></div>`;
+}
+function breakdown(p) {
+  // Signed LP minus hold, excluding fees. Never infer IL from absolute PnL.
+  const il=Number.isFinite(toNum(p.ilUsd))?Number(p.ilUsd):
+    Number.isFinite(toNum(p.holdUsd)) && p.holdUsd>0 ? p.valueUsd-p.holdUsd : null;
+  const known=il!==null && Number.isFinite(toNum(p._fees));
+  const margin=known?Number(p._fees)+p.claimedUsd+il:null;
+  const money=v=>Number.isFinite(toNum(v))?fmtUsd(Number(v)):"—";
+  return `<div class="breakdown"><div>Unclaimed <b>${money(p._fees)}</b> · IL <b>${money(il)}</b></div>
+    <div>Net PnL <b>${money(p._net)}</b></div>
+    <span class="cover ${known?(margin>=0?"pos":"warn"):"muted"}" title="Fee claimed + unclaimed dibanding IL">
+    ${known?(margin>=0?"Fee menutup IL":"Kurang "+money(-margin)):"IL · basis hold belum tersedia"}</span></div>`;
+}
+function paintRPC() {
+  const p=state.pf, el=$("#rpcHealth");
+  const age=p?.t?Math.max(0,Math.round(Date.now()/1000-p.t)):null;
+  const stale=p?.error || p?.stale || p?.partial || age>90;
+  el.textContent="RPC · "+(stale?"Cek data":age==null?"—":age+"s");
+  el.className=stale?"warn":age==null?"muted":"pos";
+  el.title="Umur data portfolio, bukan ping RPC langsung";
+}
+async function control(path,data,chain=chainId()) {
+  if (trade.info?.pin && !trade.info.local && !trade.pin) {
+    trade.pin=prompt("PIN terminal");
+    if (!trade.pin) throw Error("Dibatalkan");
+  }
+  try {
+    return await getJson(path+"?chain="+encodeURIComponent(chain),{method:"POST",
+      headers:{"Content-Type":"application/json","X-LP-Trade":"1"},
+      body:JSON.stringify({...data,chain,pin:trade.pin})},10000);
+  } catch(e) {trade.pin=null;throw e;}
+}
+async function syncDesk() {
+  const seq=++desk.seq;
+  try {
+    const r=await getJson("/api/execution",null,8000);
+    if (seq!==desk.seq) return null;
+    if (!r.ok || typeof r.practice!=="boolean" || typeof r.paused!=="boolean" || !Array.isArray(r.items)) throw Error("Invalid status");
+    const changed=JSON.stringify(desk.items)!==JSON.stringify(r.items);
+    Object.assign(desk,{items:r.items,paused:r.paused,mode:r.practice});
+    const n=r.items.filter(i=>i.requiresAttention).length;
+    const running=r.items.filter(i=>i.locked).length;
+    $("#autoState").textContent=r.paused?"Auto · dijeda":"Auto · siap";
+    $("#pauseAll").disabled=false;
+    $("#pauseAll").textContent=r.paused?"Resume all":"Pause all";
+    $("#pauseAll").classList.toggle("resume",r.paused);
+    $("#attentionBtn").textContent="Attention · "+n;
+    $("#notice").classList.toggle("hidden",!n && !running);
+    $("#notice").textContent=[n?n+" perlu rekonsiliasi":"",running?running+" sedang berjalan":""].filter(Boolean).join("  /  ")+"   →   Detail eksekusi";
+    $("#practiceBar").classList.toggle("live",!r.practice);
+    $("#practiceBar").textContent=r.practice?"PRACTICE MODE":"LIVE REAL MONEY";
+    if(changed && state.pf) renderPortfolio();
+    paintRPC();
+    return r;
+  } catch {
+    if (seq!==desk.seq) return null;
+    $("#practiceBar").textContent="MODE UNKNOWN";
+    $("#autoState").textContent="Status gagal";
+    $("#pauseAll").disabled=true;
+    $("#notice").classList.remove("hidden");
+    $("#notice").textContent="Status eksekusi tidak tersedia · periksa lagi";
+    return null;
+  }
+}
+async function showAttention() {
+  const dialog=$("#attentionDrawer"), panel=$("#reviewItems");
+  if (!dialog.open) dialog.showModal();
+  panel.textContent="Memuat eksekusi…";
+  const data=await syncDesk();
+  if (!data) {panel.textContent="Gagal membaca status. Tutup dan buka lagi.";return;}
+  if (!data.items.length) {panel.textContent="Tidak ada eksekusi tertunda.";return;}
+  panel.innerHTML=data.items.map((r,i)=>`<article>
+    <small>${esc(r.chain.toUpperCase())} / ${esc(r.action||"Trade")} · ${esc(r.id||"wallet")}</small>
+    <h3 class="${r.locked?"muted":"warn"}">${esc(r.status)}</h3>
+    <p>Selesai · ${esc((r.completedStages||[]).filter(Boolean).join(", ")||"—")}</p>
+    <p>Tahap terakhir · ${esc(r.stage||"belum terverifikasi")}</p>
+    <p>Sisa eksposur · ${esc(r.leftover?JSON.stringify(r.leftover):"cek saldo dan posisi")}</p>
+    ${(r.hashes||[]).map(h=>`<code>${esc(h)}</code>`).join("")||"<p>Hash belum tersedia</p>"}
+    ${r.ruleOnly?"<p>Periksa posisi lalu kelola rule Auto secara manual.</p>":r.locked?"<p>Tunggu hasil server.</p>":
+      `<button data-review="${i}">Reconcile</button><div hidden>
+       <p>Verifikasi manual di explorer dan wallet. Pastikan tidak ada transaksi pending. Membuka kunci tidak mengirim transaksi atau mengaktifkan rule.</p>
+       <label><input type="checkbox"> Saya sudah memeriksa riwayat, saldo dan posisi.</label>
+       <button disabled data-resolve="${i}">Catat verifikasi & buka kunci</button></div>`}
+  </article>`).join("");
+  panel.querySelectorAll("[data-review]").forEach(b=>b.onclick=()=>{
+    b.hidden=true;
+    const area=b.nextElementSibling, save=area.querySelector("button"), r=data.items[+b.dataset.review];
+    area.hidden=false;
+    area.querySelector("input").onchange=e=>save.disabled=!e.target.checked;
+    save.onclick=async()=>{
+      save.disabled=true;
+      try {
+        await control("/api/execution/reconcile",{operationId:r.operationId,verified:true},r.chain);
+        await showAttention();
+        if (state.wallet) loadPortfolio(true);
+      } catch(e) {save.disabled=false;alert(e.message);}
+    };
+  });
+}
+function initDesk() {
+  document.querySelectorAll("[data-dismiss]").forEach(b=>b.onclick=()=>b.closest("dialog").close());
+  $("#notice").onclick=$("#attentionBtn").onclick=showAttention;
+  $("#pauseAll").onclick=async()=>{
+    $("#pauseAll").disabled=true;
+    try {await control("/api/auto/pause-all",{paused:!desk.paused});}
+    catch(e){toast(e.message);}
+    await syncDesk();
+  };
+  $("#rangeFilter").onclick=e=>{
+    const btn=e.target.closest("[data-filter]");
+    if (!btn) return;
+    desk.filter=btn.dataset.filter;
+    document.querySelectorAll("[data-filter]").forEach(b=>b.setAttribute("aria-pressed",String(b===btn)));
+    renderPortfolio();
+  };
+  syncDesk();
+  setInterval(()=>{if(!document.hidden && !desk.submitting) syncDesk();},5000);
+}
+async function confirmLive(action,body,summary="") {
+  const dialog=$("#liveReview"), sign=$("#signOff"), row=rowOf(body.id);
+  const swap=action==="swap" && sw.last?.ok && Date.now()-sw.quotedAt<=15000 && sw.token===body.token && sw.pct===body.pct && sw.slip===body.slippage ? sw.last:null;
+  const capital=toNum(body.usd??body.depositUsd??row?.valueUsd??swap?.inUsd);
+  const gas=toNum(swap?.kyber?.gasUsd??body.gasUsd??row?.gasUsd);
+  const cfg=state.cfg?.cfg?.trade||{};
+  const bnb=chainId()==="bnb";
+  const quoteOnly=bnb && ["swap","cleanup"].includes(action);
+  const slip=chainId()==="solana" ? 3 : Number(body.slippage??(bnb?cfg.slippagePct:1)??1);
+  const loss=Number(body.maxloss??cfg.maxLossPct);
+  const sells=["swap","closeswap","reenter","cleanup"].includes(action);
+  const max=sells && !quoteOnly && loss>0 ? loss : null;
+  const labels=[["Modal",Number.isFinite(capital)?fmtUsd(capital):body.pct?body.pct+"% saldo":"Belum tersedia"],
+    ["Estimasi gas",Number.isFinite(gas)?fmtUsd(gas):"Belum tersedia"],
+    ["Batas rugi swap",max?max+"% per tahap termasuk slippage":quoteOnly?"Hanya terhadap quote":"—"],
+    ["Slippage",sells?slip+"%":"Sesuai executor"]];
+  $("#liveDetails").innerHTML=`<h2>${esc(chainMeta().name)} / ${esc(action)}</h2>
+    <p>${esc(body.symbol||body.token||body.pool||body.id||"Wallet")} · ${esc(short(trade.info.wallet))}</p>
+    <p>${esc(summary)}</p>
+    <dl>${labels.map(([k,v])=>`<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>
+    <p>Batas swap tidak mencakup gas, IL, atau perubahan harga selama beberapa transaksi.</p>
+    <label id="ctField" hidden>Counter-thesis<input maxlength="400"></label>
+    <label id="vtField" hidden>Catatan volatilitas<input maxlength="400"></label>`;
+  sign.disabled=true;
+  sign.textContent="Kirim transaksi · "+chainMeta().name;
+  $("#checklist").textContent="Memeriksa Risk Roadmap…";
+  return new Promise((resolve,reject)=>{
+    let confirmed=false, revision=0;
+    dialog.onclose=()=>{ revision++; if (!confirmed) reject(Error("Dibatalkan")); };
+    sign.onclick=()=>{confirmed=true;dialog.close();resolve();};
+    dialog.showModal();
+    async function verify() {
+      const id=++revision;
+      sign.disabled=true;
+      try {
+        const {check}=await control("/api/execution/preview",{action,capital:capital||0,regime:body.regime,
+          counterThesis:body.counterThesis,volTriageNote:body.volTriageNote});
+        if (revision!==id) return;
+        for(const [key,field] of [["counterThesis","ctField"],["volTriageNote","vtField"]]) {
+          const el=$("#"+field);
+          if (check.missing.includes(key==="counterThesis"?"counter_thesis":"vol_triage_note")) el.hidden=false;
+          el.querySelector("input").oninput=e=>{body[key]=e.target.value;verify();};
+        }
+        const invalid=sells && (!(slip>0 && slip<=5) || (max && slip>max));
+        sign.disabled=!check.ok || invalid;
+        $("#checklist").textContent="Risk Roadmap · "+(invalid?"Slippage melebihi batas":check.ok?"Checklist lengkap":check.errors.join(" "));
+      } catch(e) {$("#checklist").textContent="Gagal · "+e.message;}
+    }
+    verify();
+  });
 }
 function kindChip(p) {
   if (p.kind === "ask") return `<span class="kchip ask" title="Hasil flip: token-only di atas harga">ask${p.posCount > 1 ? " " + p.posCount : ""}${p.rebalances ? " · ↻" + p.rebalances : ""}</span>`;
@@ -1330,6 +1551,7 @@ function renderRiskRadar(pf) {
 function renderPortfolio() {
   const pf = state.pf;
   if (!pf) return;
+  paintRPC();
   loadAllOverview();
   if (pf.error) { $("#pfEmpty").classList.remove("hidden"); $("#pfEmpty").textContent = "Gagal baca: " + pf.error + " (dicoba lagi otomatis)"; $("#positions tbody").innerHTML = ""; $("#pfCards").innerHTML = ""; return; }
   const pnlPct = pf.depositUsd ? pf.pnlUsd / pf.depositUsd * 100 : null, b = pf.balances || {};
@@ -1362,7 +1584,13 @@ function renderPortfolio() {
   const cards = [];
   const fmtPosId = id => { const s = String(id || ""); return s.length > 14 ? short(s) : "#" + s; };
   const rulesMap = (pf.auto && pf.auto.rules) || {};
-  $("#positions tbody").innerHTML = (pf.rows || []).map(p => {
+  const filtered=(pf.rows || []).filter(p=>matchesPosition(p,rulesMap));
+  $("#matched").textContent=filtered.length+" / "+(pf.rows||[]).length;
+  if (!filtered.length && pf.rows?.length) {
+    $("#pfEmpty").classList.remove("hidden");
+    $("#pfEmpty").textContent="Tidak ada posisi yang cocok.";
+  }
+  $("#positions tbody").innerHTML = filtered.map(p => {
     const ev = p.events || [];
     const exit = ev.find(e => e.kind === "close"), alerts = ev.filter(e => e.kind === "alert").map(e => e.msg);
     const status = exit ? `<span class="badge WAIT">EXIT</span> <span class="neg">${esc(exit.msg)}</span>`
@@ -1370,7 +1598,7 @@ function renderPortfolio() {
       : p.state === "in" || p.state === "gap" ? `<span class="badge OPEN">OK</span> <span class="muted">${p.state === "in" ? "in range, dapet fee" : "di celah slice"}</span>`
       : p.posCount > 1 && p.state === "above" ? `<span class="badge OPEN">OK</span> <span class="muted">nunggu harga turun ke ladder</span>`
       : `<span class="badge CAREFUL">OOR</span> <span class="warn">${p.state === "above" ? "di atas range, fee berhenti" : "di bawah range, pegang token"}</span>`;
-    const pg = pingOf(p.pool), busy = state.busy[p.id], note = state.note[p.id];
+    const pg = pingOf(p.pool), busy = state.busy[p.id] || locked(), note = state.note[p.id];
     const head = `${esc(p.symbol)}${p.ofPool > 1 ? `<span class="nth">#${p.nth}</span>` : ""}${qchip(p)}${kindChip(p)}${pg ? `<span class="rank">📡#${pg.rank}</span>` : ""}`;
     const firstId = p.positions[0].tokenId, lastId = p.positions[p.positions.length - 1].tokenId;
     const idLabel = chainId() === "solana"
@@ -1409,8 +1637,8 @@ function renderPortfolio() {
     cards.push(`<div class="lcard"><div class="lc1"><div><b class="psym">${head}</b><div class="sub">${sub}</div>${apyLine}${realLine}</div>
       <div class="r"><div class="pnlbig ${cls(p.pnlUsd)}">${p.pnlUsd > 0 ? "+" : ""}${mU(p.pnlUsd)}</div><div class="sub"><span class="${cls(p.pnlPct)}">${fmtPct(p.pnlPct, 2, true)}</span></div></div></div>
       <div class="lc2"><span><small>nilai</small>${mU(p.valueUsd)}</span><span><small>fee</small>${mU(p.feesUsd)}</span><span><small>deposit</small>${dep}</span><span><small>mcap</small>${mcapFmt(p.mcapUsd)}</span></div>
-      ${rangeStrip(p)}${depthBox(p)}<div class="lc3">${status}</div><div class="lbtns">${btns}</div>${res}<details class="mob-auto"><summary>${mobAutoLbl}</summary>${autoCell(p)}</details></div>`);
-    return `<tr class="${busy ? "busy" : ""}"><td><span class="sym">${head}</span><span class="sub">${sub}</span>${apyLine}</td><td class="r">${pnl}</td><td>${rangeStrip(p)}</td><td>${status}</td>
+      ${rangeStrip(p)}${breakdown(p)}${depthBox(p)}<div class="lc3">${status}</div><div class="lbtns">${btns}</div>${res}<details class="mob-auto"><summary>${mobAutoLbl}</summary>${autoCell(p)}</details></div>`);
+    return `<tr class="${busy ? "busy" : ""}"><td><span class="sym">${head}</span><span class="sub">${sub}</span>${apyLine}</td><td class="r">${pnl}${breakdown(p)}</td><td>${rangeStrip(p)}</td><td>${status}</td>
       <td>${btns}${res}${autoCell(p)}<a href="https://dexscreener.com/${({elysium:'elysium',rh:'robinhood',solana:'solana',bnb:'bsc'}[window.__lpChain]||'elysium')}/${p.pool}" target="_blank" rel="noopener">dex ↗</a></td></tr>
       ${state.depthOpen[p.id] ? `<tr class="depthrow"><td colspan="5">${depthBox(p)}</td></tr>` : ""}`;
   }).join("");
@@ -1575,6 +1803,7 @@ function paintSwap() {
 }
 function quoteSwap(debounce) {
   clearTimeout(sw.timer);
+  sw.seq++; sw.last=null;
   if (!sw.token) return;
   sw.timer = setTimeout(async () => {
     const seq = ++sw.seq, el = $("#swQuote");
@@ -1583,7 +1812,7 @@ function quoteSwap(debounce) {
     let r;
     try { r = await getJson(`/api/swap/quote?token=${sw.token}&pct=${sw.pct}&slippage=${sw.slip}`, null, 30000); } catch (e) { r = { ok: false, error: e.message }; }
     if (seq !== sw.seq || !$("#swQuote")) return;
-    sw.last = r;
+    sw.last = r; sw.quotedAt=Date.now();
     if (!r.ok || !r.kyber) {
       $("#swQuote").innerHTML = `<span class="warn">KyberSwap: ${esc(r.error || "nggak ada rute")}</span><br><span class="muted">Swap tetap bisa kalau ada pool Uniswap (batas ${esc(String(sw.info.maxBelowMarketPct))}% / max loss).</span>`;
       return;
@@ -1601,7 +1830,7 @@ async function doSwap() {
   if (!sw.token || !guard()) return;
   const sym = (t && t.symbol) || (r && r.symbol) || String(sw.token || "?").slice(0, 8);
   const msg = `Swap ${sw.pct === 100 ? "SEMUA" : sw.pct + "%"} ${sym}${r && r.kyber ? ` → ≈ ${fmtNum(r.kyber.out)} ${r.quote} (minimal ${fmtNum(r.kyber.min)})` : " → USDC"}?\n\nSlippage ${sw.slip}%. Dikirim pakai key di .env.`;
-  if (!practice() && !confirm(msg)) return;
+
   const b = $("#swGo");
   b.disabled = true; b.textContent = "jalan…";
   activity.kick();
@@ -1987,7 +2216,6 @@ function openTightPlan(pool) {
       tp: $("#pTp").value.trim(), sl: $("#pSl").value.trim(),
       trailStart: $("#pTrStart").value.trim(), trailDrop: $("#pTrDrop").value.trim(),
     };
-    if (!practice() && !confirm(`Buka tight ${card.symbol || ""}?\n${fmtUsd(v.usd)} · range ${rev.band.actualWidthPct.toFixed(2)}% · slippage maks ${v.slippageBps / 100}%\n${rule.above !== "hold" || rule.below !== "hold" ? `Auto: atas → ${ACT_WORD[rule.above]}, bawah → ${ACT_WORD[rule.below]}\n` : ""}Wallet ${short(trade.info.wallet)}. Ini kirim transaksi beneran (swap, lalu mint).`)) return;
     saveTightPref("elyterm.tightUsd", String(v.usd));
     saveTightPref("elyterm.tightAbove", rule.above);
     saveTightPref("elyterm.tightBelow", rule.below);
@@ -2192,6 +2420,7 @@ document.querySelectorAll("#bottomnav button").forEach(b => b.onclick = () => {
   const pools = loadPools();
   try { state.cfg = await getJson("/api/config"); } catch (e) {}
   trade.info = state.cfg && state.cfg.trade;
+  initDesk();
   const ver = state.cfg && state.cfg.version;
   if (ver && ver.commit) { $("#ver").textContent = ver.commit; $("#ver").title = `versi ${ver.commit} · ${ver.date} · branch ${ver.branch}`; }
   paintWallet();

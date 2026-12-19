@@ -530,3 +530,48 @@ tbody tr.sel {
 }
 .mob-auto > summary::-webkit-details-marker { display: none; }
 .mob-auto[open] > summary { color: var(--fg); margin-bottom: 6px; }
+
+/* Keep signs, position sizes and prices aligned across updates. */
+:root { --muted:#a8b6cb; --faint:#99aac2; --line:#29354a; --text:#edf3fc;
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace }
+body, body * {font-variant-numeric:tabular-nums lining-nums}
+body .top {background:#0e1520; box-shadow:none; border-top:0; border-bottom:1px solid var(--line)}
+.top #practiceChip {display:none!important}
+#ops {background:#101a28; border-bottom:1px solid #30405a; font:600 12px var(--sans)}
+#ops button, #rangeFilter button, dialog button {background:#192435; color:#d6e1f2; border:1px solid #41516a;
+  border-radius:6px; padding:7px 12px; font:600 12px var(--sans); cursor:pointer}
+#ops button:hover, #rangeFilter button:hover, dialog button:hover {background:#283952}
+#practiceBar, #liveTitle {font:700 12px var(--mono); letter-spacing:.07em; color:#69dcff}
+#practiceBar.live, #liveTitle {color:#ff9d93}
+#autoState, #matched, .breakdown, dialog p, dialog dt {color:var(--muted)}
+#ops #pauseAll {color:#ffcbc5; border-color:#99594e; background:#3a2024}
+#ops #pauseAll.resume {color:#94efd2; border-color:#387866; background:#13322c}
+#notice {background:#382a14; border:0; border-bottom:1px solid #876032; color:#ffdc99; font-weight:600}
+#rangeFilter button[aria-pressed=true] {background:#193a4c; border-color:#4794b8; color:#addef7}
+.rangeViz, .breakdown b, #matched, dialog code, dialog dd {font-family:var(--mono)}
+.breakdown b {color:var(--text)}
+.cover {border:1px solid #344359; padding:2px 6px; border-radius:4px}
+dialog {background:#101824; border:1px solid #3f516a; border-radius:12px; color:var(--text); box-shadow:0 18px 84px #0009}
+dialog::backdrop {background:#030810cc}
+dialog article, dialog dl>div {border-bottom:1px solid var(--line)}
+dialog code {background:#080f19; font-size:12px}
+dialog dd {font-weight:600}
+#signOff {background:#ffada4; color:#2b0c0a; font-weight:700}
+#signOff:disabled {background:#334155; color:#c8d3e3}
+body button:disabled {cursor:not-allowed}
+body :focus-visible {outline:2px solid #85d8ff; outline-offset:3px}
+#positions td, .lcard, #pfSummary {font-size:12.5px}
+#positions td .sub {line-height:1.5}
+#positions .sym, .lcard .psym {font:650 15px var(--sans)}
+#positions tbody tr {border-bottom:1px solid var(--line)}
+#positions tr.busy {background:#1c2131}
+@media(max-width:760px) {
+  body #ops {background:#0e1826}
+  .lcard {border-radius:8px; padding:14px}
+  .lcard .pnlbig {font-size:18px}
+  .lcard .sub, #pfSummary, #matched {font-size:12px}
+  #chainSwitch button {font-size:12px}
+  #ops #practiceBar {font-size:11px; letter-spacing:.04em}
+  #ops button, #rangeFilter button {padding:4px}
+}

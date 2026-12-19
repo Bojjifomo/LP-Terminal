@@ -25,7 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import __version__, engines
-from .core import execution
+from .core import execution, cockpit
 from .adapters.evm.adapter import EvmAdapter
 from .adapters.solana.adapter import SolanaAdapter
 from .cli import DATA, REPO_ROOT, load_chain_config, load_env, practice_mode
@@ -392,6 +392,8 @@ def run_trade_action(chain_id: str, action: str, params: dict) -> dict:
     if practice_mode():
         return _dispatch(chain_id, action, params)
     def execute():
+        if params.get("_auto") and cockpit.paused(DATA):
+            return dict(ok=False, sent=False, retryable=True, notReady=True, error="Auto paused")
         res = _dispatch(chain_id, action, params)
         if action == "claim" and params.get("_convert") and res.get("ok") and not res.get("dryRun"):
             token = str(params.get("token") or "")
@@ -547,6 +549,8 @@ def _chain_auto_loop(chain_id: str) -> None:
         wait_s = max(30, int(float(cfg["web"].get("autoExitCheckMin", 1)) * 60))
         time.sleep(wait_s)
         try:
+            if cockpit.paused(DATA):
+                continue
             ad = ADAPTERS[chain_id]
             w, has_key = _resolve_auto_wallet(chain_id)
             if not w or not has_key:
@@ -620,6 +624,8 @@ class Handler(BaseHTTPRequestHandler):
         ch = _resolve_chain(q, self.headers)
         try:
             init_runtime()
+            if u.path == "/api/execution":
+                return self._json(cockpit.status(DATA, STORES, practice_mode()))
             if u.path == "/api/config":
                 load_env(reload=True)
                 cfg = load_chain_config(ch)
@@ -827,6 +833,22 @@ class Handler(BaseHTTPRequestHandler):
         ch = _resolve_chain(q, self.headers, body)
         try:
             init_runtime()
+            if u.path in ("/api/auto/pause-all", "/api/execution/reconcile", "/api/execution/preview"):
+                import hmac
+                pin = os.environ.get("LP_WEB_PIN", "")
+                origin = self.headers.get("Origin")
+                if (self.headers.get("X-LP-Trade") != "1" or
+                        (origin and urllib.parse.urlsplit(origin).netloc != self.headers.get("Host")) or
+                        (not self._is_local() and (not pin or not hmac.compare_digest(
+                            pin.encode(), str(body.get("pin","")).encode())))):
+                    return self._json({"ok":False,"error":"Local access or PIN required"},403)
+                if u.path == "/api/auto/pause-all":
+                    return self._json(cockpit.pause(DATA, body.get("paused")))
+                if u.path == "/api/execution/preview":
+                    return self._json(cockpit.preview(body))
+                if body.get("chain")!=ch:
+                    return self._json({"ok":False,"error":"Chain mismatch"},400)
+                return self._json(cockpit.reconcile(DATA, ch, body))
             if u.path == "/api/activity/clear":
                 return self._json({"ok": True, "cleared": feed.clear(), **feed.recent()})
             if u.path == "/api/prefs":
@@ -912,6 +934,8 @@ class Handler(BaseHTTPRequestHandler):
                     STORES[ch].patch(gid, {"status": "armed", "msg": "dilanjutkan manual", "fails": 0, "outSince": None})
                 return self._json({"ok": True, "auto": STORES[ch].view()})
             if u.path.startswith("/api/trade/"):
+                if "expectedPractice" in body and body["expectedPractice"] is not practice_mode():
+                    return self._json({"ok":False,"error":"Mode changed. Refresh terminal."},409)
                 action = u.path.split("/api/trade/", 1)[1]
                 if body.get("async") or q.get("async") == "1":
                     return self._json(start_trade_job(ch, action, body))

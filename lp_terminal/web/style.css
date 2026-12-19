@@ -452,3 +452,77 @@ table.tape tr.me td { background: rgba(200, 230, 80, .06); }
 .actsec { font-size: 10px; font-weight: 700; letter-spacing: .06em; color: #64748b; padding: 6px 10px 2px; text-transform: uppercase; }
 .actitem.loading { border-left: 2px solid #38bdf8; background: rgba(56,189,248,.06); }
 .actempty { padding: 12px 10px; font-size: 11.5px; line-height: 1.4; }
+
+/* Operator strip and the native, focus-trapped review surfaces. */
+#ops, .opTitle, .rangeViz>div, #liveDetails dl>div {
+  display:flex; align-items:center; justify-content:space-between; gap:10px;
+}
+#ops { padding:6px 14px; flex-wrap:wrap; }
+#practiceBar { display:inline-flex; align-items:center; gap:8px; }
+#practiceBar::before {content:""; width:8px; height:8px; background:currentColor; border-radius:50%}
+#autoState, #matched {margin-left:auto}
+#notice {width:100%; min-height:36px; border-radius:0; text-align:left; padding:7px 14px}
+#rangeFilter {gap:6px}
+.rangeViz {min-width:170px; width:100%; font-size:11.5px}
+.rangeViz svg {display:block; width:100%; height:26px}
+.rangeViz>div {flex-wrap:wrap; gap:3px}
+.breakdown {font-size:11.5px; margin-top:7px; line-height:1.6; white-space:normal}
+.cover {display:inline-block; margin-top:3px}
+dialog {width:min(450px,calc(100vw - 28px)); padding:20px; max-height:88dvh; overflow:auto}
+dialog h2,dialog h3 {margin:8px 0}
+dialog article {padding:18px 0; overflow-wrap:anywhere}
+dialog code {display:block; padding:9px; margin:6px 0; overflow-wrap:anywhere}
+dialog label {display:block; margin:12px 0}
+dialog [hidden] {display:none!important}
+dialog input:not([type=checkbox]) {width:100%; padding:10px; margin-top:5px}
+#attentionDrawer {margin:0 0 0 auto; height:100dvh; max-height:100dvh; width:min(440px,100%); max-width:100%; border-radius:0}
+#liveDetails dl>div {padding:10px 0}
+#liveDetails dd {text-align:right; margin:0}
+#signOff {width:100%; min-height:46px; margin-top:16px}
+#liveDetails p {overflow-wrap:anywhere}
+#reviewItems {padding:12px 0}
+@media(min-width:1101px) {
+  body {display:flex; flex-direction:column; height:100dvh}
+  body>header, #ops, #notice {flex:none}
+  main {flex:1; min-height:0; height:auto; grid-template-columns:minmax(0,1fr) clamp(340px,31vw,470px)}
+  main>.left {min-height:0}
+  #viewPortfolio {overflow-y:auto}
+  #viewPortfolio .tablewrap {min-height:300px}
+  #positions {width:100%; table-layout:fixed; min-width:0}
+  #positions th, #positions td {min-width:0!important; white-space:normal; overflow-wrap:anywhere; vertical-align:top; padding:12px 10px}
+  #positions th:nth-child(1) {width:17%}
+  #positions th:nth-child(2) {width:17%}
+  #positions th:nth-child(3) {width:21%}
+  #positions th:nth-child(4) {width:14%}
+  #positions td:last-child .btn {margin:0 2px 5px 0}
+  #positions td .autosels {flex-wrap:wrap}
+}
+@media(max-width:760px){
+  body .top {display:flex; flex-wrap:wrap; overflow:visible; gap:5px; position:static; padding:6px 10px}
+  #chainSwitch {flex:1 0 100%; display:grid; grid-template-columns:repeat(4,1fr)}
+  #chainSwitch button {padding:0 4px}
+  #practiceChip, #stAge, .top .spacer {display:none!important}
+  #ops {position:sticky; top:0; z-index:6; display:grid; grid-template-columns:1fr 1fr; padding:6px 10px; gap:6px}
+  #rpcHealth {text-align:right}
+  #autoState {display:none}
+  #ops button {width:100%}
+  #rangeFilter {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:5px}
+  #rangeFilter button {padding:4px; white-space:normal; font-size:12px}
+  #matched {margin:0; text-align:center}
+  .rangeViz {margin:14px 0 8px; font-size:12px}
+  .breakdown {margin:6px 0 10px; font-size:12px}
+  .lcard .lc1>*, .lcard .lc2>*, .lcard .lbtns>*, .bar>*, .filters>* {min-width:0; max-width:100%; overflow-wrap:anywhere}
+  .lcard .lc1 .r {flex-shrink:0; max-width:46%}
+  .lcard .lc2 {display:grid; grid-template-columns:1fr 1fr}
+  .lcard .lbtns {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px}
+  .lcard .lbtns .btn {margin:0; white-space:normal}
+  #viewPortfolio .bar:first-child .muted {display:none}
+  #viewPortfolio input#wallet {flex:1; min-width:0}
+  .toast {max-width:calc(100vw - 32px); overflow-wrap:anywhere}
+  #pfSummary {display:grid; grid-template-columns:1fr 1fr}
+  #allOverview {display:grid; grid-template-columns:1fr 1fr}
+  body :is(button,.btn,select,summary,input:not([type=checkbox]),.bottomnav button) {min-height:44px!important; min-width:44px}
+  body :is(input:not([type=checkbox]),select) {font-size:16px}
+  .mob-auto summary {display:flex; align-items:center}
+  .filters, .cleanrow, .bar {flex-wrap:wrap}
+}
