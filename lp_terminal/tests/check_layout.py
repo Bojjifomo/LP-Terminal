@@ -91,19 +91,45 @@ def fixture():
                    lambda _: "<script>"+(WEB/name).read_text()+"</script>",raw)
     return raw.replace("</body>","<script>"+TEST+"</script></body>")
 
+def run_playwright(uri, viewports):
+    from playwright.sync_api import sync_playwright
+    import json
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        try:
+            for w, h in viewports:
+                page = browser.new_page(viewport={"width": w, "height": h})
+                page_errors = []
+                page.on("pageerror", lambda err: page_errors.append(str(err)))
+                page.goto(uri)
+                page.wait_for_selector("#layout-result", timeout=15000)
+                result = json.loads(page.locator("#layout-result").inner_text())
+                if page_errors:
+                    result["failures"].extend(page_errors)
+                assert result == dict(width=w, height=h, failures=[]), result
+                print(f"PASS {w}x{h}")
+                page.close()
+        finally:
+            browser.close()
+
+
 if __name__=="__main__":
     import json
-    browser=os.getenv("CHROME_BIN") or shutil.which("chromium") or shutil.which("google-chrome") or "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    viewports = ((390, 844), (1280, 800))
     with tempfile.TemporaryDirectory() as tmp:
         page=Path(tmp)/"terminal.html"
         page.write_text(fixture())
-        for w,h in ((390,844),(1280,800)):
-            out=subprocess.run([browser,"--headless","--disable-background-networking","--no-first-run",
-                "--disable-extensions","--disable-gpu","--disable-sync","--disable-default-apps",
-                "--user-data-dir="+tmp+"/profile","--virtual-time-budget=4000",f"--window-size={w},{h}",
-                "--dump-dom",page.as_uri()],capture_output=True,text=True,check=True,timeout=40)
-            match=re.search(r'<output id="layout-result">([^<]*)</output>',out.stdout)
-            assert match,"No layout result"
-            result=json.loads(match[1])
-            assert result==dict(width=w,height=h,failures=[]),result
-            print(f"PASS {w}x{h}")
+        try:
+            run_playwright(page.as_uri(), viewports)
+        except ImportError:
+            browser=os.getenv("CHROME_BIN") or shutil.which("chromium") or shutil.which("google-chrome") or "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+            for w,h in viewports:
+                out=subprocess.run([browser,"--headless","--disable-background-networking","--no-first-run",
+                    "--disable-extensions","--disable-gpu","--disable-sync","--disable-default-apps",
+                    "--user-data-dir="+tmp+"/profile","--virtual-time-budget=6000",f"--window-size={w},{h}",
+                    "--dump-dom",page.as_uri()],capture_output=True,text=True,check=True,timeout=40)
+                match=re.search(r'<output id="layout-result">([^<]*)</output>',out.stdout)
+                assert match,"No layout result"
+                result=json.loads(match[1])
+                assert result==dict(width=w,height=h,failures=[]),result
+                print(f"PASS {w}x{h}")
