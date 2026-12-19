@@ -1,7 +1,8 @@
 // Close (burn: withdraw 100% + collect fees) or claim fees from positions, one transaction.
 //   node close.mjs --ids 123,124 [--claim] [--dry-run --owner 0x..]
+import { withdrawal } from "../../lp_terminal/executors/evm/safety.mjs";
 import { pathToFileURL } from "node:url";
-import { args, done, fail, pickTradeProvider, loadSigner, positionInfo, closeCalldata, sendTx, deadline,
+import { slot0, args, done, fail, pickTradeProvider, loadSigner, positionInfo, closeCalldata, sendTx, deadline,
   receivedFromLogs, ethDeltaAt, POSITION_MANAGER, ZERO } from "./lib.mjs";
 
 export async function closePositions({ ids, claim = false, dry = false, owner, signer = null }) {
@@ -13,6 +14,12 @@ export async function closePositions({ ids, claim = false, dry = false, owner, s
   for (const id of ids) {
     const p = await positionInfo(pr, id);
     if (p.owner !== who) throw new Error(`position ${id} belongs to ${p.owner}, not ${who}`);
+    if (!claim && !dry && p.liquidity>0n) {
+      const spot=await slot0(pr,p.poolId);
+      p.referenceTick=spot.tick;
+      Object.assign(p,withdrawal(p,spot.sqrtPriceX96));
+    }
+    if (ps.length && p.poolId!==ps[0].poolId) throw Error("Mixed pools");
     ps.push(p);
   }
   const cur = [...new Set(ps.flatMap(p => [p.key.currency0, p.key.currency1]))];

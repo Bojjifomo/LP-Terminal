@@ -4,6 +4,7 @@
 //   Jupiter: price impact it reports, and (when a pool is known) the pool's active price.
 //   DLMM:    the pool's active price vs. what the swap quote returns.
 // Used by reenter.mjs (Close+swap / Re-entry / auto exit) and cleanup.mjs.
+import { submit, sendOnce, proceeds, checkQuote } from "./safety.mjs";
 import { createRequire } from "node:module";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -128,6 +129,13 @@ async function sellToSolInner(mint, rawAmount, opts) {
   const tried = [];
   const pools = await dlmmPools(mint, opts.pool || null);
   const raw = BigInt(rawAmount);
+  const settled = async (out,sig,amount) => {
+    try {
+      const delta=await proceeds(connection,sig,owner);
+      if (delta.tokens[mint]!==-amount || delta.lamports<=0n) throw Error("Incomplete swap");
+      return {...out,signature:sig,sol:Number(delta.lamports)/1e9,netLamports:String(delta.lamports)};
+    } catch { throw Object.assign(Error("Check swap proceeds"),{sent:true,signature:sig}); }
+  };
 
   // the pool price the sale is judged against: the first pool that quotes
   const fairOf = async amount => {
@@ -137,6 +145,7 @@ async function sellToSolInner(mint, rawAmount, opts) {
 
   // --- one Jupiter attempt: quote -> guard -> build -> simulate -> send
   async function jup(amount, extra, label) {
+    const started=Date.now();
     const qs = `inputMint=${mint}&outputMint=${WSOL}&amount=${amount}&slippageBps=300${extra.excludeDexes ? "&excludeDexes=" + encodeURIComponent(extra.excludeDexes) : ""}${extra.onlyDirectRoutes ? "&onlyDirectRoutes=true" : ""}`;
     const q = await getJson(`${jupBase()}/quote?${qs}`, { headers: jupHeaders() });
     if (!q.outAmount) throw new Error("no route" + (q.error ? ` (${q.error})` : ""));
@@ -154,15 +163,16 @@ async function sellToSolInner(mint, rawAmount, opts) {
     const sim = await connection.simulateTransaction(tx, { sigVerify: false, replaceRecentBlockhash: true, commitment: "confirmed" });
     if (sim.value.err) { const e = new Error(`simulation failed via ${labels.join("+")}: ${simErr(sim)}`); e.labels = labels; throw e; }
     if (dry) return { ...out, dryRun: true, simulated: true };
+    checkQuote(q.otherAmountThreshold,fair,maxLossPct,started);
+    if (BigInt(q.inAmount)!==amount || q.inputMint!==mint || q.outputMint!==WSOL) throw Error("Unexpected quote");
     tx.sign([signer]);
-    const sig = await connection.sendRawTransaction(tx.serialize(), { skipPreflight: true, maxRetries: 3 });
-    const c = await connection.confirmTransaction({ signature: sig, blockhash: tx.message.recentBlockhash, lastValidBlockHeight: sw.lastValidBlockHeight || (await connection.getBlockHeight()) + 150 }, "confirmed");
-    if (c.value.err) { const e = new Error(`failed on chain via ${labels.join("+")}: ${JSON.stringify(c.value.err)} (${sig})`); e.labels = labels; throw e; }
-    return { ...out, signature: sig };
+    const sig=await submit(connection,tx,{blockhash:tx.message.recentBlockhash,lastValidBlockHeight:sw.lastValidBlockHeight},"swap");
+    return settled(out,sig,amount);
   }
 
   // --- one DLMM attempt on one pool
   async function dlmmSale(amount, pool) {
+    const started=Date.now();
     const { dlmm, q, fairLamports } = await dlmmQuote(connection, pool, mint, amount);
     const got = Number(q.outAmount.toString()), u = under(got, fairLamports);
     if (q.consumedInAmount.lt(new BN(String(amount)))) throw new Error("the pool cannot take the whole amount");
@@ -177,14 +187,14 @@ async function sellToSolInner(mint, rawAmount, opts) {
     const sim = await connection.simulateTransaction(tx);
     if (sim.value.err) throw new Error(`simulation failed: ${simErr(sim)}`);
     if (dry) return { ...out, dryRun: true, simulated: true };
-    const sig = await sendAndConfirmTransaction(connection, tx, [signer], { commitment: "confirmed" });
-    return { ...out, signature: sig };
+    checkQuote(q.minOutAmount.toString(),fairLamports,maxLossPct,started);
+    return settled(out,await sendOnce(connection,tx,[signer],"swap"),amount);
   }
 
   // --- all the ways to sell `amount`, in order; the first that works wins
   async function sellAll(amount, tag) {
     const errs = [];
-    const note = (name, e) => errs.push(`${tag}${name}: ${clip(e.message || e)}`);
+    const note = (name, e) => { if(e.sent) throw e; errs.push(`${tag}${name}: ${clip(e.message || e)}`); };
     let labels = [];
     let noMarket = false;
     try { return await jup(amount, {}, ""); }
@@ -205,14 +215,14 @@ async function sellToSolInner(mint, rawAmount, opts) {
   if (!dry && raw >= 8n) {
     for (const n of [2, 4]) {
       const part = raw / BigInt(n);
-      let soldRaw = 0n, soldSol = 0, last = null, vias = [];
+      let soldRaw = 0n, net=0n, soldSol = 0, last = null, vias = [];
       for (let i = 0; i < n; i++) {
         const amt = i === n - 1 ? raw - part * BigInt(n - 1) : part;
         const r = await sellAll(amt, `${n} bagian #${i + 1}: `);
         if (!r) break;
-        soldRaw += amt; soldSol += r.sol; last = r; vias.push(r.via);
+        net+=BigInt(r.netLamports); soldRaw += amt; soldSol += r.sol; last = r; vias.push(r.via);
       }
-      if (soldRaw === raw) return { ok: true, via: [...new Set(vias)].join("+"), pieces: n, sol: soldSol, underPct: last.underPct, signature: last.signature, tried };
+      if (soldRaw === raw) return { ok: true, via: [...new Set(vias)].join("+"), pieces: n, netLamports:String(net), sol: soldSol, underPct: last.underPct, signature: last.signature, tried };
       if (soldRaw > 0n) return { ok: false, error: `sold ${soldRaw}/${raw} in ${n} pieces (◎${soldSol.toFixed(4)}), the rest failed: ${tried.slice(-3).join(" · ")}`, soldRaw: String(soldRaw), soldSol, tried };
     }
   }

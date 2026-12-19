@@ -13,6 +13,7 @@
 //
 // env: SOLANA_RPC_URL (required except --plan), DLMM_PRIVATE_KEY or DLMM_KEYPAIR (default mode only).
 // Output is one JSON object on stdout.
+import { sendOnce, checkPrice } from "./safety.mjs";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 
@@ -79,6 +80,10 @@ const lamports = retrySlices ? retrySlices.reduce((a, x) => a + x.lamports, 0n) 
 const plan = retrySlices
   ? { slices: retrySlices.map((x, i) => ({ ...x, nearPct: 0, farPct: 0 })), bins: retrySlices.reduce((a, x) => a + x.width, 0), raised: 0, wide: retrySlices.filter(x => x.width > 70).length, realTop: 0, realEnd: 0 }
   : planLadder({ activeId: active.binId, binStep: lb.binStep, solIsX, lamports, slices, top, range: bottom, exact: !flag("split") });
+if (!plan.slices.length || plan.slices.some(s=>s.lamports<=0n || !Number.isSafeInteger(s.lo) || !Number.isSafeInteger(s.hi) || s.hi<s.lo))
+  fail("Invalid or empty slice");
+const reference = Number(arg("reference-bin", active.binId));
+checkPrice(reference, active.binId, lb.binStep, slippagePct);
 const summary = {
   pool, binStep: lb.binStep, solIsX, activeId: active.binId, strategy: strategyName, sol, bottom, top,
   bins: plan.bins, raised: plan.raised, wide: plan.wide, realTop: plan.realTop, realEnd: plan.realEnd,
@@ -119,26 +124,7 @@ async function buildSlice(s, posKp) {
 // The new position account signs only the transaction that creates it; the later chunks of an extended slice don't list it.
 const needsPos = (tx, kp) => tx.compileMessage().accountKeys.slice(0, tx.compileMessage().header.numRequiredSignatures).some(k => k.equals(kp.publicKey));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-// Failures that say nothing about the ladder (network, an expired blockhash, an RPC that is behind): just try again.
-const TRANSIENT = /blockhash not found|block height exceeded|expired|timed? ?out|429|too many requests|fetch failed|ECONN|ETIMEDOUT|socket hang up|not confirmed|node is behind|503|502|504|service unavailable|rate limit/i;
-async function sendWithRetry(tx, signersFor) {
-  let last;
-  for (let n = 0; n < 4; n++) {
-    try {
-      const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash("confirmed");
-      tx.feePayer = owner; tx.recentBlockhash = blockhash; tx.lastValidBlockHeight = lastValidBlockHeight;
-      tx.signatures = [];                                   // signed again with the new blockhash
-      return await sendAndConfirmTransaction(connection, tx, typeof signersFor === "function" ? signersFor(tx) : signersFor, { commitment: "confirmed" });
-    } catch (e) {
-      last = e;
-      if (!TRANSIENT.test(String(e.message || e))) throw e;
-      await sleep(1500 * (n + 1));
-    }
-  }
-  throw last;
-}
-// Is the whole slice still on SOL's side of the price? (SOL-only below the price when SOL is Y, above it when SOL is X.)
-// The active bin itself may hold SOL only (the top slice starts there), so the comparison is not strict.
+// An uncertain submission must never be rebuilt, including by the outer slice loop.
 const sliceOk = (s, activeId) => (solIsX ? s.lo >= activeId : s.hi <= activeId);
 const errText = e => String((e && e.message) || e).replace(/\s+/g, " ").slice(0, 600);
 
@@ -192,44 +178,24 @@ for (const [i, s] of plan.slices.entries()) {
       txs = await buildSlice(s, posKp);
       r.position = posKp.publicKey.toBase58(); r.txs = txs.length;
       for (let j = 0; j < txs.length; j++) {
-        let tx = txs[j];
-        for (let tryJ = 0; ; tryJ++) {
-          try {
-            sigs.push(await sendWithRetry(tx, t => (needsPos(t, posKp) ? [signer, posKp] : [signer])));
-            if (j === 0) created = true;
-            break;
-          } catch (e) {
-            // A chunk of an extended slice failed: the position exists, so rebuild the chunk list from fresh state and
-            // send chunk j again (amounts per bin do not depend on the price while the range is on SOL's side).
-            if (j === 0 || tryJ >= 2) throw e;
-            await sleep(2000);
-            await dlmm.refetchStates();
-            const act2 = await dlmm.getActiveBin();
-            if (!sliceOk(s, act2.binId)) throw Object.assign(e, { final: true });
-            const fresh = await dlmm.addLiquidityByStrategyChunkable({
-              positionPubKey: posKp.publicKey, user: owner,
-              totalXAmount: new BN(solIsX ? s.lamports.toString() : "0"), totalYAmount: new BN(solIsX ? "0" : s.lamports.toString()),
-              strategy: { minBinId: s.lo, maxBinId: s.hi, strategyType, ...(solIsX ? { singleSidedX: true } : {}) }, slippage: slippagePct });
-            if (fresh.length !== txs.length - 1) throw e;           // the chunking changed: do not guess
-            tx = fresh[j - 1];
-            tx.instructions.unshift(ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 50_000 }));
-          }
-        }
+        await dlmm.refetchStates();
+        const current = await dlmm.getActiveBin();
+        checkPrice(reference,current.binId,lb.binStep,slippagePct);
+        if (!sliceOk(s,current.binId)) throw Error("Bin crossed");
+        txs[j].feePayer = owner;
+        sigs.push(await sendOnce(connection,txs[j],t=>needsPos(t,posKp)?[signer,posKp]:[signer],"open"));
+        created = true;
       }
       r.signature = sigs[sigs.length - 1]; r.signatures = sigs; r.ok = true; r.attempts = attempt;
       done = true;
     } catch (e) {
       lastErr = e;
       r.error = errText(e);
-      const funded = sigs.length > 1;                     // more than the create / the single transaction landed
-      if (created && txs.length > 1) {
-        if (funded) { r.partial = true; r.position = posKp.publicKey.toBase58(); break; }   // some liquidity is in: keep it, report it
-        // created but empty: close it so its rent comes back, then try the slice again from scratch
-        try {
-          const cl = await dlmm.closePosition({ owner, position: await dlmm.getPosition(posKp.publicKey) });
-          await sendWithRetry(cl, [signer]);
-        } catch (ce) { r.orphan = posKp.publicKey.toBase58(); r.orphanError = errText(ce); break; }
-      } else if (created) { r.orphan = posKp.publicKey.toBase58(); break; }
+      if (created || e.sent) {
+        Object.assign(r,{ok:false,partial:true,signatures:sigs,signature:e.signature});
+        out({ok:false,sent:true,requiresAttention:true,status:e.status || "partial",stage:"open",results});
+        process.exit(1);
+      }
       if (e.final) break;
       await sleep(2500 * attempt);
     }

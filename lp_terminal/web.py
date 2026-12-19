@@ -25,6 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import __version__, engines
+from .core import execution
 from .adapters.evm.adapter import EvmAdapter
 from .adapters.solana.adapter import SolanaAdapter
 from .cli import DATA, REPO_ROOT, load_chain_config, load_env, practice_mode
@@ -113,7 +114,8 @@ def is_allowed_address(addr: str) -> bool:
     if any(ip in net for net in _TAILSCALE):
         return True
     allow_lan = os.environ.get("LP_WEB_ALLOW_LAN", "").strip().lower() in ("1", "true", "yes")
-    return allow_lan and ip.is_private
+    return allow_lan and any(ip in ipaddress.ip_network(n) for n in (
+        "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"))
 
 
 def _resolve_chain(q: dict, headers, body: dict | None = None) -> str:
@@ -385,7 +387,34 @@ def get_overview(force: bool = False) -> dict:
 
 def run_trade_action(chain_id: str, action: str, params: dict) -> dict:
     init_runtime()
-    cid = chains.get_chain(chain_id)["id"]
+    if chain_id not in chains.CHAINS:
+        return {"ok": False, "error": "Invalid chain"}
+    if practice_mode():
+        return _dispatch(chain_id, action, params)
+    def execute():
+        res = _dispatch(chain_id, action, params)
+        if action == "claim" and params.get("_convert") and res.get("ok") and not res.get("dryRun"):
+            token = str(params.get("token") or "")
+            raw = (res.get("received") or {}).get(token.lower() if chain_id != "solana" else token)
+            if not token or raw is None or not str(raw).isdigit():
+                return _partial_claim(res, {"error": "Claim proceeds unverified"})
+            if int(raw):
+                sale = _dispatch(chain_id, "swap", {**params, "_raw": str(raw)})
+                if not sale.get("ok") or sale.get("left") and int(sale["left"]):
+                    return _partial_claim(res, sale)
+                res["swap"] = sale
+        return res
+    return execution.guarded(DATA, chain_id, action, params, execute)
+
+
+def _partial_claim(claim, sale):
+    return dict(ok=False, status="partial", sent=True, requiresAttention=True,
+                completedStages=["claim"], stage="swap", claim=claim, swap=sale,
+                error="Claim confirmed. Verify conversion before continuing.")
+
+
+def _dispatch(chain_id, action, params):
+    cid = chain_id
     ad = ADAPTERS[cid]
     cfg = load_chain_config(cid)
     prac = practice_mode()
@@ -405,6 +434,10 @@ def run_trade_action(chain_id: str, action: str, params: dict) -> dict:
             res = engines.execute_bnb(action, params, wallet, cfg, on_step=_on_step)
         else:
             res = ad.execute(action, params, wallet, cfg, prac, on_step=_on_step)
+        if not prac and res.get("ok") and not res.get("dryRun") and not res.get("noop"):
+            if action in ("reenter","flip","open","tight-open") and not (
+                    res.get("positions") or res.get("newId") or res.get("results") or res.get("opened")):
+                res = execution.unknown(action)
         status = "simulated" if res.get("dryRun") else ("done" if res.get("ok") else "failed")
         feed.finish(aid, status, res)
         if res.get("ok") and not res.get("dryRun"):
@@ -420,7 +453,7 @@ def run_trade_action(chain_id: str, action: str, params: dict) -> dict:
                 })
         return res
     except Exception as exc:
-        err = {"ok": False, "error": str(exc)[:260]}
+        err = execution.unknown(action)
         feed.finish(aid, "failed", err)
         return err
 
@@ -529,20 +562,12 @@ def _chain_auto_loop(chain_id: str) -> None:
                         "id": row["id"], "pool": row.get("pool"), "symbol": row.get("symbol"),
                         "ids": [p["tokenId"] for p in row.get("positions") or [] if "tokenId" in p],
                         "to": decision.get("to"), "_auto": True,
+                        "_convert": decision.get("swapToken"), "token": row.get("token"),
                     })
-                    if action == "claim" and res.get("ok") and not res.get("dryRun") and decision.get("swapToken") and row.get("token"):
-                        run_trade_action(chain_id, "swap", {
-                            "token": row["token"], "pool": row.get("pool"), "symbol": row.get("symbol"),
-                            "amount": "all", "_auto": True,
-                        })
                     return res
 
                 auto.run_once(store, pf.get("rows") or [], bool(pf.get("partial")), time.time(), _exec,
                               say=lambda txt: notify.send(f"[{ad.meta['short']}] {txt}"))
-                if chain_id == "elysium":
-                    eng = engines.ensure_elysium()
-                    if eng is not None and hasattr(eng, "retry_leftovers"):
-                        eng.retry_leftovers(w, cfg)
             finally:
                 feed.task_end(tkey)
         except Exception as exc:
@@ -791,6 +816,14 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
         except ValueError:
             return self._json({"ok": False, "error": "bad json"}, 400)
+        if not isinstance(body, dict):
+            return self._json({"ok": False, "error": "Invalid request"}, 400)
+        if u.path.startswith("/api/trade/"):
+            supplied = [v for v in (q.get("chain"), body.get("chain"), self.headers.get("X-LP-Chain")) if v is not None]
+            names = {str(v).strip().lower() for v in supplied}
+            if len(names)>1 or names.difference(chains.CHAINS):
+                return self._json({"ok": False, "error": "Invalid or conflicting chain"}, 400)
+            body = {k:v for k,v in body.items() if not k.startswith("_")}
         ch = _resolve_chain(q, self.headers, body)
         try:
             init_runtime()

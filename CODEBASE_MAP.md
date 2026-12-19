@@ -204,3 +204,11 @@
 | `rh_terminal/web/app.js` | 848 | RH Terminal web: Robinhood Chain Uniswap V4 pools + entry check + PING + watchlist + ladder zap, | `showFatal`, `nice`, `spark`, `getJson`, `loadPools`, `runSearch`, `loadWatch`, `toggleWatch` |
 | `rh_terminal/web/index.html` | 145 | – | – |
 | `rh_terminal/web/style.css` | 285 | – | – |
+
+### Execution safety (offline tests use LP_OFFLINE=1 and LP_PRACTICE_MODE=true)
+- `lp_terminal/core/execution.py` — chain interlock, private operation state, subprocess validation.
+- `lp_terminal/executors/trace.mjs` — append-only public transaction identifiers for the current action.
+- `lp_terminal/executors/evm/safety.mjs` — price, integer minimum, submission and receipt checks.
+- `dlmm_terminal/executor/safety.mjs` — signed submission, receipts, range and price checks.
+- `lp_terminal/tests/test_execution_adversarial.py`, `lp_terminal/executors/evm/tests/test_execution_adversarial.mjs`,
+  `dlmm_terminal/executor/test_execution_adversarial.mjs` — offline fault injection.

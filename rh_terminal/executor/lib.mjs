@@ -11,6 +11,7 @@
 //   claim    DECREASE_LIQUIDITY(0) x n + TAKE_PAIR per pool
 //   swap     UniversalRouter.execute(V4_SWAP): SWAP_EXACT_IN_SINGLE + SETTLE_ALL + TAKE_ALL on an
 //            exact PoolKey (decoded from mined router swaps on this chain)
+import { minimum, floorAmount, broadcast, receipt } from "../../lp_terminal/executors/evm/safety.mjs";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const { ethers } = require("ethers");
@@ -71,7 +72,7 @@ export function args() {
 }
 const stats = { calls: 0, byHost: {} };
 export const done = obj => { process.stdout.write(JSON.stringify({ ...obj, rpc: stats }, (k, v) => typeof v === "bigint" ? v.toString() : v) + "\n"); };
-export const fail = (e, extra) => done({ ok: false, error: String((e && (e.shortMessage || e.reason || e.message)) || e).slice(0, 400), ...extra });
+export const fail = (e, extra) => done({ ok:false, error:e?.sent ? "Reconcile transaction" : String(e?.message || "Execution failed").replace(/https?:\/\/\S+/g,"[endpoint]").slice(0,200), ...extra, ...(e?.sent ? {sent:true,hash:e.hash,requiresAttention:true}: {}) });
 
 // ------------------------------------------------------------------ rpc ----
 function counted(url) {
@@ -181,7 +182,7 @@ export function planLadder(key, currentTick, depositRaw, depositIsC0, { slices, 
   for (let i = 0; i < n; i++) {
     const lo = depositIsC0 ? edges[i] : edges[i + 1];
     const hi = depositIsC0 ? edges[i + 1] : edges[i];
-    const amount = BigInt(Math.floor(Number(depositRaw) * (i + 1) / wTotal));
+    const amount = BigInt(depositRaw)*BigInt(i+1)/BigInt(wTotal);
     if (amount <= 0n) continue;
     const sa = sqrtAt(lo), sb = sqrtAt(hi);
     const L = depositIsC0 ? Number(amount) / (1 / sa - 1 / sb) : Number(amount) / (sb - sa);
@@ -197,7 +198,7 @@ export function planLadder(key, currentTick, depositRaw, depositIsC0, { slices, 
 
 // Mirrored Bid-Ask flip planner: copies old slice widths, sorts smallest weight near spot and
 // largest weight furthest away (makin naik makin gede untuk Ask, makin turun makin gede untuk Bid).
-export function planSame(key, currentTick, depositRaw, depositIsC0, olds) {
+export function planSame(key, currentTick, depositRaw, depositIsC0, olds, mirror=false) {
   const sp = Math.abs(key.tickSpacing) || 1;
   const list = olds.map(o => {
     const sa = sqrtAt(o.tickLower), sb = sqrtAt(o.tickUpper), L = Number(o.liquidity);
@@ -205,7 +206,7 @@ export function planSame(key, currentTick, depositRaw, depositIsC0, olds) {
       weight: depositIsC0 ? L * (1 / sa - 1 / sb) : L * (sb - sa) };
   }).filter(o => o.width > 0);
   if (!list.length) throw new Error("no previous range to copy");
-  list.sort((a, b) => a.weight - b.weight);
+  list.sort((a,b)=>mirror ? a.weight-b.weight : depositIsC0 ? a.lo-b.lo : b.hi-a.hi);
   let total = list.reduce((a, o) => a + o.weight, 0);
   if (!(total > 0)) { list.forEach((o, i) => { o.weight = i + 1; }); total = list.reduce((a, o) => a + o.weight, 0); }
   let edge = depositIsC0 ? Math.ceil((currentTick + 1) / sp) * sp : Math.floor(currentTick / sp) * sp;
@@ -213,7 +214,7 @@ export function planSame(key, currentTick, depositRaw, depositIsC0, olds) {
   for (const o of list) {
     const lo = depositIsC0 ? edge : edge - o.width, hi = depositIsC0 ? edge + o.width : edge;
     edge = depositIsC0 ? hi : lo;
-    const amount = BigInt(Math.floor(Number(depositRaw) * o.weight / total));
+    const amount = BigInt(depositRaw)*BigInt(Math.floor(o.weight/total*1e12))/1000000000000n;
     if (amount <= 0n) continue;
     const sa = sqrtAt(lo), sb = sqrtAt(hi);
     const L = depositIsC0 ? Number(amount) / (1 / sa - 1 / sb) : Number(amount) / (sb - sa);
@@ -241,7 +242,7 @@ export function modifyLiquidities(actions, params, deadline) {
   const unlock = enc(["bytes", "bytes[]"], [ethers.hexlify(Uint8Array.from(actions)), params]);
   return pmIface.encodeFunctionData("modifyLiquidities", [unlock, deadline]);
 }
-export const deadline = (min = 20) => BigInt(Math.floor(Date.now() / 1000) + min * 60);
+export const deadline = (min = 2) => BigInt(Math.floor(Date.now() / 1000) + min * 60);
 
 export function openCalldata(key, plan, depositIsC0, owner, dl) {
   const acts = [], params = [];
@@ -268,7 +269,7 @@ export function closeCalldata(positions, recipient, dl, claimOnly = false) {
   for (const g of byPool.values()) {
     for (const p of g.ps) {
       acts.push(claimOnly ? ACT.DECREASE : ACT.BURN);
-      params.push(claimOnly ? P.decrease(p.tokenId, 0n) : P.burn(p.tokenId));
+      params.push(claimOnly ? P.decrease(p.tokenId, 0n) : P.burn(p.tokenId,p.amount0Min,p.amount1Min));
     }
     acts.push(ACT.TAKE_PAIR);
     params.push(P.takePair(g.key.currency0, g.key.currency1, recipient));
@@ -334,9 +335,9 @@ export async function sendTx(signer, { to, data, value = 0n, label = "tx" }, { d
   const who = sender.toLowerCase();
   const pending = await provider.getTransactionCount(sender, "pending");
   const nonce = Math.max(pending, _nextNonce[who] || 0);
-  const tx = await signer.sendTransaction({ to, data, value, gasLimit: gas, chainId: CHAIN_ID, nonce });
+  const tx = await broadcast(signer,{to,data,value,gasLimit:gas,chainId:CHAIN_ID,nonce},ethers.keccak256,label);
   _nextNonce[who] = nonce + 1;
-  const rc = await tx.wait(1, 180_000);
+  const rc = await receipt(tx,label);
   if (!rc || rc.status !== 1) throw new Error(`${label}: reverted on chain ${tx.hash}`);
   return { label, hash: tx.hash, gasUsed: rc.gasUsed, fee: rc.gasUsed * (rc.gasPrice || 0n), logs: rc.logs, block: rc.blockNumber };
 }

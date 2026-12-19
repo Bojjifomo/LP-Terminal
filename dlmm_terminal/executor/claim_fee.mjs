@@ -4,6 +4,7 @@
 //
 // env: SOLANA_RPC_URL (required), DLMM_PRIVATE_KEY or DLMM_KEYPAIR (required unless --dry-run).
 // Prints one JSON line at the end: {"ok", "position", "signatures": [...]}.
+import { sendOnce, proceeds } from "./safety.mjs";
 import { createRequire } from "node:module";
 import { loadSigner } from "./keys.mjs";
 import { connectionFor, rpcStats } from "./rpc.mjs";
@@ -46,7 +47,8 @@ if (!txs.length) {
   process.exit(0);
 }
 
-const sigs = [];
+const sigs = [], received = {};
+let net = 0n;
 for (const tx of txs) {
   if (dryRun) {
     tx.feePayer = owner;
@@ -58,12 +60,16 @@ for (const tx of txs) {
     }
   } else {
     try {
-      const sig = await sendAndConfirmTransaction(connection, tx, [signer], { commitment: "confirmed" });
+      const sig = await sendOnce(connection, tx, [signer], "claim_fee");
       sigs.push(sig);
+      const delta = await proceeds(connection, sig, owner);
+      net += delta.lamports;
+      for (const [mint, amount] of Object.entries(delta.tokens))
+        received[mint] = String(BigInt(received[mint] || 0) + amount);
     } catch (e) {
-      process.stdout.write(JSON.stringify({ rpc: rpcStats(), ok: false, position: positionAddr, signatures: sigs, error: String(e.message || e).slice(0, 300) }) + "\n");
+      process.stdout.write(JSON.stringify({ rpc: rpcStats(), ok: false, position: positionAddr, signatures: sigs, sent:true, requiresAttention:true, status:e.status || "confirmation_unknown", error:"Check transaction receipts" }) + "\n");
       process.exit(1);
     }
   }
 }
-process.stdout.write(JSON.stringify({ rpc: rpcStats(), ok: true, dryRun, position: positionAddr, signatures: sigs }) + "\n");
+process.stdout.write(JSON.stringify({ rpc: rpcStats(), ok: true, dryRun, position: positionAddr, signatures: sigs, received, lamports:String(net) }) + "\n");

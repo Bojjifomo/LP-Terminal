@@ -7,6 +7,7 @@
 //   all quote now). Close it and re-open the quote as a quote-only range just BELOW the price.
 //   Before anything is sent the positions are read on chain again: not fully crossed = notReady.
 // Dry run stops after the close simulation: the sale depends on what the close returns.
+import { checkTick } from "./safety.mjs";
 import { args, done, fail, progress, tradeProvider, loadSigner, quoteSide, slot0, planLadder, planSame, openCalldataV4, openCalldataV3,
   approvalTxs, erc20Approval, sendTx, deadline, mintedIds, decimalsOf, ZERO, USDC, WHYPE, GAS_RESERVE, balanceOf } from "./lib.mjs";
 import { describePool, positionInfo } from "./lib.mjs";
@@ -79,7 +80,7 @@ try {
       const poolAddr = desc.dex === "v4" ? desc.pool : key.pool;
       const s0 = await slot0(signer ? signer.provider : tradeProvider(), poolAddr, desc.dex);
       const depC0 = flipTo === "ask" ? q !== 0 : q === 0;
-      ranges = planSame(key, s0.tick, 10n ** 30n, depC0, c.positions).slices.map(x => [x.tickLower, x.tickUpper]);
+      ranges = planSame(key, s0.tick, 10n ** 30n, depC0, c.positions, !!flipTo).slices.map(x => [x.tickLower, x.tickUpper]);
     }
     done({ ok: true, dryRun: true, steps: out.steps, dex: desc.dex, ranges, note: "dry run stops after the close simulation" });
     process.exit(0);
@@ -100,6 +101,10 @@ try {
         routes: String(a.routes || "").split(",").filter(Boolean) });
       out.steps.push({ step: "swap", hash: s.hash, received: s.received, sold: s.sold, left: s.left, note: s.note, route: s.route });
       if (!toUsdc || quote === USDC) quoteBack += s.received || 0n;
+      if (s.partial || !(s.received>0n)) {
+        done({...out,ok:false,sent:true,status:"partial",requiresAttention:true,stage:"swap",leftover:s.intermediate,error:"Verify intermediate proceeds"});
+        process.exit(1);
+      }
       if (s.left > 0n) out.leftover = { token, pool: String(a.pool).toLowerCase(), amount: s.left };
     } catch (e) {
       const msg = String(e.shortMessage || e.message).slice(0, 200);
@@ -112,6 +117,10 @@ try {
     out.steps.push({ step: "swap", skipped: "nggak ada token keluar (posisi belum pernah kena harga)" });
   }
   out.quoteBack = quoteBack;
+  if (out.leftover) {
+    done({...out,ok:false,status:"partial",sent:true,requiresAttention:true,stage:"swap",error:"Incomplete sale"});
+    process.exit(1);
+  }
   if (flipTo === "ask") {
     // the token that came out (receipt), as token-only ranges of the same shape above the price
     out.step = "reopen";
@@ -121,17 +130,20 @@ try {
     const poolAddr = desc.dex === "v4" ? desc.pool : key.pool;
     const s0 = await slot0(pr, poolAddr, desc.dex);
     const depC0 = q !== 0;
-    const plan = planSame({ ...key, tickSpacing: key.tickSpacing || desc.key.tickSpacing }, s0.tick, tokOut, depC0, c.positions);
+    const plan = planSame({ ...key, tickSpacing: key.tickSpacing || desc.key.tickSpacing }, s0.tick, tokOut, depC0, c.positions, !!flipTo);
     out.ranges = plan.slices.map(x => [x.tickLower, x.tickUpper]);
     const total = plan.slices.reduce((t, x) => t + x.amount, 0n);
     const appr = desc.dex === "v4"
       ? await approvalTxs(pr, owner, token, desc.manager, total)
       : await erc20Approval(pr, owner, token, desc.manager, total, "approve token → NPM");
     for (const t of appr) out.steps.push({ step: "approve", ...(await sendTx(signer, t)) });
+    checkTick(c.positions[0].referenceTick,s0.tick);
+    checkTick(s0.tick,(await slot0(pr,poolAddr,desc.dex)).tick);
     const tx = desc.dex === "v4" ? openCalldataV4(key, plan, depC0, owner, deadline()) : openCalldataV3(key, plan, depC0, owner, deadline(), false);
     const r = await sendTx(signer, { ...tx, to: desc.manager, label: `flip → ask ${plan.slices.length} range` }, { retries: 3 });
     out.positions = mintedIds(r.logs, owner, desc.manager);
     out.steps.push({ step: "reopen", hash: r.hash, positions: out.positions });
+    if (out.positions.length!==plan.slices.length) throw Error("Incomplete mint");
     out.reopened = total;
     out.reopenedToken = Number(total) / 10 ** (await decimalsOf(pr, token));
     out.manager = desc.manager.toLowerCase();
@@ -148,7 +160,7 @@ try {
     const use = native ? (quoteBack < dep ? quoteBack : dep) : quoteBack;
     if (use <= 0n) throw new Error("nothing came back to re-open with");
     const plan = (a.same || flipTo)
-      ? planSame({ ...key, tickSpacing: key.tickSpacing || desc.key.tickSpacing }, s0.tick, use, q === 0, c.positions)
+      ? planSame({ ...key, tickSpacing: key.tickSpacing || desc.key.tickSpacing }, s0.tick, use, q === 0, c.positions, !!flipTo)
       : planLadder(key, s0.tick, use, q === 0, { slices: Number(a.slices || ids.length), top: Number(a.top || 0), bottom: Math.abs(Number(a.bottom || 60)) });
     out.ranges = plan.slices.map(x => [x.tickLower, x.tickUpper]);
     const total = plan.slices.reduce((s, x) => s + x.amount, 0n);
@@ -156,10 +168,13 @@ try {
       ? await approvalTxs(pr, owner, quote, desc.manager, total)
       : await erc20Approval(pr, owner, quote, desc.manager, total, "approve quote → NPM"));
     for (const t of appr) out.steps.push({ step: "approve", ...(await sendTx(signer, t)) });
+    checkTick(c.positions[0].referenceTick,s0.tick);
+    checkTick(s0.tick,(await slot0(pr,poolAddr,desc.dex)).tick);
     const tx = desc.dex === "v4" ? openCalldataV4(key, plan, q === 0, owner, deadline()) : openCalldataV3(key, plan, q === 0, owner, deadline(), native && quote === WHYPE);
     const r = await sendTx(signer, { ...tx, to: desc.manager, label: `re-open ${plan.slices.length} slices` }, { retries: 3 });
     out.positions = mintedIds(r.logs, owner, desc.manager);
     out.steps.push({ step: "reopen", hash: r.hash, positions: out.positions });
+    if (out.positions.length!==plan.slices.length) throw Error("Incomplete mint");
     out.reopened = total;
     out.reopenedQuote = Number(total) / 10 ** (await decimalsOf(pr, quote));
     out.manager = desc.manager.toLowerCase();
@@ -167,7 +182,7 @@ try {
   }
   // ok = everything asked for happened. A leftover after a close without re-open is not ok (yet):
   // the server retries the sale. A re-open that went through is ok, the leftover is reported.
-  out.ok = !out.leftover || !!out.reopened;
+  out.ok = !out.leftover;
   if (!out.ok) out.error = `closed, tapi token belum kejual: ${out.saleError || "sebagian sisa"}`;
   out.sent = out.steps.some(x => x.hash);
   delete out.step;

@@ -1,6 +1,7 @@
 // Open an RH ladder in a USDG / ETH / WETH pool, quote-only, below the price.
 //   node open_ladder.mjs --pool 0x<poolId> --usd 400 [--ethusd 2230] --slices 5 --top 0 --bottom 60 [--plan | --dry-run --owner 0x..]
 //   --amount <quote units> instead of --usd. --plan: work out the ladder, read-only.
+import { checkTick } from "../../lp_terminal/executors/evm/safety.mjs";
 import { args, done, fail, withRead, pickTradeProvider, loadSigner, poolKey, slot0, quoteSide, decimalsOf, balanceOf,
   planLadder, openCalldata, approvalTxs, sendTx, deadline, mintedIds, POSITION_MANAGER, ZERO, USDG, ethers } from "./lib.mjs";
 
@@ -46,6 +47,7 @@ try {
   const steps = [];
   const appr = await approvalTxs(pr, owner, quote, POSITION_MANAGER, total);
   for (const t of appr) steps.push(dry ? { label: t.label, needed: true } : await sendTx(signer, t));
+  if (!dry) checkTick(s0.tick,(await slot0(pr,pool)).tick);
   const tx = openCalldata(key, plan, q === 0, owner, deadline());
   if (dry && appr.length) {
     done({ ok: true, dryRun: true, plan: view, steps, note: "approvals missing, so the mint itself was not simulated" });
@@ -53,5 +55,6 @@ try {
   }
   const r = await sendTx(signer, { ...tx, to: POSITION_MANAGER, label: `mint ${plan.slices.length} slices` }, { dryRun: dry, from: owner });
   steps.push(r);
+  if (!dry && mintedIds(r.logs,owner).length!==plan.slices.length) throw Error("Incomplete mint");
   done({ ok: true, dryRun: dry, plan: view, steps, hash: r.hash, positions: r.logs ? mintedIds(r.logs, owner) : [] });
 } catch (e) { fail(e); }

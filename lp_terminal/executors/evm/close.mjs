@@ -1,8 +1,9 @@
 // Close (decrease + collect + burn) or claim fees. One transaction.
 //   node close.mjs --pool 0x.. --ids 1,2 [--claim] [--dry-run --owner 0x..]
 // --pool picks the manager: 32-byte id = v4 PositionManager, 20-byte = that v3 pool's NPM.
+import { withdrawal } from "./safety.mjs";
 import { pathToFileURL } from "node:url";
-import { args, done, fail, tradeProvider, loadSigner, describePool, positionInfo, closeCalldataV4, closeCalldataV3,
+import { slot0, args, done, fail, tradeProvider, loadSigner, describePool, positionInfo, closeCalldataV4, closeCalldataV3,
   sendTx, deadline, balanceOf, receivedFromLogs, nativeDelta, ZERO } from "./lib.mjs";
 
 export async function closePositions({ pool, ids, claim = false, dry = false, owner }) {
@@ -15,8 +16,16 @@ export async function closePositions({ pool, ids, claim = false, dry = false, ow
   for (const id of ids) {
     const p = await positionInfo(pr, id, desc.dex, desc.manager);
     if (p.owner !== who) throw new Error(`position ${id} belongs to ${p.owner}, not ${who}`);
+    if (p.key.currency0.toLowerCase()!==desc.key.currency0.toLowerCase() ||
+        p.key.currency1.toLowerCase()!==desc.key.currency1.toLowerCase() || Number(p.key.fee)!==Number(desc.key.fee) ||
+        (p.poolId && p.poolId.toLowerCase()!==desc.pool.toLowerCase())) throw Error("Position pool mismatch");
     p.key.tickSpacing = p.key.tickSpacing || desc.key.tickSpacing;
     p.key.hooks = p.key.hooks || desc.key.hooks;
+    if (!claim && !dry && p.liquidity>0n) {
+      const spot=await slot0(pr,desc.dex==="v4"?desc.pool:desc.key.pool,desc.dex);
+      p.referenceTick=spot.tick;
+      Object.assign(p,withdrawal(p,spot.sqrtPriceX96));
+    }
     ps.push(p);
   }
   const cur = [...new Set(ps.flatMap(p => [p.key.currency0, p.key.currency1]))];

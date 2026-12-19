@@ -8,6 +8,7 @@
 // minOut = pool price x (1 - fee) x (1 - maxloss). A worse sale reverts in simulation and is not sent.
 // --routes: other v4 pools of the same token. Each is quoted (V4 Quoter, eth_call) and the sale goes
 // where it returns the most, through HYPE / USDC and back to the position's quote if that pays more.
+import { checkQuote, limit } from "./safety.mjs";
 import { pathToFileURL } from "node:url";
 import { ethers, args, done, fail, progress, tradeProvider, loadSigner, describePool, slot0, quoteSide, quoteSymbol, balanceOf, approvalTxs, erc20Approval,
   receivedFromLogs, nativeDelta,
@@ -111,7 +112,7 @@ export async function sellViaPools({ signer, owner, pool, amount, maxLossPct = 5
   const r1 = await swapInPool({ signer, owner, desc: plan.desc, zeroForOne: token === plan.desc.key.currency0.toLowerCase(), amount, maxLossPct, dry, label: `sell token (${plan.via})` });
   if (!plan.hop) return { ...r1, quote, route: plan.text };
   const mid = dry ? plan.midOut : r1.received;
-  if (!mid || mid <= 0n) return { ...r1, quote, route: plan.text, received: 0n, note: `kejual ke ${quoteSymbol(plan.midToken)}, tapi jumlahnya nggak kebaca: cek wallet` };
+  if (!mid || mid <= 0n) return { ...r1, partial:true, intermediate:{token:plan.midToken,amount:mid}, quote, route: plan.text, received: 0n, note: `kejual ke ${quoteSymbol(plan.midToken)}, tapi jumlahnya nggak kebaca: cek wallet` };
   progress(`tuker ${quoteSymbol(plan.midToken)} → ${quoteSymbol(quote)}`);
   try {
     const r2 = await swapInPool({ signer, owner, desc: plan.hop, zeroForOne: plan.midToken === plan.hop.key.currency0.toLowerCase(), amount: mid, maxLossPct, dry,
@@ -120,7 +121,7 @@ export async function sellViaPools({ signer, owner, pool, amount, maxLossPct = 5
       route: plan.text, note: r1.note };
   } catch (e) {
     // The token is sold; only the hop back failed. Nothing is lost: the HYPE / USDC stays in the wallet.
-    return { ...r1, quote, route: plan.text, received: 0n,
+    return { ...r1, partial:true, intermediate:{token:plan.midToken,amount:mid}, quote, route: plan.text, received: 0n,
       note: `token kejual ke ${quoteSymbol(plan.midToken)}, tapi tuker ke ${quoteSymbol(quote)} gagal (${String(e.message).slice(0, 120)}): ${quoteSymbol(plan.midToken)} ada di wallet` };
   }
 }
@@ -144,18 +145,19 @@ async function kyberCall(path, body) {
 }
 
 export async function kyberQuote(tokenIn, tokenOut, amountIn) {
+  const started=Date.now();
   const d = await kyberCall(`/routes?tokenIn=${kyberAddr(tokenIn)}&tokenOut=${kyberAddr(tokenOut)}&amountIn=${amountIn}&gasInclude=true`);
   const rs = d && d.routeSummary;
   if (!rs || !rs.amountOut || !d.routerAddress) throw new Error("KyberSwap: no route");
   const pools = (rs.route || []).flat().map(h => h && h.exchange).filter(Boolean);
-  return { routeSummary: rs, router: d.routerAddress, out: BigInt(rs.amountOut), dexes: [...new Set(pools)] };
+  return { started, routeSummary: rs, router: d.routerAddress, out: BigInt(rs.amountOut), dexes: [...new Set(pools)] };
 }
 
 async function kyberBuild(routeSummary, owner, slippagePct) {
   const d = await kyberCall("/route/build", {
     routeSummary, sender: owner, recipient: owner,
     slippageTolerance: Math.max(1, Math.round(slippagePct * 100)),   // basis points
-    deadline: Math.floor(Date.now() / 1000) + 1200, source: KYBER_CLIENT,
+    deadline: Math.floor(Date.now() / 1000) + 60, source: KYBER_CLIENT,
   });
   if (!d || !d.data || !d.routerAddress) throw new Error("KyberSwap: no calldata");
   return { to: d.routerAddress, data: d.data, value: BigInt(d.transactionValue || 0), minOut: d.amountOut ? BigInt(d.amountOut) * BigInt(Math.round((100 - slippagePct) * 100)) / 10000n : null };
@@ -164,13 +166,24 @@ async function kyberBuild(routeSummary, owner, slippagePct) {
 async function kyberSell({ signer, owner, token, quote, amount, k, slippagePct, dry }) {
   const pr = signer ? signer.provider : tradeProvider();
   const steps = [];
-  const tx = await kyberBuild(k.routeSummary, owner, slippagePct);
+  limit(slippagePct);
+  const original=k.out*(10000n-limit(slippagePct))/10000n;
+  let tx = await kyberBuild(k.routeSummary, owner, slippagePct);
+  checkQuote(k.started,k.router,tx.to,tx.minOut,original);
   for (const t of await erc20Approval(pr, owner, token, tx.to, amount, "approve token → KyberSwap")) steps.push(dry ? { label: t.label, needed: true } : await sendTx(signer, t));
   if (dry && steps.length) return { steps, via: "kyber", expected: k.out, note: "approve ke KyberSwap belum ada, jadi swap-nya belum disimulasikan" };
+  const approvedRouter=k.router;
+  if (steps.length) {
+    k=await kyberQuote(token,quote,amount);
+    tx=await kyberBuild(k.routeSummary,owner,slippagePct);
+  }
+  checkQuote(k.started,approvedRouter,tx.to,tx.minOut,original);
+  if (tx.value!==0n) throw Error("Unexpected native value");
   const nativeBefore = quote === ZERO ? await balanceOf(pr, ZERO, owner) : 0n;
   const r = await sendTx(signer, { ...tx, label: "swap KyberSwap" }, { dryRun: dry, from: owner, retries: 3 });
   steps.push(r);
   const got = dry ? null : quote === ZERO ? await nativeDelta(pr, owner, r, nativeBefore) : receivedFromLogs(r.logs, owner, [quote])[quote];
+  if (!dry && !(got>=original)) throw Object.assign(Error("Check swap proceeds"),{sent:true,hash:r.hash});
   return { steps, hash: r.hash, received: got, expected: k.out, tokenOut: quote, sold: amount, left: 0n, via: "kyber" };
 }
 
@@ -231,6 +244,9 @@ export async function sellToken({ signer, owner, pool = null, token: tokenArg = 
   } else if (poolOut) {
     market = Number(poolOut);
   }
+  limit(slippagePct);
+  maxBelowPct=Math.min(maxBelowPct,maxLossPct);
+  if (!(market>0) && !dry) throw Error("No independent market reference");
   const worst = Number(k.out) * (1 - slippagePct / 100);
   const below = market > 0 ? (1 - worst / market) * 100 : 0;
   progress(`KyberSwap ≈ ${human(k.out, quote)} (min ${human(BigInt(Math.floor(worst)), quote)}, slippage ${slippagePct}%)`
@@ -350,6 +366,6 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     }
     const r = await sellToken({ signer, owner, pool, token: tokenArg, targetOut, amount, maxLossPct: Number(a.maxloss || 5), dry, routes,
       slippagePct: Number(a.slippage || 1), via: String(a.via || "auto"), maxBelowPct: Number(a.maxbelow || 15) });
-    done({ ok: true, dryRun: dry, ...r });
+    done({ ok: dry || (!r.partial && !(r.left>0n) && r.received>0n), dryRun: dry, ...r });
   } catch (e) { fail(e); }
 }

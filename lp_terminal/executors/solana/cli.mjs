@@ -61,6 +61,8 @@ async function main() {
 
   if (action === "swap") {
     const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+    const {submit,proceeds}=await import("../../../dlmm_terminal/executor/safety.mjs");
+    const started=Date.now();
     const slipBps = Math.max(1, Math.round(Number(params.slippage || 1) * 100));
     progress(`quote Jupiter ${params.token} → USDC (slippage ${slipBps} bps)…`);
     const qRes = await resilientFetch(`https://lite-api.jup.ag/swap/v1/quote?inputMint=${params.token}&outputMint=${USDC}&amount=${params.amountRaw}&slippageBps=${slipBps}`);
@@ -77,14 +79,17 @@ async function main() {
     const tx = web3.VersionedTransaction.deserialize(Buffer.from(swapData.swapTransaction, "base64"));
     tx.sign([kp]);
     progress(`kirim tx ke Solana RPC…`);
-    const sig = await conn.sendRawTransaction(tx.serialize(), { skipPreflight: false, maxRetries: 3 });
-    await conn.confirmTransaction(sig, "confirmed");
-    progress(`masuk on-chain ✓ ${sig}`);
-    done({ ok: true, hash: sig, received: quote.outAmount, route: "Jupiter → USDC" });
+    if (!(slipBps<=500 && Date.now()-started<=15000 && BigInt(quote.otherAmountThreshold)>0n))
+      throw Error("Stale or unbounded quote");
+    const sig=await submit(conn,tx,{blockhash:tx.message.recentBlockhash,
+      lastValidBlockHeight:swapData.lastValidBlockHeight},"swap");
+    const received=(await proceeds(conn,sig,kp.publicKey)).tokens[USDC];
+    if (!(received>=BigInt(quote.otherAmountThreshold))) throw Error("Verify proceeds");
+    done({ok:true,hash:sig,received:String(received),route:"Jupiter → USDC"});
     return;
   }
 
   done({ ok: false, error: `Aksi Solana '${action}' membutuhkan Meteora DLMM SDK live flow (siap diperluas di executors/solana/cli.mjs)` });
 }
 
-main().catch(e => done({ ok: false, error: String(e?.message || e).slice(0, 260) }));
+main().catch(e => done({ ok: false, requiresAttention:true, error:"Swap not verified" }));

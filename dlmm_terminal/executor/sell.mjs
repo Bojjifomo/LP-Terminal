@@ -22,12 +22,11 @@ else { try { signer = loadSigner(); } catch (e) { out({ ok: false, error: "tradi
 const connection = tradeConnection();
 
 let held = 0n;
-for (const programId of ["TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"]) {
-  const r = await connection.getParsedTokenAccountsByOwner(owner, { mint: new PublicKey(mint), programId: new PublicKey(programId) });
-  for (const a of r.value) held += BigInt(a.account.data.parsed.info.tokenAmount.amount);
-}
+const accounts=await connection.getParsedTokenAccountsByOwner(owner,{mint:new PublicKey(mint)});
+for (const a of accounts.value) held+=BigInt(a.account.data.parsed.info.tokenAmount.amount);
 const want = arg("amount") ? BigInt(arg("amount")) : held;
-const raw = want < held ? want : held;
+if (want>held) out({ok:false,error:"Balance below requested amount"});
+const raw=want;
 if (raw <= 0n) out({ ok: true, mint, raw: "0", note: "nothing held: already sold or moved" });
 const res = await sellToSol(mint, raw.toString(), { connection, signer, owner, maxLossPct: Number(arg("maxloss", "5")), pool: arg("pool") || null, dry, verify: process.argv.includes("--verify") });
 out({ mint, raw: raw.toString(), ...res });

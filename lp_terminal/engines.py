@@ -20,7 +20,7 @@ _booted: dict[str, bool] = {}
 
 
 def _offline() -> bool:
-    return os.environ.get("LP_OFFLINE_TEST", "").strip().lower() in ("1", "true", "yes")
+    return any(os.environ.get(k, "").strip().lower() in ("1", "true", "yes") for k in ("LP_OFFLINE_TEST","LP_OFFLINE"))
 
 
 def _sync_practice_env() -> None:
@@ -326,7 +326,7 @@ def execute_elysium(action: str, body: dict, wallet: str, cfg: dict, store, on_s
             return {"ok": False, "error": "token ini nggak ada saldo di wallet"}
         pct = max(1.0, min(100.0, float(body.get("pct") or 100)))
         slip = max(0.05, min(50.0, float(body.get("slippage") or cfg["trade"].get("slippagePct", 1))))
-        args = ["--token", t["token"], "--to", "usdc", "--amount", "all" if pct >= 100 else f"{pct:g}%",
+        args = ["--token", t["token"], "--to", "usdc", "--amount", body.get("_raw") or ("all" if pct >= 100 else f"{pct:g}%"),
                 "--slippage", f"{slip:g}", "--maxloss", str(cfg["trade"]["maxLossPct"])]
         if t.get("pool"):
             args += ["--pool", t["pool"]]
@@ -462,7 +462,7 @@ def execute_rh(action: str, body: dict, wallet: str, cfg: dict, on_step=None) ->
         t = next((x for x in lst if x["token"] == tok), None)
         if not t:
             return {"ok": False, "error": "token tidak ada di daftar wallet RH"}
-        args = ["--pool", t["pool"], "--amount", "all", "--maxloss", str(cfg["trade"]["maxLossPct"])]
+        args = ["--pool", t["pool"], "--amount", body.get("_raw") or "all", "--maxloss", str(cfg["trade"]["maxLossPct"])]
         if on_step:
             on_step(f"Menjalankan swap.mjs ({t.get('symbol') or tok[:8]})…")
         res = r_node.run("swap.mjs", args + extra, timeout=300, on_step=on_step)
@@ -786,7 +786,7 @@ def execute_solana(action: str, body: dict, wallet: str, cfg: dict, on_step=None
             pf = solana_portfolio(w, cfg) or {}
             gid = str(body.get("id") or "")
             for r in pf.get("rows") or []:
-                if (gid and r.get("id") == gid) or (pool and r.get("pool") == pool):
+                if (r.get("id") == gid if gid else pool and r.get("pool") == pool):
                     pool = pool or r["pool"]
                     pos_ids = pos_ids or [str(p["tokenId"]) for p in r.get("positions") or [] if p.get("tokenId")]
                     break
@@ -810,21 +810,17 @@ def execute_solana(action: str, body: dict, wallet: str, cfg: dict, on_step=None
         pool, pos_ids = _resolve_positions()
         if not pool or not pos_ids:
             return {"ok": False, "error": "posisi Solana tidak ketemu (refresh portfolio dulu)"}
-        results = [d_node.run("claim_fee.mjs", ["--pool", pool, "--position", pid], timeout=300) for pid in pos_ids]
-        ok = all(r.get("ok") for r in results)
-        return {"ok": ok, "results": results, "error": next((r.get("error") for r in results if not r.get("ok")), None)}
+        from .core.execution import batch
+        return batch(pos_ids, lambda pid: d_node.run("claim_fee.mjs",
+                     ["--pool", pool, "--position", pid], timeout=300))
 
     if action == "close":
         pool, pos_ids = _resolve_positions()
         if not pool or not pos_ids:
-            return {"ok": False, "error": "posisi Solana tidak ketemu (refresh portfolio dulu)"}
-        results = []
-        for idx, pid in enumerate(pos_ids, 1):
-            if on_step:
-                on_step(f"Menutup posisi {idx}/{len(pos_ids)} ({pid[:8]}…)…")
-            results.append(d_node.run("close_position.mjs", ["--pool", pool, "--position", pid], timeout=300, on_step=on_step))
-        ok = all(r.get("ok") for r in results)
-        return {"ok": ok, "results": results, "error": next((r.get("error") for r in results if not r.get("ok")), None)}
+            return {"ok": False, "error": "Missing Solana position"}
+        from .core.execution import batch
+        return batch(pos_ids, lambda pid: d_node.run("close_position.mjs",
+                     ["--pool", pool, "--position", pid], timeout=300, on_step=on_step))
 
     if action in ("closeswap", "reenter"):
         pool, pos_ids = _resolve_positions()
@@ -876,6 +872,8 @@ def execute_solana(action: str, body: dict, wallet: str, cfg: dict, on_step=None
             args += ["--pool", str(body["pool"])]
         if on_step:
             on_step(f"Menjalankan sell.mjs ({mint[:8]}…)…")
+        if body.get("_raw"):
+            args += ["--amount", body["_raw"]]
         return d_node.run("sell.mjs", args, timeout=300, on_step=on_step)
 
     if action == "cleanup":
@@ -1448,7 +1446,7 @@ def execute_bnb(action: str, body: dict, wallet: str, cfg: dict, on_step=None) -
             pf = bnb_portfolio(owner, cfg) or {}
             gid = str(body.get("id") or "")
             for r in pf.get("rows") or []:
-                if (gid and r.get("id") == gid) or (pool and str(r.get("pool") or "").lower() == pool.lower()):
+                if (r.get("id") == gid if gid else pool and str(r.get("pool") or "").lower() == pool.lower()):
                     pool = pool or r["pool"]
                     ids = ids or [str(p["tokenId"]) for p in r.get("positions") or [] if p.get("tokenId")]
                     break
@@ -1488,6 +1486,7 @@ def execute_bnb(action: str, body: dict, wallet: str, cfg: dict, on_step=None) -
             return {"ok": False, "error": "posisi BNB tidak ketemu (refresh portfolio dulu)"}
         args = ["--action", action, "--pool", pool, "--ids", ",".join(ids),
                 "--slippage", str(float(body.get("slippage") or cfg["trade"].get("slippagePct", 1)))]
+        args += ["--maxloss", str(cfg["trade"]["maxLossPct"])]
         res = _run_bnb_node(args + extra, timeout=600, on_step=on_step)
         if action == "reenter":
             return _track_v4(res, kind="ladder")
@@ -1508,8 +1507,10 @@ def execute_bnb(action: str, body: dict, wallet: str, cfg: dict, on_step=None) -
     if action == "swap":
         tok = str(body.get("token") or "").strip()
         pct = float(body.get("pct") or 100)
-        args = ["--action", "swap", "--token", tok, "--amount", "all" if pct >= 100 else f"{pct:g}%",
+        args = ["--action", "swap", "--token", tok, "--amount", body.get("_raw") or ("all" if pct >= 100 else f"{pct:g}%"),
                 "--slippage", str(float(body.get("slippage") or cfg["trade"].get("slippagePct", 1)))]
+        if body.get("_raw"):
+            args += ["--raw", body["_raw"]]
         return _run_bnb_node(args + extra, timeout=300, on_step=on_step)
 
     if action == "cleanup":

@@ -91,10 +91,11 @@ def run(script: str, args: list[str], timeout: int = 240, on_step=None) -> dict:
         return {"ok": False, "error": missing}
     env = {**os.environ, "SOLANA_RPC_URL": rpc_url()}
     try:
+        from lp_terminal.core.execution import child_env
         proc = subprocess.Popen(
             ["node", str(EXECUTOR / script), *args],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            text=True, env=env,
+            start_new_session=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, env=child_env(env),
         )
     except OSError as exc:
         return {"ok": False, "error": f"node gagal jalan: {exc}"}
@@ -140,12 +141,14 @@ def run(script: str, args: list[str], timeout: int = 240, on_step=None) -> dict:
     try:
         proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
-        proc.kill()
-        t1.join(timeout=2)
-        t2.join(timeout=2)
-        out = "".join(out_lines)
-        return {"ok": False, "error": f"{script} masih jalan setelah {timeout} detik dan dihentikan; cek Portfolio / Solscan "
-                "sebelum coba lagi (sebagian langkah mungkin udah terkirim).", "stdout": out[-2000:]}
+        from lp_terminal.core.execution import unknown
+        import signal
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        proc.wait()
+        return unknown("timeout")
     finally:
         t1.join(timeout=5)
         t2.join(timeout=5)
@@ -157,11 +160,10 @@ def run(script: str, args: list[str], timeout: int = 240, on_step=None) -> dict:
                     pass
     stdout = "".join(out_lines)
     stderr = "".join(err_lines)
-    res = last_json(stdout)
-    if res is not None:
-        log_rpc(script, args, res)
-        return res
-    return {"ok": proc.returncode == 0, "error": (stderr.strip() or stdout.strip())[-600:], "stdout": stdout[-2000:]}
+    from lp_terminal.core.execution import final_result
+    res = final_result(stdout, proc.returncode)
+    log_rpc(script, args, res)
+    return res
 
 
 _wallet_cache: dict = {}

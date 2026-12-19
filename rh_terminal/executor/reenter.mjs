@@ -1,5 +1,6 @@
 // Close + swap, re-entry, or mirrored Bid-Ask flip for the slices of one ladder on Robinhood Chain.
 //   node reenter.mjs --ids 1,2,3 [--maxloss 5] [--reopen --slices 5 --top 0 --bottom 60 | --flip ask|bid] [--dry-run --owner 0x..]
+import { checkTick } from "../../lp_terminal/executors/evm/safety.mjs";
 import { args, done, fail, pickTradeProvider, loadSigner, quoteSide, slot0, planLadder, planSame, openCalldata, approvalTxs, sendTx,
   deadline, mintedIds, positionInfo, positionAmounts, waitForBalance, POSITION_MANAGER, ZERO } from "./lib.mjs";
 import { closePositions } from "./close.mjs";
@@ -75,6 +76,10 @@ try {
       const s = await sellToken({ signer, owner, pool: poolId, key, amount: tokOut, maxLossPct: Number(a.maxloss || 5) });
       out.steps.push({ step: "swap", hash: s.hash, received: s.received, sold: s.sold, left: s.left, note: s.note });
       quoteBack += s.received || 0n;
+      if (s.partial || !(s.received>0n)) {
+        done({...out,ok:false,sent:true,status:"partial",requiresAttention:true,stage:"swap",leftover:s.intermediate,error:"Verify intermediate proceeds"});
+        process.exit(1);
+      }
       if (s.left > 0n) out.leftover = { token, pool: poolId, amount: s.left };
     } catch (e) {
       out.steps.push({ step: "swap", failed: String(e.shortMessage || e.message).slice(0, 200) });
@@ -85,6 +90,10 @@ try {
     out.steps.push({ step: "swap", skipped: "nggak ada token keluar (ladder belum pernah kena harga), langsung lanjut" });
   }
   out.quoteBack = quoteBack;
+  if (out.leftover) {
+    done({...out,ok:false,status:"partial",sent:true,requiresAttention:true,stage:"swap",error:"Incomplete sale"});
+    process.exit(1);
+  }
 
   if (flipTo === "ask") {
     out.step = "reopen";
@@ -95,15 +104,18 @@ try {
     if (use <= 0n) throw new Error("saldo token hasil close belum kebaca di RPC");
     const s0 = await slot0(pr, poolId);
     const depC0 = q !== 0;
-    const plan = planSame(key, s0.tick, use, depC0, c.positions);
+    const plan = planSame(key, s0.tick, use, depC0, c.positions, !!flipTo);
     out.ranges = plan.slices.map(x => [x.tickLower, x.tickUpper]);
     const total = plan.slices.reduce((s, x) => s + x.amount, 0n);
     for (const t of await approvalTxs(pr, owner, token, POSITION_MANAGER, total)) out.steps.push({ step: "approve", ...(await sendTx(signer, t)) });
+    checkTick(c.positions[0].referenceTick,s0.tick);
+    checkTick(s0.tick,(await slot0(pr,poolId)).tick);
     const tx = openCalldata(key, plan, depC0, owner, deadline());
     const r = await sendTx(signer, { ...tx, to: POSITION_MANAGER, label: `flip → ask ${plan.slices.length} slices` }, { retries: 3 });
     const minted = mintedIds(r.logs, owner);
     out.steps.push({ step: "reopen", hash: r.hash, positions: minted });
     out.positions = minted;
+    if (out.positions.length!==plan.slices.length) throw Error("Incomplete mint");
     out.reopened = total;
   } else if (a.reopen || flipTo === "bid") {
     out.step = "reopen";
@@ -118,18 +130,21 @@ try {
     }
     const s0 = await slot0(pr, poolId);
     const plan = flipTo === "bid"
-      ? planSame(key, s0.tick, dep, q === 0, c.positions)
+      ? planSame(key, s0.tick, dep, q === 0, c.positions, !!flipTo)
       : planLadder(key, s0.tick, dep, q === 0, shape(ids.length));
     const total = plan.slices.reduce((s, x) => s + x.amount, 0n);
     for (const t of await approvalTxs(pr, owner, quote, POSITION_MANAGER, total)) out.steps.push({ step: "approve", ...(await sendTx(signer, t)) });
+    checkTick(c.positions[0].referenceTick,s0.tick);
+    checkTick(s0.tick,(await slot0(pr,poolId)).tick);
     const tx = openCalldata(key, plan, q === 0, owner, deadline());
     const r = await sendTx(signer, { ...tx, to: POSITION_MANAGER, label: `re-open ${plan.slices.length} slices` }, { retries: 3 });
     const minted = mintedIds(r.logs, owner);
     out.steps.push({ step: "reopen", hash: r.hash, positions: minted });
     out.positions = minted;
+    if (out.positions.length!==plan.slices.length) throw Error("Incomplete mint");
     out.reopened = total;
   }
-  out.ok = !out.leftover || !!out.reopened;
+  out.ok = !out.leftover;
   if (!out.ok) out.error = `closed, tapi token belum kejual: ${out.saleError || "sebagian sisa"}`;
   delete out.step;
   done(out);

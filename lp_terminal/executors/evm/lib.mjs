@@ -14,6 +14,7 @@
 //   close  multicall(decreaseLiquidity + collect + burn) per NFT
 //   claim  multicall(collect)
 //   swap   ElysiumSwap: SwapRouter.exactInputSingle. Official v3: Universal Router V3_SWAP_EXACT_IN
+import { minimum, floorAmount, broadcast, receipt } from "./safety.mjs";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const { ethers } = require("ethers");
@@ -112,7 +113,7 @@ export const done = obj => { process.stdout.write(JSON.stringify({ ...obj, rpc: 
 export const progress = (msg, extra = {}) => {
   try { process.stderr.write("@@P " + JSON.stringify({ msg, ...extra }, (k, v) => typeof v === "bigint" ? v.toString() : v) + "\n"); } catch { /* panel only */ }
 };
-export const fail = (e, extra) => done({ ok: false, error: String((e && (e.shortMessage || e.reason || e.message)) || e).slice(0, 400), ...extra });
+export const fail = (e, extra) => done({ ok:false, error:e?.sent ? "Reconcile transaction" : String(e?.message || "Execution failed").replace(/https?:\/\/\S+/g,"[endpoint]").slice(0,200), ...extra, ...(e?.sent ? {sent:true,hash:e.hash,requiresAttention:true}: {}) });
 
 function counted(url) {
   const host = url.includes("alchemy") ? "alchemy" : new URL(url).hostname;
@@ -326,7 +327,7 @@ export function planLadder(key, currentTick, depositRaw, depositIsC0, { slices, 
   for (let i = 0; i < n; i++) {
     const lo = depositIsC0 ? edges[i] : edges[i + 1];
     const hi = depositIsC0 ? edges[i + 1] : edges[i];
-    const amount = BigInt(Math.floor(Number(depositRaw) * (i + 1) / wTotal));
+    const amount = BigInt(depositRaw)*BigInt(i+1)/BigInt(wTotal);
     if (amount <= 0n) continue;
     const sa = sqrtAt(lo), sb = sqrtAt(hi);
     const L = depositIsC0 ? Number(amount) / (1 / sa - 1 / sb) : Number(amount) / (sb - sa);
@@ -343,7 +344,7 @@ export function planLadder(key, currentTick, depositRaw, depositIsC0, { slices, 
 // Each old range keeps its width in ticks and its share of the deposit; they are stacked from
 // the price outward, nearest first. Single-sided in the deposit currency, like planLadder,
 // so nothing has to be swapped into the other token.
-export function planSame(key, currentTick, depositRaw, depositIsC0, olds) {
+export function planSame(key, currentTick, depositRaw, depositIsC0, olds, mirror=false) {
   const sp = Math.abs(key.tickSpacing) || 1;
   const list = olds.map(o => {
     const sa = sqrtAt(o.tickLower), sb = sqrtAt(o.tickUpper), L = Number(o.liquidity);
@@ -351,7 +352,7 @@ export function planSame(key, currentTick, depositRaw, depositIsC0, olds) {
       weight: depositIsC0 ? L * (1 / sa - 1 / sb) : L * (sb - sa) };
   }).filter(o => o.width > 0);
   if (!list.length) throw new Error("no previous range to copy");
-  list.sort((a, b) => depositIsC0 ? a.lo - b.lo : b.hi - a.hi);
+  list.sort((a,b)=>mirror ? a.weight-b.weight : depositIsC0 ? a.lo-b.lo : b.hi-a.hi);
   let total = list.reduce((a, o) => a + o.weight, 0);
   if (!(total > 0)) { list.forEach(o => { o.weight = 1; }); total = list.length; }
   let edge = depositIsC0 ? Math.ceil((currentTick + 1) / sp) * sp : Math.floor(currentTick / sp) * sp;
@@ -359,7 +360,7 @@ export function planSame(key, currentTick, depositRaw, depositIsC0, olds) {
   for (const o of list) {
     const lo = depositIsC0 ? edge : edge - o.width, hi = depositIsC0 ? edge + o.width : edge;
     edge = depositIsC0 ? hi : lo;
-    const amount = BigInt(Math.floor(Number(depositRaw) * o.weight / total));
+    const amount = BigInt(depositRaw)*BigInt(Math.floor(o.weight/total*1e12))/1000000000000n;
     if (amount <= 0n) continue;
     const sa = sqrtAt(lo), sb = sqrtAt(hi);
     const L = depositIsC0 ? Number(amount) / (1 / sa - 1 / sb) : Number(amount) / (sb - sa);
@@ -385,7 +386,7 @@ export function modifyLiquidities(actions, params, deadline) {
   const unlock = enc(["bytes", "bytes[]"], [ethers.hexlify(Uint8Array.from(actions)), params]);
   return pmIface.encodeFunctionData("modifyLiquidities", [unlock, deadline]);
 }
-export const deadline = (min = 20) => BigInt(Math.floor(Date.now() / 1000) + min * 60);
+export const deadline = (min = 2) => BigInt(Math.floor(Date.now() / 1000) + min * 60);
 
 export function openCalldataV4(key, plan, depositIsC0, owner, dl) {
   const acts = [], params = [];
@@ -410,7 +411,7 @@ export function tightMintCalldataV4(key, lo, hi, liquidity, amount0, amount1, ow
 }
 export function tightMintCalldataV3(key, lo, hi, amount0, amount1, owner, dl) {
   const mint = v3Npm.encodeFunctionData("mint", [[
-    key.currency0, key.currency1, key.fee, lo, hi, amount0, amount1, 0, 0, owner, dl,
+    key.currency0, key.currency1, key.fee, lo, hi, amount0, amount1, floorAmount(amount0), floorAmount(amount1), owner, dl,
   ]]);
   return { data: v3Npm.encodeFunctionData("multicall", [[mint]]), value: 0n };
 }
@@ -425,7 +426,7 @@ export function closeCalldataV4(positions, recipient, dl, claimOnly = false) {
   for (const g of byPool.values()) {
     for (const p of g.ps) {
       acts.push(claimOnly ? ACT.DECREASE : ACT.BURN);
-      params.push(claimOnly ? P.decrease(p.tokenId, 0n) : P.burn(p.tokenId));
+      params.push(claimOnly ? P.decrease(p.tokenId, 0n) : P.burn(p.tokenId,p.amount0Min,p.amount1Min));
     }
     acts.push(ACT.TAKE_PAIR);
     params.push(P.takePair(g.key.currency0, g.key.currency1, recipient));
@@ -448,7 +449,7 @@ export function swapCalldataV4(key, zeroForOne, amountIn, minOut, dl) {
 export function openCalldataV3(key, plan, depositIsC0, owner, dl, native) {
   const calls = plan.slices.map(s => v3Npm.encodeFunctionData("mint", [[
     key.currency0, key.currency1, key.fee, s.tickLower, s.tickUpper,
-    depositIsC0 ? s.amount : 0n, depositIsC0 ? 0n : s.amount, 0, 0, owner, dl,
+    depositIsC0 ? s.amount : 0n, depositIsC0 ? 0n : s.amount, depositIsC0 ? floorAmount(s.amount) : 0n, depositIsC0 ? 0n : floorAmount(s.amount), owner, dl,
   ]]));
   const value = native ? plan.slices.reduce((a, s) => a + s.amount, 0n) : 0n;
   if (value > 0n) calls.push(v3Npm.encodeFunctionData("refundETH", []));
@@ -458,7 +459,7 @@ export function closeCalldataV3(positions, recipient, dl, claimOnly = false) {
   const calls = [];
   for (const p of positions) {
     if (!claimOnly && p.liquidity > 0n) {
-      calls.push(v3Npm.encodeFunctionData("decreaseLiquidity", [[p.tokenId, p.liquidity, 0, 0, dl]]));
+      calls.push(v3Npm.encodeFunctionData("decreaseLiquidity", [[p.tokenId, p.liquidity, p.amount0Min ?? 0n, p.amount1Min ?? 0n, dl]]));
     }
     calls.push(v3Npm.encodeFunctionData("collect", [[p.tokenId, recipient, MAX_U128, MAX_U128]]));
     if (!claimOnly) calls.push(v3Npm.encodeFunctionData("burn", [p.tokenId]));
@@ -531,10 +532,10 @@ export async function sendTx(signer, { to, data, value = 0n, label = "tx" }, { d
   const t0 = Date.now();
   const pending = await provider.getTransactionCount(sender, "pending");
   const nonce = Math.max(pending, _nextNonce[who] || 0);
-  const tx = await signer.sendTransaction({ to, data, value, gasLimit: gas, chainId: CHAIN_ID, nonce });
+  const tx = await broadcast(signer,{to,data,value,gasLimit:gas,chainId:CHAIN_ID,nonce},ethers.keccak256,label);
   _nextNonce[who] = nonce + 1;
   progress(`${label}: terkirim, nunggu masuk block`, { hash: tx.hash });
-  const rc = await tx.wait(1, 180_000);
+  const rc = await receipt(tx,label);
   if (!rc || rc.status !== 1) { progress(`${label}: revert di chain`, { hash: tx.hash, ok: false }); throw new Error(`${label}: reverted on chain ${tx.hash}`); }
   const feeWei = rc.gasUsed * (rc.gasPrice || 0n);
   progress(`${label}: masuk ${((Date.now() - t0) / 1000).toFixed(1)}s · fee ${Number(ethers.formatEther(feeWei)).toPrecision(2)} HYPE`, { hash: tx.hash, ok: true });
@@ -597,7 +598,7 @@ export async function positionInfo(provider, tokenId, dex, manager) {
 export function minOutFor(amount, zeroForOne, sqrtPriceX96, feeFrac, maxLossPct) {
   const p01 = rawPrice01(sqrtPriceX96);
   const expected = zeroForOne ? Number(amount) * p01 : Number(amount) / p01;
-  const minOut = BigInt(Math.max(0, Math.floor(expected * (1 - feeFrac) * (1 - maxLossPct / 100))));
+  const minOut = minimum(amount,zeroForOne,sqrtPriceX96,feeFrac,maxLossPct);
   return { expected, minOut };
 }
 

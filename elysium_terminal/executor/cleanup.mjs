@@ -21,8 +21,12 @@ try {
       if (bal === 0n) { res.push({ token: tok, symbol: t.symbol, status: "empty" }); continue; }
       progress(`jual ${t.symbol || tok.slice(0, 8)} → USDC`);
       const s = await sellToken({ signer, owner, pool: t.pool ? String(t.pool) : null, token: tok, targetOut: USDC, amount: bal, maxLossPct: Number(a.maxloss || 5), slippagePct: Number(a.slippage || 1), via: String(a.via || "auto"), maxBelowPct: Number(a.maxbelow || 15), dry });
+      if (!dry && (s.partial || s.left>0n || !(s.received>0n))) throw Error("Incomplete sale");
       res.push({ token: tok, symbol: t.symbol, status: dry ? "would sell" : "sold", hash: s.hash, received: s.received, route: s.route, note: s.note });
-    } catch (e) { res.push({ token: tok, symbol: t.symbol, status: "failed: " + String(e.message || e).slice(0, 160) }); }
+    } catch (e) {
+      done({ok:false,stage:"cleanup",status:"partial",tokens:res,requiresAttention:!dry,dryRun:dry,error:"Incomplete cleanup"});
+      process.exit(1);
+    }
   }
   done({ ok: true, dryRun: dry, tokens: res });
 } catch (e) { fail(e); }

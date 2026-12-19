@@ -1,5 +1,6 @@
 // Open a quote-only ladder below the price. v4 pool id (32 bytes) or v3 pool address (20 bytes).
 //   node open_ladder.mjs --pool 0x.. --usd 400 [--hypeusd 75] --slices 5 --top 0 --bottom 60 [--plan | --dry-run --owner 0x..]
+import { checkTick } from "./safety.mjs";
 import { args, done, fail, progress, withRead, tradeProvider, loadSigner, describePool, slot0, quoteSide, quoteSymbol, decimalsOf,
   balanceOf, planLadder, openCalldataV4, openCalldataV3, approvalTxs, erc20Approval, sendTx, deadline, mintedIds,
   POSITION_MANAGER, ZERO, USDC, WHYPE, GAS_RESERVE, ethers } from "./lib.mjs";
@@ -61,6 +62,7 @@ try {
     ? await approvalTxs(pr, owner, quote, spender, total)
     : await erc20Approval(pr, owner, quote, spender, total, "approve quote → NPM"));
   for (const t of appr) steps.push(dry ? { label: t.label, needed: true } : await sendTx(signer, t));
+  if (!dry) checkTick(s0.tick,(await slot0(pr,desc.dex==="v4"?desc.pool:desc.key.pool,desc.dex)).tick);
   const tx = desc.dex === "v4"
     ? openCalldataV4(desc.key, plan, q === 0, owner, deadline())
     : openCalldataV3(desc.key, plan, q === 0, owner, deadline(), native);
@@ -70,6 +72,7 @@ try {
   }
   const r = await sendTx(signer, { ...tx, to: desc.manager, label: `mint ${plan.slices.length} slices` }, { dryRun: dry, from: owner });
   steps.push(r);
+  if (!dry && mintedIds(r.logs,owner,desc.manager).length!==plan.slices.length) throw Error("Incomplete mint");
   done({ ok: true, dryRun: dry, plan: view, steps, hash: r.hash, positions: r.logs ? mintedIds(r.logs, owner, desc.manager) : [],
     manager: desc.manager.toLowerCase(), venue: desc.venue });
 } catch (e) { fail(e); }

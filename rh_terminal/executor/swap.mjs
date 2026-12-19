@@ -2,6 +2,7 @@
 //   node swap.mjs --pool 0x<poolId> --amount <raw | all> [--maxloss 5] [--dry-run --owner 0x..]
 // minOut = pool price x (1 - fee) x (1 - maxloss): a sale that would land further below the pool's
 // own price than that reverts in simulation and is never sent.
+import { minimum } from "../../lp_terminal/executors/evm/safety.mjs";
 import { pathToFileURL } from "node:url";
 import { args, done, fail, pickTradeProvider, loadSigner, poolKey, poolIdOf, slot0, quoteSide, balanceOf, approvalTxs,
   swapCalldata, sendTx, deadline, rawPrice01, receivedFromLogs, ethDeltaAt, UNIVERSAL_ROUTER, ZERO } from "./lib.mjs";
@@ -26,7 +27,7 @@ export async function sellToken({ signer, owner, pool, key, amount, maxLossPct =
   const feeFrac = (s0.lpFee + pf) / 1e6;
   const quoteFor = amt => {
     const expected = zeroForOne ? Number(amt) * p01 : Number(amt) / p01;
-    return { expected, minOut: BigInt(Math.floor(expected * (1 - feeFrac) * (1 - maxLossPct / 100))) };
+    return { expected, minOut: minimum(amt,zeroForOne,s0.sqrtPriceX96,feeFrac,maxLossPct) };
   };
   const { expected, minOut } = quoteFor(amount);
   if (minOut <= 0n) throw new Error("sale too small to price");
@@ -84,6 +85,6 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     }
     const r = await sellToken({ signer, owner, pool: String(a.pool).toLowerCase(), amount,
       maxLossPct: Number(a.maxloss || 5), dry });
-    done({ ok: true, dryRun: dry, ...r });
+    done({ ok: dry || (!r.partial && !(r.left>0n) && r.received>0n), dryRun: dry, ...r });
   } catch (e) { fail(e); }
 }
