@@ -84,10 +84,11 @@ def run(script: str, args: list[str], timeout: int = 300, on_step=None) -> dict:
     if missing:
         return {"ok": False, "error": missing}
     try:
+        from lp_terminal.core.execution import child_env
         proc = subprocess.Popen(
             ["node", str(EXECUTOR / script), *args],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            text=True, env=dict(os.environ),
+            start_new_session=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, env=child_env(dict(os.environ)),
         )
     except OSError as exc:
         return {"ok": False, "error": f"node gagal jalan: {exc}"}
@@ -130,10 +131,14 @@ def run(script: str, args: list[str], timeout: int = 300, on_step=None) -> dict:
     try:
         proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
-        proc.kill()
-        t1.join(timeout=2)
-        t2.join(timeout=2)
-        return {"ok": False, "error": f"{script} nggak selesai dalam {timeout} detik (cek tx di explorer sebelum coba lagi)"}
+        from lp_terminal.core.execution import unknown
+        import signal
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        proc.wait()
+        return unknown("timeout")
     finally:
         t1.join(timeout=5)
         t2.join(timeout=5)
@@ -145,11 +150,10 @@ def run(script: str, args: list[str], timeout: int = 300, on_step=None) -> dict:
                     pass
     stdout = "".join(out_lines)
     stderr = "".join(err_lines)
-    res = last_json(stdout)
-    if res is not None:
-        _log(script, args, res)
-        return res
-    return {"ok": False, "error": (stderr.strip() or stdout.strip())[-600:]}
+    from lp_terminal.core.execution import final_result
+    res = final_result(stdout, proc.returncode)
+    _log(script, args, res)
+    return res
 
 
 def key_configured() -> bool:

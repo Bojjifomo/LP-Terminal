@@ -58,7 +58,7 @@ export async function resilientFetch(input, init, { maxTries = 4, fetchImpl = fe
         reqInit = { ...(init || {}), headers: hdrs };
       }
       const res = await fetchImpl(input, reqInit);
-      if (attempt + 1 < maxTries && (res.status === 502 || res.status === 503 || res.status === 504 || (res.status >= 520 && res.status <= 524))) {
+      if (attempt + 1 < maxTries && (res.status === 429 || res.status === 502 || res.status === 503 || res.status === 504 || (res.status >= 520 && res.status <= 524))) {
         try { await res.body?.cancel?.(); } catch {}
         await sleepFn(250 * (2 ** attempt));
         continue;

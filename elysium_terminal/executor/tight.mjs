@@ -17,6 +17,7 @@
 //
 // Dry run: open simulates the swap; rebalance simulates the close. The later steps need
 // tokens that do not exist until the earlier ones are real, so they are planned, not simulated.
+import { checkTick } from "../../lp_terminal/executors/evm/safety.mjs";
 import { args, done, fail, progress, tradeProvider, loadSigner, describePool, slot0, quoteSide, quoteSymbol, decimalsOf,
   balanceOf, alignRange, mintAmounts, balancePlan, perLiquidity, sqrtOf, approvalTxs, erc20Approval, sendTx, deadline,
   tightMintCalldataV4, tightMintCalldataV3, mintedIds, wrapTx, v3LpFee, POSITION_MANAGER, ZERO, WHYPE, GAS_RESERVE,
@@ -167,6 +168,7 @@ try {
       if (amt <= 0n || tok === ZERO) continue;
       for (const t of await approvalTxs(pr, owner, tok, POSITION_MANAGER, amt)) push("approve", await sendTx(signer, t));
     }
+    checkTick(s0.tick,(await read()).tick,Math.min(5,slipPct));
     const tx = tightMintCalldataV4(key, band.tickLower, band.tickUpper, m.liquidity, bud0, bud1, owner, dl);
     before = await snap();
     r = await sendTx(signer, { ...tx, to: manager, label: "tight mint" });
@@ -176,7 +178,9 @@ try {
       if (amt <= 0n) continue;
       for (const t of await erc20Approval(pr, owner, tok, manager, amt, "approve → NPM")) push("approve", await sendTx(signer, t));
     }
-    const tx = tightMintCalldataV3(key, band.tickLower, band.tickUpper, bud0, bud1, owner, dl);
+    checkTick(s0.tick,(await read()).tick,Math.min(5,slipPct));
+    const expected=mintAmounts(sp,band.tickLower,band.tickUpper,bud0,bud1,0);
+    const tx = tightMintCalldataV3(key, band.tickLower, band.tickUpper, expected.amount0, expected.amount1, owner, dl);
     before = await snap();
     r = await sendTx(signer, { ...tx, to: manager, label: "tight mint" });
   }

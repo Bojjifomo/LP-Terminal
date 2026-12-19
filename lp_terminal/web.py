@@ -25,6 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import __version__, engines
+from .core import execution, cockpit, preflight
 from .adapters.evm.adapter import EvmAdapter
 from .adapters.solana.adapter import SolanaAdapter
 from .cli import DATA, REPO_ROOT, load_chain_config, load_env, practice_mode
@@ -113,7 +114,8 @@ def is_allowed_address(addr: str) -> bool:
     if any(ip in net for net in _TAILSCALE):
         return True
     allow_lan = os.environ.get("LP_WEB_ALLOW_LAN", "").strip().lower() in ("1", "true", "yes")
-    return allow_lan and ip.is_private
+    return allow_lan and any(ip in ipaddress.ip_network(n) for n in (
+        "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"))
 
 
 def _resolve_chain(q: dict, headers, body: dict | None = None) -> str:
@@ -240,6 +242,7 @@ def _fetch_portfolio_live(cid: str, w: str, cfg: dict, force: bool = True) -> di
             pf = engines.bnb_portfolio(w, cfg)
         if pf is None:
             pf = ad.portfolio(w, cfg, force=force)
+        preflight.observe(cid, pf)
         bal = pf.get("balances") or {}
         norm_bal = {
             "usdc": bal.get("usdc") if bal.get("usdc") is not None else bal.get("quote"),
@@ -256,6 +259,9 @@ def _fetch_portfolio_live(cid: str, w: str, cfg: dict, force: bool = True) -> di
             "balances": norm_bal,
             "leftovers": pf.get("leftovers") or [],
         }
+    except Exception as exc:
+        preflight.observe(cid, exc)
+        raise
     finally:
         feed.task_end(tkey)
 
@@ -277,7 +283,7 @@ def _refresh_pf_bg(cid: str, w: str) -> None:
             if w:
                 _jsave(DATA / cid / "pf_cache.json", {"wallet": w.lower(), "data": fresh})
         except Exception as exc:
-            print(f"[pf:{cid}] bg refresh: {exc}", file=sys.stderr, flush=True)
+            print(f"[pf:{cid}] background refresh failed", file=sys.stderr, flush=True)
         finally:
             with _CACHE_LOCK:
                 _REFRESHING.discard(rkey)
@@ -383,9 +389,76 @@ def get_overview(force: bool = False) -> dict:
     }
 
 
-def run_trade_action(chain_id: str, action: str, params: dict) -> dict:
+_pause_lock = threading.Lock()
+
+
+def set_auto_pause(value):
+    with _pause_lock:
+        before = cockpit.paused(DATA)
+        result = cockpit.pause(DATA, value)
+        if before != result["paused"]:
+            notify.critical("global", "all", {"status": "paused" if value else "resumed",
+                                              "operationId": uuid.uuid4().hex})
+        return result
+
+
+def run_trade_action(chain_id: str, action: str, params: dict, *, decision=None) -> dict:
     init_runtime()
-    cid = chains.get_chain(chain_id)["id"]
+    if chain_id not in chains.CHAINS:
+        return {"ok": False, "error": "Invalid chain"}
+    if practice_mode():
+        return _dispatch(chain_id, action, params)
+    def execute():
+        if params.get("_auto") and cockpit.paused(DATA):
+            return dict(ok=False, sent=False, retryable=True, notReady=True, error="Auto paused")
+        if params.get("_auto") or action in ("open", "tight-open", "reenter", "flip", "auto"):
+            pool = params.get("pool")
+            if not pool and params.get("id") and action in ("flip", "reenter"):
+                try:
+                    wallet = ADAPTERS[chain_id].wallet_from_env()
+                    pf = get_portfolio(chain_id, wallet, force=True)
+                    pool = next(r["pool"] for r in pf["rows"] if r["id"] == params["id"])
+                    params["pool"] = pool
+                except Exception:
+                    return preflight.rejected("missing_pool")
+            with preflight.watch_build(chain_id):
+                refusal = preflight.gate(chain_id, pool, decision)
+                if refusal:
+                    return refusal
+                if params.get("_auto") and cockpit.paused(DATA):
+                    return preflight.rejected("auto_paused")
+                res = _dispatch(chain_id, action, params)
+        else:
+            res = _dispatch(chain_id, action, params)
+        if action == "claim" and params.get("_convert") and res.get("ok") and not res.get("dryRun"):
+            token = str(params.get("token") or "")
+            raw = (res.get("received") or {}).get(token.lower() if chain_id != "solana" else token)
+            if not token or raw is None or not str(raw).isdigit():
+                return _partial_claim(res, {"error": "Claim proceeds unverified"})
+            if int(raw):
+                sale = _dispatch(chain_id, "swap", {**params, "_raw": str(raw)})
+                if not sale.get("ok") or sale.get("left") and int(sale["left"]):
+                    return _partial_claim(res, sale)
+                res["swap"] = sale
+        return res
+    try:
+        result = execution.guarded(DATA, chain_id, action, params, execute)
+    except Exception:
+        # An unreadable trace or failed final write cannot prove non-submission.
+        result = execution.unknown(action)
+    if result.get("requiresAttention") or result.get("status") in ("partial", "confirmation_unknown"):
+        notify.critical(chain_id, result.get("id") or params.get("id"), result)
+    return result
+
+
+def _partial_claim(claim, sale):
+    return dict(ok=False, status="partial", sent=True, requiresAttention=True,
+                completedStages=["claim"], stage="swap", claim=claim, swap=sale,
+                error="Claim confirmed. Verify conversion before continuing.")
+
+
+def _dispatch(chain_id, action, params):
+    cid = chain_id
     ad = ADAPTERS[cid]
     cfg = load_chain_config(cid)
     prac = practice_mode()
@@ -405,6 +478,12 @@ def run_trade_action(chain_id: str, action: str, params: dict) -> dict:
             res = engines.execute_bnb(action, params, wallet, cfg, on_step=_on_step)
         else:
             res = ad.execute(action, params, wallet, cfg, prac, on_step=_on_step)
+        if not prac and res.get("ok") and not res.get("dryRun") and not res.get("noop"):
+            if action in ("reenter","flip","open","tight-open") and not (
+                    res.get("positions") or res.get("newId") or res.get("results") or res.get("opened")):
+                res = execution.unknown(action)
+        if not prac:
+            preflight.observe(cid, res)
         status = "simulated" if res.get("dryRun") else ("done" if res.get("ok") else "failed")
         feed.finish(aid, status, res)
         if res.get("ok") and not res.get("dryRun"):
@@ -420,7 +499,9 @@ def run_trade_action(chain_id: str, action: str, params: dict) -> dict:
                 })
         return res
     except Exception as exc:
-        err = {"ok": False, "error": str(exc)[:260]}
+        if not prac:
+            preflight.observe(cid, exc)
+        err = execution.unknown(action)
         feed.finish(aid, "failed", err)
         return err
 
@@ -455,7 +536,8 @@ def start_trade_job(chain_id: str, action: str, params: dict) -> dict:
         try:
             res = run_trade_action(chain_id, action, clean_params)
         except Exception as exc:
-            res = {"ok": False, "error": str(exc)[:260]}
+            res = execution.unknown(action)
+            notify.critical(chain_id, clean_params.get("id"), res)
         with _TRADE_JOBS_LOCK:
             job["result"] = res if isinstance(res, dict) else {"ok": False, "error": "invalid result"}
             job["status"] = "done"
@@ -509,11 +591,19 @@ def _resolve_auto_wallet(chain_id: str) -> tuple[str, bool]:
 def _chain_auto_loop(chain_id: str) -> None:
     store = STORES[chain_id]
     store.recover(time.time())
+    try:
+        for item in cockpit.status(DATA, {chain_id: store}, practice_mode())["items"]:
+            if item.get("requiresAttention"):
+                notify.critical(chain_id, item.get("id"), item)
+    except Exception:
+        notify.critical(chain_id, None, execution.unknown("recovery"))
     while True:
         cfg = load_chain_config(chain_id)
         wait_s = max(30, int(float(cfg["web"].get("autoExitCheckMin", 1)) * 60))
         time.sleep(wait_s)
         try:
+            if cockpit.paused(DATA):
+                continue
             ad = ADAPTERS[chain_id]
             w, has_key = _resolve_auto_wallet(chain_id)
             if not w or not has_key:
@@ -521,7 +611,11 @@ def _chain_auto_loop(chain_id: str) -> None:
             tkey = f"auto:{chain_id}"
             feed.task_start(tkey, chain_id, "auto", f"[{ad.meta['short']}] Cek auto rules", detail="Evaluasi TP/SL/Trail/Claim…")
             try:
+                read_started = time.time()
                 pf = get_portfolio(chain_id, w, force=True)
+                stamp = pf.get("t")
+                decision_snapshot = {**pf, "t": min(read_started, stamp)
+                                     if type(stamp) in (float, int) and 0 < stamp <= time.time() else 0}
 
                 def _exec(action, rule, row, decision):
                     act_map = {"exit": "closeswap", "reentry": "reenter", "flip": "flip", "claim": "claim"}
@@ -529,24 +623,16 @@ def _chain_auto_loop(chain_id: str) -> None:
                         "id": row["id"], "pool": row.get("pool"), "symbol": row.get("symbol"),
                         "ids": [p["tokenId"] for p in row.get("positions") or [] if "tokenId" in p],
                         "to": decision.get("to"), "_auto": True,
-                    })
-                    if action == "claim" and res.get("ok") and not res.get("dryRun") and decision.get("swapToken") and row.get("token"):
-                        run_trade_action(chain_id, "swap", {
-                            "token": row["token"], "pool": row.get("pool"), "symbol": row.get("symbol"),
-                            "amount": "all", "_auto": True,
-                        })
+                        "_convert": decision.get("swapToken"), "token": row.get("token"),
+                    }, decision=decision_snapshot)
                     return res
 
                 auto.run_once(store, pf.get("rows") or [], bool(pf.get("partial")), time.time(), _exec,
                               say=lambda txt: notify.send(f"[{ad.meta['short']}] {txt}"))
-                if chain_id == "elysium":
-                    eng = engines.ensure_elysium()
-                    if eng is not None and hasattr(eng, "retry_leftovers"):
-                        eng.retry_leftovers(w, cfg)
             finally:
                 feed.task_end(tkey)
         except Exception as exc:
-            print(f"[auto:{chain_id}] {exc}", file=sys.stderr, flush=True)
+            print(f"[auto:{chain_id}] cycle failed", file=sys.stderr, flush=True)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -595,6 +681,8 @@ class Handler(BaseHTTPRequestHandler):
         ch = _resolve_chain(q, self.headers)
         try:
             init_runtime()
+            if u.path == "/api/execution":
+                return self._json(cockpit.status(DATA, STORES, practice_mode()))
             if u.path == "/api/config":
                 load_env(reload=True)
                 cfg = load_chain_config(ch)
@@ -791,9 +879,33 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
         except ValueError:
             return self._json({"ok": False, "error": "bad json"}, 400)
+        if not isinstance(body, dict):
+            return self._json({"ok": False, "error": "Invalid request"}, 400)
+        if u.path.startswith("/api/trade/"):
+            supplied = [v for v in (q.get("chain"), body.get("chain"), self.headers.get("X-LP-Chain")) if v is not None]
+            names = {str(v).strip().lower() for v in supplied}
+            if len(names)>1 or names.difference(chains.CHAINS):
+                return self._json({"ok": False, "error": "Invalid or conflicting chain"}, 400)
+            body = {k:v for k,v in body.items() if not k.startswith("_")}
         ch = _resolve_chain(q, self.headers, body)
         try:
             init_runtime()
+            if u.path in ("/api/auto/pause-all", "/api/execution/reconcile", "/api/execution/preview"):
+                import hmac
+                pin = os.environ.get("LP_WEB_PIN", "")
+                origin = self.headers.get("Origin")
+                if (self.headers.get("X-LP-Trade") != "1" or
+                        (origin and urllib.parse.urlsplit(origin).netloc != self.headers.get("Host")) or
+                        (not self._is_local() and (not pin or not hmac.compare_digest(
+                            pin.encode(), str(body.get("pin","")).encode())))):
+                    return self._json({"ok":False,"error":"Local access or PIN required"},403)
+                if u.path == "/api/auto/pause-all":
+                    return self._json(set_auto_pause(body.get("paused")))
+                if u.path == "/api/execution/preview":
+                    return self._json(cockpit.preview(body))
+                if body.get("chain")!=ch:
+                    return self._json({"ok":False,"error":"Chain mismatch"},400)
+                return self._json(cockpit.reconcile(DATA, ch, body))
             if u.path == "/api/activity/clear":
                 return self._json({"ok": True, "cleared": feed.clear(), **feed.recent()})
             if u.path == "/api/prefs":
@@ -879,6 +991,8 @@ class Handler(BaseHTTPRequestHandler):
                     STORES[ch].patch(gid, {"status": "armed", "msg": "dilanjutkan manual", "fails": 0, "outSince": None})
                 return self._json({"ok": True, "auto": STORES[ch].view()})
             if u.path.startswith("/api/trade/"):
+                if "expectedPractice" in body and body["expectedPractice"] is not practice_mode():
+                    return self._json({"ok":False,"error":"Mode changed. Refresh terminal."},409)
                 action = u.path.split("/api/trade/", 1)[1]
                 if body.get("async") or q.get("async") == "1":
                     return self._json(start_trade_job(ch, action, body))

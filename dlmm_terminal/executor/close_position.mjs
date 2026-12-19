@@ -8,6 +8,7 @@
 // Sending prints one JSON line at the end: {"ok", "position", "signatures": [...]}.
 // --dry-run builds the transactions and simulates them without signing or sending.
 // Leftover memecoin from the range is NOT swapped to SOL here; sell it yourself (spec: leftovers cost -3.93 SOL).
+import { sendOnce, proceeds } from "./safety.mjs";
 import { createRequire } from "node:module";
 import { loadSigner } from "./keys.mjs";
 import { connectionFor, rpcStats } from "./rpc.mjs";
@@ -73,7 +74,8 @@ if (build) {
   process.stdout.write(JSON.stringify({ rpc: rpcStats(), ok: out.every(o => o.simulate === "ok"), position: positionAddr, bins: [lowerBinId, upperBinId], txs: out }) + "\n");
   process.exit(0);
 }
-const sigs = [];
+const sigs = [], received = {};
+let net = 0n;
 console.log(`position ${positionAddr} bins ${lowerBinId}..${upperBinId}: ${txs.length} tx(s)`);
 for (const [i, tx] of txs.entries()) {
   if (dryRun) {
@@ -85,13 +87,17 @@ for (const [i, tx] of txs.entries()) {
     if (err) process.exitCode = 1;
   } else {
     try {
-      const sig = await sendAndConfirmTransaction(connection, tx, [signer], { commitment: "confirmed" });
+      const sig = await sendOnce(connection, tx, [signer], "close_position");
       console.log(`  tx ${i + 1}: ${sig}`);
       sigs.push(sig);
+      const delta = await proceeds(connection, sig, owner);
+      net += delta.lamports;
+      for (const [mint, amount] of Object.entries(delta.tokens))
+        received[mint] = String(BigInt(received[mint] || 0) + amount);
     } catch (e) {
-      process.stdout.write(JSON.stringify({ rpc: rpcStats(), ok: false, position: positionAddr, signatures: sigs, error: String(e.message || e).slice(0, 300) }) + "\n");
+      process.stdout.write(JSON.stringify({ rpc: rpcStats(), ok: false, position: positionAddr, signatures: sigs, sent:true, requiresAttention:true, status:e.status || "confirmation_unknown", error:"Check transaction receipts" }) + "\n");
       process.exit(1);
     }
   }
 }
-if (!dryRun) process.stdout.write(JSON.stringify({ rpc: rpcStats(), ok: true, position: positionAddr, signatures: sigs }) + "\n");
+if (!dryRun) process.stdout.write(JSON.stringify({ rpc: rpcStats(), ok: true, position: positionAddr, signatures: sigs, received, lamports:String(net) }) + "\n");

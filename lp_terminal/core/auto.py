@@ -491,7 +491,15 @@ class Store:
         return out
 
 
-def run_once(store: Store, rows: list[dict], partial: bool, now: float, execute, say=None) -> list[dict]:
+def run_once(store, rows, partial, now, execute, say=None):
+    from .execution import exclusive
+    with exclusive(store.dir / "auto-tick.lock") as acquired:
+        if not acquired:
+            return []
+        return _run_once(store, rows, partial, now, execute, say)
+
+
+def _run_once(store: Store, rows: list[dict], partial: bool, now: float, execute, say=None) -> list[dict]:
     """Check every armed rule against the portfolio that was just read.
 
     execute(action, rule, row, decision) -> dict from the executor:
@@ -500,6 +508,7 @@ def run_once(store: Store, rows: list[dict], partial: bool, now: float, execute,
       sent      at least one transaction was sent before a failure
       newId     the group id of the position a re-entry opened
     """
+    from . import notify
     say = say or (lambda text: None)
     view = store.view()
     g = view["global"]
@@ -515,7 +524,12 @@ def run_once(store: Store, rows: list[dict], partial: bool, now: float, execute,
             continue
         d = decide(rule, row, g, now)
         d["patch"]["msg"] = "" if d["action"] != "none" else d["reason"]
-        rule = store.patch(gid, d["patch"]) or rule
+        with store._lock:
+            if store.view()["rules"].get(gid) != rule:
+                continue
+            if d["action"] not in ("none", "notify"):
+                d["patch"].update(status="running", msg=d["reason"])
+            rule = store.patch(gid, d["patch"])
         if d["action"] == "none":
             continue
         if d["action"] == "notify":
@@ -525,14 +539,15 @@ def run_once(store: Store, rows: list[dict], partial: bool, now: float, execute,
             done.append({"id": gid, "ok": True, "action": "notify", "msg": d["reason"]})
             continue
         sym = row.get("symbol") or gid
-        store.patch(gid, {"status": "running", "msg": d["reason"]})
         store.log({"ts": now, "id": gid, "symbol": sym, "kind": "fire", "action": d["action"], "reason": d["reason"]})
         say(f"🎯 AUTO {sym} ({gid}): {d['reason']}")
         try:
             res = execute(d["action"], rule, row, d) or {}
         except Exception as exc:                      # the executor bridge itself broke
-            res = {"ok": False, "error": str(exc)[:240]}
-        if res.get("notReady"):                             # on chain it is not crossed yet: wait, count nothing
+            res = {"ok": False, "error": "Executor interrupted", "status": "confirmation_unknown"}
+        if res.get("requiresAttention") or res.get("status") in ("partial", "confirmation_unknown"):
+            res = {**res, "ok": False, "sent": True, "notReady": False}
+        if res.get("notReady") and not res.get("sent"):                             # on chain it is not crossed yet: wait, count nothing
             store.patch(gid, {"status": "armed", "msg": res.get("error") or "belum ketembus on-chain, nunggu", "outSince": None})
             continue
         if res.get("ok") and res.get("noop"):             # nothing to do, nothing sent, nothing counted
@@ -545,7 +560,7 @@ def run_once(store: Store, rows: list[dict], partial: bool, now: float, execute,
         if not ok:
             err = f"{res.get('stage') or res.get('step') or ''} {res.get('error') or 'gagal'}".strip()[:240]
             fails = int(rule.get("fails") or 0) + 1
-            if res.get("sent"):
+            if res.get("sent") or res.get("retryable") is not True or res.get("sent") is not False:
                 patch = {"status": "attention", "msg": f"berhenti di tengah: {err}. Token mungkin ada di wallet. Tidak diulang otomatis."}
             elif fails >= MAX_FAILS:
                 patch = {"status": "failed", "msg": f"gagal {fails}×: {err}"}
@@ -554,7 +569,10 @@ def run_once(store: Store, rows: list[dict], partial: bool, now: float, execute,
             store.patch(gid, {**patch, "fails": fails, "lastFire": now})
             store.log({"ts": now, "id": gid, "symbol": sym, "kind": "fail", "action": d["action"], "error": err,
                        "sent": bool(res.get("sent"))})
-            say(f"❌ AUTO {sym}: {patch['msg']}")
+            if patch["status"] == "attention":
+                notify.critical(store.dir.name, gid, {**res, "requiresAttention": True})
+            else:
+                say(f"❌ AUTO {sym}: {patch['status']}")
             done.append({"id": gid, "ok": False, "action": d["action"], "msg": patch["msg"]})
             continue
         if d["action"] == "exit":
@@ -573,13 +591,15 @@ def run_once(store: Store, rows: list[dict], partial: bool, now: float, execute,
             n = int(rule.get("count") or 0) + 1
             msg = f"flip ke {d.get('to')} #{n} selesai" if d["action"] == "flip" else f"re-entry #{n} selesai"
             patch = {**fired, "status": "armed", "msg": msg, "fails": 0, "count": n, "flipReady": None, "flipNotified": None}
+            if not res.get("newId"):
+                store.patch(gid, {**fired, "status":"attention","msg":"Verify new position"})
+                notify.critical(store.dir.name, gid, {**res, "requiresAttention": True, "stage": "verify"})
+                done.append({"id":gid, "ok":False, "requiresAttention":True})
+                continue
             if res.get("newId") and res["newId"] != gid:
                 store.move(gid, res["newId"], patch)
-            elif res.get("newId"):
-                store.patch(gid, {**patch, "outSince": None})
             else:
-                store.patch(gid, {**patch, "status": "attention",
-                                  "msg": "posisi baru terkirim tapi tidak kebaca. Cek portfolio."})
+                store.patch(gid, {**patch, "outSince": None})
         store.log({"ts": now, "id": gid, "symbol": sym, "kind": "simulated" if dry else "done", "action": d["action"],
                    "newId": res.get("newId"), "hash": res.get("hash")})
         say(f"✅ AUTO {sym}: {msg}")

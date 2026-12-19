@@ -138,9 +138,10 @@ def mark_clones(rows: list[dict]) -> None:
 
 def run_node(cmd: list[str], cwd: Path, timeout: int = 300, on_step=None, env: dict | None = None) -> dict:
     """Run a Node executor script, streaming stderr progress lines to on_step and parsing final JSON on stdout."""
+    from lp_terminal.core.execution import child_env
     proc = subprocess.Popen(
         cmd, cwd=str(cwd), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        text=True, env={**os.environ, **(env or {})},
+        text=True, env=child_env({**os.environ, **(env or {})}),
     )
     out_buf: list[str] = []
     err_buf: list[str] = []
@@ -166,19 +167,14 @@ def run_node(cmd: list[str], cwd: Path, timeout: int = 300, on_step=None, env: d
     try:
         proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
+        from lp_terminal.core.execution import unknown
         proc.kill()
-        return {"ok": False, "error": f"executor timeout ({timeout}s)"}
+        proc.wait()
+        return unknown("timeout")
     t1.join(timeout=5)
     t2.join(timeout=5)
-    raw = "".join(out_buf).strip()
-    for ln in reversed(raw.splitlines()):
-        ln = ln.strip()
-        if ln.startswith("{") and ln.endswith("}"):
-            try:
-                return json.loads(ln)
-            except ValueError:
-                pass
-    return {"ok": False, "error": (err_buf[-1] if err_buf else raw or f"exit {proc.returncode}")[:300]}
+    from lp_terminal.core.execution import final_result
+    return final_result("".join(out_buf), proc.returncode)
 
 
 class BaseAdapter:

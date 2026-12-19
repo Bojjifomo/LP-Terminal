@@ -1,15 +1,9 @@
 // BNB Smart Chain (56) V3 LP & Swap Executor (PancakeSwap V3 + Uniswap V3 + KyberSwap BSC)
 // Reads BNB_PRIVATE_KEY from env (never prints the key). Emits progress via `@@P {...}` on stderr and JSON on stdout.
+import {broadcast,receipt,limit,checkQuote,checkTick,floorAmount,withdrawal,attributable,minimum} from "./safety.mjs";
 import { ethers } from "ethers";
 
-const CHAIN_ID = 56;
-const RPCS = [
-  (process.env.BNB_RPC_URL || "").trim(),
-  "https://bsc-dataseed.bnbchain.org",
-  "https://bsc-dataseed1.defibit.io",
-  "https://bsc-dataseed1.ninicoin.io",
-  "https://bsc-dataseed2.bnbchain.org",
-].filter(Boolean);
+import { CHAIN_ID, RPCS, V4_SV } from "./bnb_rpc.mjs";
 
 const USDT = "0x55d398326f99059ff775485246999027b3197955";
 const USDC = "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d";
@@ -19,7 +13,6 @@ const STABLES = new Set([USDT, USDC]);
 const QUOTES = new Set([USDT, USDC, WBNB, ZERO]);
 
 const V4_PM = "0x7a4a5c919ae2541aed11041a1aeee68f1287f95b";
-const V4_SV = "0xd13dd3d6e93f276fafc9db9e6bb47c1180aee0c4";
 const PERMIT2 = "0x000000000022d473030f116ddee9f6b43ac78ba3";
 const MULTICALL3 = "0xcA11bde05977b3631167028862bE2a173976CA11";
 const MULTICALL3_ABI = [
@@ -119,8 +112,14 @@ function parseArgs(argv) {
 }
 
 const progress = (msg, extra = {}) => process.stderr.write(`@@P ${JSON.stringify({ msg, ...extra })}\n`);
-const done = (obj) => { console.log(JSON.stringify(obj)); process.exit(0); };
-const fail = (err) => { console.log(JSON.stringify({ ok: false, error: String(err?.shortMessage || err?.message || err) })); process.exit(1); };
+const done = (obj) => {
+  const expected=obj.ranges?.length ?? obj.plan?.slices?.length;
+  if (obj.positions && expected && !obj.dryRun && obj.positions.length!==expected)
+    Object.assign(obj,{ok:false,requiresAttention:true,status:"partial",error:"Incomplete mint"});
+  console.log(JSON.stringify(obj,(_,v)=>typeof v==="bigint"?String(v):v));
+  process.exit(obj.ok===false?1:0);
+};
+const fail = (err) => { console.log(JSON.stringify({ ok: false, error: "BNB execution stopped. Verify receipts.",hash:err?.hash,requiresAttention:true })); process.exit(1); };
 
 async function getProvider() {
   let lastErr;
@@ -137,7 +136,15 @@ async function getProvider() {
 function getSigner(provider) {
   const raw = String(process.env.BNB_PRIVATE_KEY || "").trim().replace(/^0x/i, "");
   if (!/^[0-9a-fA-F]{64}$/.test(raw)) throw new Error("BNB_PRIVATE_KEY belum diisi atau bukan 64 hex di LP-Terminal/.env");
-  return new ethers.Wallet("0x" + raw, provider);
+  const wallet=new ethers.Wallet("0x"+raw,provider);
+  let nonce=0;
+  wallet.sendTransaction=async request=>{
+    const next=Math.max(nonce,await provider.getTransactionCount(wallet.address,"pending"));
+    const tx=await broadcast(wallet,{...request,nonce:next},ethers.keccak256,"bnb");
+    nonce=next+1;
+    return tx;
+  };
+  return wallet;
 }
 
 async function readSlot0(poolAddr, provider) {
@@ -271,8 +278,30 @@ async function fetchBnbUsd() {
   return 600.0;
 }
 
-async function kyberSwap(tokenIn, tokenOut, amountInRaw, slippagePct, signer, dry) {
-  const slipBps = Math.max(5, Math.min(5000, Math.round(Number(slippagePct || 1) * 100)));
+function received(logs,token,owner) {
+  const who=ethers.zeroPadValue(owner,32).toLowerCase();
+  let net=0n;
+  for (const l of logs) if(l.address.toLowerCase()===token.toLowerCase() &&
+      l.topics.length===3 && l.topics[0]===ethers.id("Transfer(address,address,uint256)")) {
+    if (l.topics[2].toLowerCase()===who) net+=BigInt(l.data);
+    if (l.topics[1].toLowerCase()===who) net-=BigInt(l.data);
+  }
+  return net;
+}
+
+async function burnParams(id,meta,provider) {
+  const pm=new ethers.Contract(V4_PM,V4_PM_ABI,provider);
+  const [,info]=await pm.getPoolAndPositionInfo(id);
+  const pos={...decodeV4Ticks(info),liquidity:await pm.getPositionLiquidity(id)};
+  const m=withdrawal(pos,(await readSlot0(meta.pool,provider)).sqrtPriceX96);
+  return v4Act.burn(id,m.amount0Min,m.amount1Min);
+}
+
+async function kyberSwap(tokenIn, tokenOut, amountInRaw, slippagePct, signer, dry, baseline=0n, approved=false) {
+  const started=Date.now();
+  if (!(amountInRaw>0n)) throw Error("Dust");
+  limit(slippagePct);
+  const slipBps=Number(limit(slippagePct));
   const qUrl = `https://aggregator-api.kyberswap.com/bsc/api/v1/routes?tokenIn=${tokenIn}&tokenOut=${tokenOut}&amountIn=${amountInRaw.toString()}`;
   const qr = await fetch(qUrl, { headers: { "x-client-id": "lp-terminal" } });
   const qj = await qr.json();
@@ -281,24 +310,35 @@ async function kyberSwap(tokenIn, tokenOut, amountInRaw, slippagePct, signer, dr
   const router = qj.data.routerAddress;
   if (dry) return { ok: true, dryRun: true, amountOut: summary.amountOut, amountOutUsd: Number(summary.amountOutUsd || 0), router };
 
+  const worst=floorAmount(BigInt(summary.amountOut),slippagePct);
+  if (!ethers.isAddress(router) || router===ZERO || worst<=0n || worst<baseline ||
+      String(summary.tokenIn).toLowerCase()!==tokenIn.toLowerCase() ||
+      String(summary.tokenOut).toLowerCase()!==tokenOut.toLowerCase() ||
+      BigInt(summary.amountIn)!==amountInRaw) throw Error("Unexpected quote");
   const erc = new ethers.Contract(tokenIn, ERC20_ABI, signer);
   const alw = await erc.allowance(signer.address, router);
   if (alw < amountInRaw) {
     progress("Approve token untuk KyberSwap BSC…");
-    const txA = await erc.approve(router, ethers.MaxUint256);
-    await txA.wait();
+    if (approved) throw Error("Approval not visible");
+    const txA=await erc.approve(router,amountInRaw);
+    await receipt(txA,"bnb");
+    return kyberSwap(tokenIn,tokenOut,amountInRaw,slippagePct,signer,dry,worst,true);
   }
   const br = await fetch("https://aggregator-api.kyberswap.com/bsc/api/v1/route/build", {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-client-id": "lp-terminal" },
-    body: JSON.stringify({ routeSummary: summary, sender: signer.address, recipient: signer.address, slippageTolerance: slipBps }),
+    body: JSON.stringify({ routeSummary: summary, sender: signer.address, recipient: signer.address, slippageTolerance: slipBps, deadline:Math.floor(Date.now()/1000)+60 }),
   });
   const bj = await br.json();
   if (bj.code !== 0 || !bj.data?.data) throw new Error(`KyberSwap build gagal: ${bj.message || "bad build"}`);
   progress("Kirim transaksi KyberSwap BSC…");
-  const tx = await signer.sendTransaction({ to: bj.data.routerAddress || router, data: bj.data.data, value: BigInt(bj.data.transactionValue || 0) });
-  const rc = await tx.wait();
-  return { ok: rc.status === 1, tx: tx.hash, amountOut: summary.amountOut, amountOutUsd: Number(summary.amountOutUsd || 0) };
+  checkQuote(started,router,bj.data.routerAddress || router,floorAmount(BigInt(bj.data.amountOut),slippagePct),worst);
+  if (BigInt(bj.data.transactionValue || 0)!==0n) throw Error("Unexpected native value");
+  const tx=await signer.sendTransaction({to:router,data:bj.data.data,value:0n});
+  const rc = await receipt(tx,"bnb");
+  const actual=tokenOut===ZERO ? null : received(rc.logs,tokenOut,signer.address);
+  if (actual!==null && actual<worst) throw Error("Short swap proceeds");
+  return { ok: true, tx: tx.hash, amountOut: actual, amountOutUsd: Number(summary.amountOutUsd || 0) };
 }
 
 function v3Amounts(liquidity, tick, tickLower, tickUpper) {
@@ -601,7 +641,7 @@ async function ensureV4Approval(token, neededRaw, signer) {
   if (alw1 < neededRaw) {
     progress("Approve token → Permit2 (Uniswap v4 BSC)…");
     const tx1 = await erc.approve(PERMIT2, ethers.MaxUint256);
-    await tx1.wait();
+    await receipt(tx1,"bnb");
   }
   const p2 = new ethers.Contract(PERMIT2, PERMIT2_ABI, signer);
   const [alw2, exp] = await p2.allowance(signer.address, token, V4_PM);
@@ -611,7 +651,7 @@ async function ensureV4Approval(token, neededRaw, signer) {
     const max160 = (1n << 160n) - 1n;
     const max48 = (1n << 48n) - 1n;
     const tx2 = await p2.approve(token, V4_PM, max160, max48);
-    await tx2.wait();
+    await receipt(tx2,"bnb");
   }
 }
 
@@ -624,13 +664,13 @@ async function ensureQuoteApproval(meta, neededRaw, signer) {
     progress(`Wrap ${Number(ethers.formatEther(short)).toFixed(4)} BNB → WBNB…`);
     const w = new ethers.Contract(WBNB, WBNB_ABI, signer);
     const tx = await w.deposit({ value: short });
-    await tx.wait();
+    await receipt(tx,"bnb");
   }
   const alw = await erc.allowance(signer.address, meta.dex.npm);
   if (alw < neededRaw) {
     progress(`Approve ${meta.quoteSymbol} untuk ${meta.dex.name}…`);
     const tx = await erc.approve(meta.dex.npm, ethers.MaxUint256);
-    await tx.wait();
+    await receipt(tx,"bnb");
   }
 }
 
@@ -675,19 +715,18 @@ async function main() {
     const totalRaw = ethers.parseUnits(plan.totalQuote.toFixed(Math.min(6, meta.quoteDec)), meta.quoteDec);
     await ensureQuoteApproval(meta, totalRaw, signer);
     const minted = [], txs = [];
-    const deadline = Math.floor(Date.now() / 1000) + 600;
+    const deadline = Math.floor(Date.now() / 1000) + 120;
 
     if (meta.isV4) {
       progress(`Mint ${plan.slices.length} slice atomic di Uniswap v4 BSC…`);
       const acts = [], params = [];
-      const max128 = (1n << 128n) - 1n;
       for (const sl of plan.slices) {
         const qRaw = ethers.parseUnits(sl.quoteAmount.toFixed(Math.min(6, meta.quoteDec)), meta.quoteDec);
         const sa = Math.pow(1.0001, sl.tickLower / 2), sb = Math.pow(1.0001, sl.tickUpper / 2);
         const Lf = meta.quoteIs0 ? Number(qRaw) / (1 / sa - 1 / sb) : Number(qRaw) / (sb - sa);
         const L = BigInt(Math.max(1, Math.floor(Lf * (1 - 1e-6))));
         acts.push(0x02); // MINT_POSITION
-        params.push(v4Act.mint(meta.v4Key, sl.tickLower, sl.tickUpper, L, meta.quoteIs0 ? max128 : 0n, meta.quoteIs0 ? 0n : max128, signer.address));
+        params.push(v4Act.mint(meta.v4Key, sl.tickLower, sl.tickUpper, L, meta.quoteIs0 ? qRaw : 0n, meta.quoteIs0 ? 0n : qRaw, signer.address));
       }
       acts.push(0x0d); // SETTLE_PAIR
       params.push(v4Act.settlePair(meta.token0, meta.token1));
@@ -696,8 +735,9 @@ async function main() {
         params.push(v4Act.sweep(ZERO, signer.address));
       }
       const pm = new ethers.Contract(V4_PM, V4_PM_ABI, signer);
+      checkTick(meta.tick,(await readSlot0(meta.pool,provider)).tick);
       const tx = await pm.modifyLiquidities(packV4(acts, params), deadline, { value: meta.quote === ZERO ? totalRaw : 0n });
-      const rc = await tx.wait();
+      const rc = await receipt(tx,"bnb");
       txs.push(tx.hash);
       for (const lg of rc.logs || []) {
         if (lg.address.toLowerCase() === V4_PM && lg.topics?.[0] === ethers.id("Transfer(address,address,uint256)") && lg.topics.length === 4) {
@@ -711,14 +751,15 @@ async function main() {
     for (const sl of plan.slices) {
       progress(`Mint slice ${sl.slice}/${plan.slices.length} (${sl.usd} USD) di ${meta.dex.name}…`);
       const qRaw = ethers.parseUnits(sl.quoteAmount.toFixed(Math.min(6, meta.quoteDec)), meta.quoteDec);
+      checkTick(meta.tick,(await readSlot0(meta.pool,provider)).tick);
       const tx = await npm.mint({
         token0: meta.token0, token1: meta.token1, fee: meta.fee,
         tickLower: sl.tickLower, tickUpper: sl.tickUpper,
         amount0Desired: meta.quoteIs0 ? qRaw : 0n,
         amount1Desired: meta.quoteIs0 ? 0n : qRaw,
-        amount0Min: 0n, amount1Min: 0n, recipient: signer.address, deadline,
+        amount0Min:meta.quoteIs0?floorAmount(qRaw):0n, amount1Min:meta.quoteIs0?0n:floorAmount(qRaw), recipient: signer.address, deadline,
       });
-      const rc = await tx.wait();
+      const rc = await receipt(tx,"bnb");
       txs.push(tx.hash);
       for (const lg of rc.logs || []) {
         if (lg.address.toLowerCase() === meta.dex.npm && lg.topics?.[0] === ethers.id("Transfer(address,address,uint256)") && lg.topics.length === 4) {
@@ -786,11 +827,14 @@ async function main() {
         note: `Simulasi ${action} ${ids.length} NFT di ${meta.dex.name} lolos` });
     }
 
-    const deadline = Math.floor(Date.now() / 1000) + 600;
+    const deadline = Math.floor(Date.now() / 1000) + 120;
     const txs = [];
     const quoteC = meta.quote === ZERO ? null : new ethers.Contract(meta.quote, ERC20_ABI, provider);
     const readQuoteBal = async () => quoteC ? quoteC.balanceOf(signer.address) : provider.getBalance(signer.address);
     const quoteBefore = isReenter ? await readQuoteBal() : 0n;
+    const baseC=new ethers.Contract(meta.base,ERC20_ABI,provider);
+    const baseBefore=await baseC.balanceOf(signer.address);
+    const collected=[];
 
     if (meta.isV4) {
       const acts = [], params = [];
@@ -801,7 +845,7 @@ async function main() {
           params.push(v4Act.decrease(tid, 0n, 0n, 0n));
         } else {
           acts.push(0x03); // BURN_POSITION
-          params.push(v4Act.burn(tid, 0n, 0n));
+          params.push(await burnParams(tid,meta,provider));
         }
       }
       acts.push(0x11); // TAKE_PAIR
@@ -809,7 +853,7 @@ async function main() {
       progress(`${action === "claim" ? "Claim fee" : "Close"} ${ids.length} NFT di Uniswap v4 BSC…`);
       const pm = new ethers.Contract(V4_PM, V4_PM_ABI, signer);
       const tx = await pm.modifyLiquidities(packV4(acts, params), deadline);
-      await tx.wait();
+      collected.push(...(await receipt(tx,"bnb")).logs);
       txs.push(tx.hash);
     } else {
       const npm = new ethers.Contract(meta.dex.npm, NPM_ABI, signer);
@@ -819,41 +863,33 @@ async function main() {
           const pos = await npm.positions(tid);
           if (pos.liquidity > 0n) {
             progress(`Remove liquidity NFT #${id}…`);
-            const txD = await npm.decreaseLiquidity({ tokenId: tid, liquidity: pos.liquidity, amount0Min: 0n, amount1Min: 0n, deadline });
-            await txD.wait();
+            const txD = await npm.decreaseLiquidity({ tokenId: tid, liquidity: pos.liquidity, ...withdrawal(pos,(await readSlot0(meta.pool,provider)).sqrtPriceX96), deadline });
+            await receipt(txD,"bnb");
             txs.push(txD.hash);
           }
         }
         progress(`Collect fee/token NFT #${id}…`);
         const txC = await npm.collect({ tokenId: tid, recipient: signer.address, amount0Max: (1n << 128n) - 1n, amount1Max: (1n << 128n) - 1n });
-        await txC.wait();
+        collected.push(...(await receipt(txC,"bnb")).logs);
         txs.push(txC.hash);
         if (action !== "claim") {
-          try { const txB = await npm.burn(tid); await txB.wait(); } catch {}
+          const burn = await npm.burn(tid); await receipt(burn,"bnb"); txs.push(burn.hash);
         }
       }
     }
 
-    let swapRes = null;
-    if (action === "closeswap" || isReenter) {
-      const baseC = new ethers.Contract(meta.base, ERC20_ABI, provider);
-      let baseBal = await baseC.balanceOf(signer.address);
-      let qNow = isReenter ? await readQuoteBal() : 0n;
-      for (let i = 0; i < 6 && baseBal === 0n && (!isReenter || qNow <= quoteBefore); i++) {
-        await new Promise((r) => setTimeout(r, 1500));
-        baseBal = await baseC.balanceOf(signer.address);
-        if (isReenter) qNow = await readQuoteBal();
-      }
-      if (baseBal > 0n) {
-        progress(`Swap sisa ${meta.baseSymbol} → ${meta.quoteSymbol} via KyberSwap BSC…`);
-        swapRes = await kyberSwap(meta.base, meta.quote, baseBal, Number(a.slippage || 1), signer, false);
-        if (swapRes.tx) txs.push(swapRes.tx);
-      }
+    const amount=received(collected,meta.base,signer.address);
+    let swapRes=null;
+    if ((action==="closeswap" || isReenter) && amount>0n) {
+      attributable(baseBefore,await baseC.balanceOf(signer.address),amount);
+      const spot=await readSlot0(meta.pool,provider);
+      checkTick(meta.tick,spot.tick);
+      const min=minimum(amount,!meta.quoteIs0,spot.sqrtPriceX96,Number(meta.fee || 0)/1e6,Number(a.maxloss||5));
+      swapRes=await kyberSwap(meta.base,meta.quote,amount,Number(a.slippage||1),signer,false,min);
+      txs.push(swapRes.tx);
     }
-
-    if (!isReenter) {
-      return done({ ok: true, dex: meta.dex.name, pool: meta.pool, ids, txs, swap: swapRes });
-    }
+    if (!isReenter) return done({ok:true,dex:meta.dex.name,pool:meta.pool,ids,txs,swap:swapRes,
+      received:{[meta.base.toLowerCase()]:String(amount)}});
 
     // Re-entry step 3: re-open the same quote-only ladder shape at the fresh current tick
     let quoteAfter = await readQuoteBal();
@@ -861,24 +897,25 @@ async function main() {
       await new Promise((r) => setTimeout(r, 1500));
       quoteAfter = await readQuoteBal();
     }
-    const receivedQuote = quoteAfter > quoteBefore ? quoteAfter - quoteBefore : 0n;
+    const receivedQuote = meta.quote===ZERO ? quoteAfter-quoteBefore :
+      attributable(quoteBefore,quoteAfter,received(collected,meta.quote,signer.address)+BigInt(swapRes?.amountOut || 0));
     if (receivedQuote <= 0n) throw new Error(`Re-entry: tidak ada ${meta.quoteSymbol} yang kembali setelah close/swap`);
 
     await ensureQuoteApproval(meta, receivedQuote, signer);
     const freshSlot = await readSlot0(meta.pool, provider);
+    checkTick(meta.tick,freshSlot.tick);
     const ranges = reenterMakeRanges(freshSlot.tick);
     const minted = [];
     if (meta.isV4) {
       const acts = [], params = [];
-      const max128 = (1n << 128n) - 1n;
       for (const r of ranges) {
-        const amt = BigInt(Math.floor(Number(receivedQuote) * r.share));
-        if (amt <= 0n) continue;
+        const amt = receivedQuote * BigInt(Math.floor(r.share*1e12))/1000000000000n;
+        if (amt <= 0n) throw Error("Dust mint");
         const sa = Math.pow(1.0001, r.tickLower / 2), sb = Math.pow(1.0001, r.tickUpper / 2);
         const Lf = depositIs0 ? Number(amt) / (1 / sa - 1 / sb) : Number(amt) / (sb - sa);
         const L = BigInt(Math.max(1, Math.floor(Lf * (1 - 1e-6))));
         acts.push(0x02); // MINT_POSITION
-        params.push(v4Act.mint(meta.v4Key, r.tickLower, r.tickUpper, L, depositIs0 ? max128 : 0n, depositIs0 ? 0n : max128, signer.address));
+        params.push(v4Act.mint(meta.v4Key, r.tickLower, r.tickUpper, L, depositIs0 ? amt : 0n, depositIs0 ? 0n : amt, signer.address));
       }
       acts.push(0x0d); // SETTLE_PAIR
       params.push(v4Act.settlePair(meta.token0, meta.token1));
@@ -888,8 +925,9 @@ async function main() {
       }
       progress(`Re-entry: mint ${ranges.length} slice atomic di Uniswap v4 BSC…`);
       const pm = new ethers.Contract(V4_PM, V4_PM_ABI, signer);
+      checkTick(meta.tick,(await readSlot0(meta.pool,provider)).tick);
       const txM = await pm.modifyLiquidities(packV4(acts, params), deadline, { value: meta.quote === ZERO ? receivedQuote : 0n });
-      const rc = await txM.wait();
+      const rc = await receipt(txM,"bnb");
       txs.push(txM.hash);
       for (const lg of rc.logs || []) {
         if (lg.address.toLowerCase() === V4_PM && lg.topics?.[0] === ethers.id("Transfer(address,address,uint256)") && lg.topics.length === 4) {
@@ -899,17 +937,18 @@ async function main() {
     } else {
       const npm = new ethers.Contract(meta.dex.npm, NPM_ABI, signer);
       for (const r of ranges) {
-        const amt = BigInt(Math.floor(Number(receivedQuote) * r.share));
-        if (amt <= 0n) continue;
+        const amt = receivedQuote * BigInt(Math.floor(r.share*1e12))/1000000000000n;
+        if (amt <= 0n) throw Error("Dust mint");
         progress(`Re-entry: mint slice ${r.slice}/${ranges.length} di ${meta.dex.name}…`);
+        checkTick(meta.tick,(await readSlot0(meta.pool,provider)).tick);
         const txM = await npm.mint({
           token0: meta.token0, token1: meta.token1, fee: meta.fee,
           tickLower: r.tickLower, tickUpper: r.tickUpper,
           amount0Desired: depositIs0 ? amt : 0n,
           amount1Desired: depositIs0 ? 0n : amt,
-          amount0Min: 0n, amount1Min: 0n, recipient: signer.address, deadline,
+          amount0Min:depositIs0?floorAmount(amt):0n, amount1Min:depositIs0?0n:floorAmount(amt), recipient: signer.address, deadline,
         });
-        const rc = await txM.wait();
+        const rc = await receipt(txM,"bnb");
         txs.push(txM.hash);
         for (const lg of rc.logs || []) {
           if (lg.address.toLowerCase() === meta.dex.npm && lg.topics?.[0] === ethers.id("Transfer(address,address,uint256)") && lg.topics.length === 4) {
@@ -977,23 +1016,24 @@ async function main() {
         note: `Simulasi flip → ${to} (${ranges.length} slice mirrored bid-ask 1:2:...:n) di ${meta.dex.name} lolos` });
     }
 
-    const deadline = Math.floor(Date.now() / 1000) + 600;
+    const deadline = Math.floor(Date.now() / 1000) + 120;
     const txs = [];
     const ercDep = depositToken === ZERO ? null : new ethers.Contract(depositToken, ERC20_ABI, signer);
     const readDepBal = async () => ercDep ? ercDep.balanceOf(signer.address) : provider.getBalance(signer.address);
     const balBefore = await readDepBal();
+    const collected=[];
     if (meta.isV4) {
       const acts = [], params = [];
       for (const id of ids) {
         acts.push(0x03); // BURN_POSITION
-        params.push(v4Act.burn(BigInt(id), 0n, 0n));
+        params.push(await burnParams(BigInt(id),meta,provider));
       }
       acts.push(0x11); // TAKE_PAIR
       params.push(v4Act.takePair(meta.token0, meta.token1, signer.address));
       progress(`Flip: close ${ids.length} NFT di Uniswap v4 BSC (tanpa swap)…`);
       const pm = new ethers.Contract(V4_PM, V4_PM_ABI, signer);
       const txB = await pm.modifyLiquidities(packV4(acts, params), deadline);
-      await txB.wait();
+      collected.push(...(await receipt(txB,"bnb")).logs);
       txs.push(txB.hash);
     } else {
       const npm = new ethers.Contract(meta.dex.npm, NPM_ABI, signer);
@@ -1002,15 +1042,15 @@ async function main() {
         const pos = await npm.positions(tid);
         if (pos.liquidity > 0n) {
           progress(`Flip: remove liquidity NFT #${id}…`);
-          const txD = await npm.decreaseLiquidity({ tokenId: tid, liquidity: pos.liquidity, amount0Min: 0n, amount1Min: 0n, deadline });
-          await txD.wait();
+          const txD = await npm.decreaseLiquidity({ tokenId: tid, liquidity: pos.liquidity, ...withdrawal(pos,(await readSlot0(meta.pool,provider)).sqrtPriceX96), deadline });
+          await receipt(txD,"bnb");
           txs.push(txD.hash);
         }
         progress(`Flip: collect NFT #${id} (tanpa swap)…`);
         const txC = await npm.collect({ tokenId: tid, recipient: signer.address, amount0Max: (1n << 128n) - 1n, amount1Max: (1n << 128n) - 1n });
-        await txC.wait();
+        collected.push(...(await receipt(txC,"bnb")).logs);
         txs.push(txC.hash);
-        try { const txB = await npm.burn(tid); await txB.wait(); } catch {}
+        const burn = await npm.burn(tid); await receipt(burn,"bnb"); txs.push(burn.hash);
       }
     }
     let balAfter = await readDepBal();
@@ -1018,23 +1058,24 @@ async function main() {
       await new Promise((r) => setTimeout(r, 1500));
       balAfter = await readDepBal();
     }
-    const received = balAfter > balBefore ? balAfter - balBefore : balAfter;
-    if (received <= 0n) throw new Error(`Close nggak balikin ${to === "ask" ? meta.baseSymbol : meta.quoteSymbol} untuk di-flip`);
+    const funded = depositToken===ZERO ? balAfter-balBefore :
+      attributable(balBefore,balAfter,received(collected,depositToken,signer.address));
+    if (funded <= 0n) throw new Error(`Close nggak balikin ${to === "ask" ? meta.baseSymbol : meta.quoteSymbol} untuk di-flip`);
     const freshSlot = await readSlot0(meta.pool, provider);
+    checkTick(meta.tick,freshSlot.tick);
     const ranges = makeRanges(freshSlot.tick);
     const minted = [];
     if (meta.isV4) {
-      await ensureV4Approval(depositToken, received, signer);
+      await ensureV4Approval(depositToken, funded, signer);
       const acts = [], params = [];
-      const max128 = (1n << 128n) - 1n;
       for (const r of ranges) {
-        const amt = BigInt(Math.floor(Number(received) * r.share));
-        if (amt <= 0n) continue;
+        const amt = funded * BigInt(Math.floor(r.share*1e12))/1000000000000n;
+        if (amt <= 0n) throw Error("Dust mint");
         const sa = Math.pow(1.0001, r.tickLower / 2), sb = Math.pow(1.0001, r.tickUpper / 2);
         const Lf = depositIs0 ? Number(amt) / (1 / sa - 1 / sb) : Number(amt) / (sb - sa);
         const L = BigInt(Math.max(1, Math.floor(Lf * (1 - 1e-6))));
         acts.push(0x02); // MINT_POSITION
-        params.push(v4Act.mint(meta.v4Key, r.tickLower, r.tickUpper, L, depositIs0 ? max128 : 0n, depositIs0 ? 0n : max128, signer.address));
+        params.push(v4Act.mint(meta.v4Key, r.tickLower, r.tickUpper, L, depositIs0 ? amt : 0n, depositIs0 ? 0n : amt, signer.address));
       }
       acts.push(0x0d); // SETTLE_PAIR
       params.push(v4Act.settlePair(meta.token0, meta.token1));
@@ -1044,8 +1085,9 @@ async function main() {
       }
       progress(`Mint flip → ${to} ${ranges.length} slice atomic di Uniswap v4 BSC…`);
       const pm = new ethers.Contract(V4_PM, V4_PM_ABI, signer);
-      const txM = await pm.modifyLiquidities(packV4(acts, params), deadline, { value: depositToken === ZERO ? received : 0n });
-      const rc = await txM.wait();
+      checkTick(meta.tick,(await readSlot0(meta.pool,provider)).tick);
+      const txM = await pm.modifyLiquidities(packV4(acts, params), deadline, { value: depositToken === ZERO ? funded : 0n });
+      const rc = await receipt(txM,"bnb");
       txs.push(txM.hash);
       for (const lg of rc.logs || []) {
         if (lg.address.toLowerCase() === V4_PM && lg.topics?.[0] === ethers.id("Transfer(address,address,uint256)") && lg.topics.length === 4) {
@@ -1055,23 +1097,24 @@ async function main() {
     } else {
       const npm = new ethers.Contract(meta.dex.npm, NPM_ABI, signer);
       const alw = await ercDep.allowance(signer.address, meta.dex.npm);
-      if (alw < received) {
+      if (alw < funded) {
         progress(`Approve ${to === "ask" ? meta.baseSymbol : meta.quoteSymbol} untuk ${meta.dex.name}…`);
         const txA = await ercDep.approve(meta.dex.npm, ethers.MaxUint256);
-        await txA.wait();
+        await receipt(txA,"bnb");
       }
       for (const r of ranges) {
-        const amt = BigInt(Math.floor(Number(received) * r.share));
-        if (amt <= 0n) continue;
+        const amt = funded * BigInt(Math.floor(r.share*1e12))/1000000000000n;
+        if (amt <= 0n) throw Error("Dust mint");
         progress(`Mint flip → ${to} slice ${r.slice}/${ranges.length} di ${meta.dex.name}…`);
+        checkTick(meta.tick,(await readSlot0(meta.pool,provider)).tick);
         const txM = await npm.mint({
           token0: meta.token0, token1: meta.token1, fee: meta.fee,
           tickLower: r.tickLower, tickUpper: r.tickUpper,
           amount0Desired: depositIs0 ? amt : 0n,
           amount1Desired: depositIs0 ? 0n : amt,
-          amount0Min: 0n, amount1Min: 0n, recipient: signer.address, deadline,
+          amount0Min:depositIs0?floorAmount(amt):0n, amount1Min:depositIs0?0n:floorAmount(amt), recipient: signer.address, deadline,
         });
-        const rc = await txM.wait();
+        const rc = await receipt(txM,"bnb");
         txs.push(txM.hash);
         for (const lg of rc.logs || []) {
           if (lg.address.toLowerCase() === meta.dex.npm && lg.topics?.[0] === ethers.id("Transfer(address,address,uint256)") && lg.topics.length === 4) {
@@ -1089,7 +1132,8 @@ async function main() {
     const bal = await new ethers.Contract(tok, ERC20_ABI, provider).balanceOf(owner);
     if (bal === 0n) throw new Error("Saldo token 0 di wallet BNB");
     const pct = a.amount === "all" ? 100 : Math.max(1, Math.min(100, parseFloat(String(a.amount || "100"))));
-    const amt = (bal * BigInt(Math.round(pct * 100))) / 10000n;
+    const amt = a.raw?BigInt(a.raw):(bal * BigInt(Math.round(pct * 100))) / 10000n;
+    if(amt>bal) throw Error("Insufficient proceeds");
     const res = await kyberSwap(tok, USDT, amt, Number(a.slippage || 1), signer || { address: owner }, dry);
     return done(res);
   }

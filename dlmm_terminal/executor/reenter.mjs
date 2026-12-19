@@ -8,6 +8,7 @@
 //        [--dry-run --owner PK]   read positions, quote the sale, print the plan; sends nothing
 //
 // Without --reopen it is "close and swap to SOL". One JSON line on stdout. Needs the trading key (not --dry-run).
+import { childResult, checkPrice } from "./safety.mjs";
 import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -26,10 +27,10 @@ const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i > 0 ?
 const flag = n => process.argv.includes(`--${n}`);
 const out = o => process.stdout.write(JSON.stringify({ ...o, rpc: rpcStats() }, (k, v) => (typeof v === "bigint" ? v.toString() : v)) + "\n");
 const fail = (error, extra) => { out({ ok: false, error, ...(extra || {}) }); process.exit(1); };
-const lastJson = s => { const l = s.trim().split("\n").reverse().find(x => x.startsWith("{")); return l ? JSON.parse(l) : null; };
-function child(script, args) {
-  try { return lastJson(execFileSync("node", [path.join(here, script), ...args], { encoding: "utf8", maxBuffer: 1e8, env: process.env })); }
-  catch (e) { return lastJson(String(e.stdout || "")) || { ok: false, error: String(e.stderr || e.message).slice(-300) }; }
+function child(script,args) {
+  try {
+    return childResult(execFileSync("node",[path.join(here,script),...args],{encoding:"utf8",maxBuffer:1e8}),0);
+  } catch(e) { return childResult(String(e.stdout || ""),e.status); }
 }
 
 const pool = arg("pool"), positions = (arg("positions") || "").split(",").filter(Boolean);
@@ -55,16 +56,12 @@ for (const p of positions) {
   const d = pos.positionData;
   const tok = Number(solIsX ? d.totalYAmount : d.totalXAmount), solAmt = Number(solIsX ? d.totalXAmount : d.totalYAmount);
   view.push({ position: p, lo: d.lowerBinId, hi: d.upperBinId, inRange: d.lowerBinId <= active.binId && active.binId <= d.upperBinId,
-    solLamports: solAmt, tokenRaw: tok, holdsToken: tok > 0 });
+    rawExact:String(solIsX ? d.totalYAmount : d.totalXAmount), solLamports: solAmt, tokenRaw: tok, holdsToken: tok > 0 });
 }
 
 const tokenBalance = async () => {
-  let raw = 0n, dec = 0;
-  for (const programId of [new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"), new PublicKey("TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb")]) {
-    const r = await connection.getParsedTokenAccountsByOwner(owner, { mint: new PublicKey(tokenMint), programId });
-    for (const a of r.value) { const t = a.account.data.parsed.info.tokenAmount; raw += BigInt(t.amount); dec = t.decimals; }
-  }
-  return { raw, dec };
+  const r=await connection.getParsedTokenAccountsByOwner(owner,{mint:new PublicKey(tokenMint)});
+  return {dec:r.value[0]?.account.data.parsed.info.tokenAmount.decimals || 0};
 };
 
 // SOL per whole token at the pool's active bin (pricePerToken is Y per X)
@@ -82,67 +79,43 @@ if (dry) {
   process.exit(0);
 }
 
-const solBefore = await connection.getBalance(owner);
-const tokBefore = await tokenBalance();
+if (!(maxLoss>0 && maxLoss<=50) || new Set(positions).size!==positions.length) fail("Invalid close parameters");
 const closed = [];
 for (const p of positions) {
   const r = child("close_position.mjs", ["--pool", pool, "--position", p]);
-  closed.push({ position: p, ok: !!r?.ok, error: r?.error });
+  closed.push({position:p,...r});
   if (!r?.ok) { out({ ok: false, step: "close", error: `close ${p} failed: ${r?.error || "?"}`, closed }); process.exit(1); }
 }
-// The token that came out. The RPC can answer with the balance from before the close for a few
-// seconds, so wait until it moves (up to ~30 s) when the positions held some token; if it never
-// shows, sell what the positions held, capped by what the wallet now holds.
-const expected = BigInt(Math.floor(view.reduce((a, v) => a + (Number(v.tokenRaw) || 0), 0)));
-let tokAfter = await tokenBalance(), gained = tokAfter.raw - tokBefore.raw, waited = 0;
-while (expected > 0n && gained * 100n < expected * 95n && waited < 15) {
-  await new Promise(r => setTimeout(r, 2000));
-  waited++;
-  tokAfter = await tokenBalance();
-  gained = tokAfter.raw - tokBefore.raw;
-}
-let gainedNote = null;
-if (gained <= 0n && expected > 0n && tokAfter.raw > 0n) {
-  gained = tokAfter.raw < expected ? tokAfter.raw : expected;
-  gainedNote = "balance did not move after the close; selling what the positions held";
-}
-let swap = null, swapError = null;
+const expected = view.reduce((a,v)=>a+BigInt(v.rawExact),0n);
+const gained = closed.reduce((a,r)=>a+BigInt(r.received?.[tokenMint] || 0),0n);
+if (expected>0n && gained<=0n) fail("Missing confirmed proceeds",{closed,sent:true,status:"partial"});
+let swap=null;
 if (gained > 0n) {
   // Jupiter, else straight into this pool; never more than --maxloss % under the pool price.
   const res = await sellToSol(tokenMint, gained.toString(), { connection, signer, owner, maxLossPct: maxLoss, pool });
   if (!res.ok) {
-    swapError = `token NOT sold: ${res.error}. It stays in the wallet (Cleanup sells it later).`;
-    // Close + swap only: that is the whole job, so it failed. Re-entry goes on with the SOL that
-    // did come back: a token that will not sell must not stop the ladder from opening again.
-    if (!reopen) {
-      out({ ok: false, step: "swap", error: `positions closed, ${swapError}`, closed, swap: res, leftover: { mint: tokenMint, pool, raw: gained.toString() } });
-      process.exit(1);
-    }
-    swap = { ok: false, error: res.error, tried: res.tried, leftover: { mint: tokenMint, pool, raw: gained.toString() } };
-  } else {
-    swap = { ok: true, signature: res.signature, via: res.via, tokenRaw: gained.toString(), sol: res.sol, underPct: res.underPct, note: gainedNote, waitedS: waited * 2 };
+    const remaining=gained-BigInt(res.soldRaw || 0);
+    fail("Incomplete conversion",{closed,swap:res,step:"swap",sent:true,status:"partial",
+      leftover:{mint:tokenMint,pool,raw:String(remaining)}});
   }
+  swap=res;
 }
-// What came back. The RPC can still show the balance from before the close / sale for a few
-// seconds: wait (up to ~30 s) until it shows at least 90% of what the positions held in SOL plus
-// what the sale paid, so the re-open is not refused (or made smaller) on a stale read.
-const expectSol = view.reduce((a, v) => a + (Number(v.solLamports) || 0), 0) / 1e9 + (swap && swap.ok ? Number(swap.sol) || 0 : 0);
-let solAfter = await connection.getBalance(owner), balWait = 0;
-while ((solAfter - solBefore) / 1e9 < expectSol * 0.9 && balWait < 15) {
-  await new Promise(r => setTimeout(r, 2000));
-  balWait++;
-  solAfter = await connection.getBalance(owner);
+const net=closed.reduce((a,r)=>a+BigInt(r.lamports),0n)+BigInt(swap?.netLamports || 0);
+const back=Number(net)/1e9;
+if (!reopen) {
+  out({ok:true, mode:"close-swap",closed,swap,solBack:back,tokenMint,expectedTokenRaw:String(expected)});
+  process.exit(0);
 }
-const back = (solAfter - solBefore) / 1e9;                       // SOL + returned rent − fees
-if (!reopen) { out({ ok: true, mode: "close-swap", closed, swap, solBack: back, tokenMint, expectedTokenRaw: expected.toString() }); process.exit(0); }
-
-const rentBack = positions.length * 0.0419;
-const ask = arg("sol") ? Number(arg("sol")) : Math.floor((back - rentBack) * 0.999 * 1000) / 1000;
-if (!(ask >= 0.01)) { out({ ok: false, step: "reopen", error: `only ${back.toFixed(4)} SOL came back (expected ~${expectSol.toFixed(3)}, waited ${balWait * 2}s): too small to re-open. The SOL is in the wallet.${swapError ? " Also: " + swapError : ""}`, closed, swap, solBack: back }); process.exit(1); }
-const opened = child("open_ladder.mjs", ["--pool", pool, "--sol", String(ask), "--slices", arg("slices", "5"), "--bottom", arg("bottom", "70"),
+const available=(net-BigInt(positions.length)*41900000n)*999n/1000n;
+const ask=arg("sol")?Number(arg("sol")):Number(available/1000000n)/1000;
+if (!(ask>=0.01 && Number.isSafeInteger(Math.round(ask*1e9)) && BigInt(Math.round(ask*1e9))<=available))
+  fail("Reopen exceeds proceeds",{closed,swap,sent:true,status:"partial"});
+await dlmm.refetchStates();
+checkPrice(active.binId,(await dlmm.getActiveBin()).binId,lb.binStep,3);
+const opened = child("open_ladder.mjs", ["--reference-bin",String(active.binId),"--pool", pool, "--sol", String(ask), "--slices", arg("slices", "5"), "--bottom", arg("bottom", "70"),
   "--top", arg("top", "0"), "--strategy", arg("strategy", "spot")]);
 const landed = (opened?.results || []).filter(x => x && x.ok).length;
-out({ ok: !!opened?.ok, mode: "reenter", closed, swap, swapError, solBack: back, reopenSol: ask, opened, landedSlices: landed,
+out({ ok: !!opened?.ok, mode: "reenter", closed, swap, sent:true, solBack: back, reopenSol: ask, opened, landedSlices: landed,
   ...(opened?.ok ? {} : { step: "reopen", error: (landed ? `re-opened ${landed} slice(s) only: ` : "re-open failed, the SOL is in the wallet: ") + (opened?.error || "?") }),
-  ...(opened?.ok && swapError ? { warning: swapError } : {}) });
+  ...(!opened?.ok ? {status:"partial",requiresAttention:true} : {}) });
 process.exit(opened?.ok ? 0 : 1);

@@ -78,8 +78,9 @@ def run(script: str, args: list[str], timeout: int = 300, on_progress=None) -> d
     env = dict(os.environ)
     env.pop("RH_PRIVATE_KEY", None)     # never let the Robinhood key sign an Elysium tx by accident
     try:
-        proc = subprocess.Popen(["node", str(EXECUTOR / script), *args], stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, text=True, env=env)
+        from lp_terminal.core.execution import child_env
+        proc = subprocess.Popen(["node", str(EXECUTOR / script), *args], start_new_session=True, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, env=child_env(env))
     except OSError as exc:
         return {"ok": False, "error": f"node gagal jalan: {exc}"}
     errs: list[str] = []
@@ -108,16 +109,21 @@ def run(script: str, args: list[str], timeout: int = 300, on_progress=None) -> d
     try:
         proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
-        proc.kill()
-        return {"ok": False, "error": f"{script} nggak selesai dalam {timeout} detik (cek tx di explorer sebelum coba lagi)"}
+        from lp_terminal.core.execution import unknown
+        import signal
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        proc.wait()
+        return unknown("timeout")
     writer.join(timeout=10)
     reader.join(timeout=5)
     out = "".join(chunks)
-    res = last_json(out)
-    if res is not None:
-        _log(script, args, res)
-        return res
-    return {"ok": False, "error": ("".join(errs).strip() or out.strip())[-600:]}
+    from lp_terminal.core.execution import final_result
+    res = final_result(out, proc.returncode)
+    _log(script, args, res)
+    return res
 
 
 def key_configured() -> bool:

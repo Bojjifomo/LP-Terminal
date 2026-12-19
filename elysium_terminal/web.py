@@ -397,6 +397,8 @@ def leftovers() -> dict:
 
 
 def queue_leftover(res: dict, row: dict) -> bool:
+    if res.get("requiresAttention"):
+        return False
     left = res.get("leftover")
     if res.get("dryRun") or not left or not left.get("amount") or int(left["amount"]) <= 0:
         return False
@@ -474,7 +476,7 @@ def do_flip(row: dict, wallet: str, to: str, auto_: bool = False) -> dict:
         kind = "ask" if to == "ask" else ("ladder" if row.get("posCount", 1) > 1 else "range")
         res["newId"] = _register(res, kind, **_carry(row))
     elif not res.get("ok") and not res.get("notReady"):
-        res["sent"] = any(x.get("hash") for x in res.get("steps") or [])
+        res["sent"] = res.get("sent") or any(x.get("hash") for x in res.get("steps") or [])
     _journal(row, res, "flip", auto_)
     if res.get("ok") and not res.get("dryRun"):
         append("flips.jsonl", {"ts": _now_iso(), "id": row["id"], "pool": row["pool"], "symbol": row.get("symbol"), "to": to,
@@ -514,7 +516,7 @@ def do_reentry(row: dict, wallet: str, cfg: dict, auto_: bool = False) -> dict:
         carry["depositQuote"] = carry["depositQuote"] or res.get("reopenedQuote")
         res["newId"] = _register(res, "ladder" if row.get("posCount", 1) > 1 else "range", **carry)
     elif not res.get("ok"):
-        res["sent"] = any(x.get("hash") for x in res.get("steps") or [])
+        res["sent"] = res.get("sent") or any(x.get("hash") for x in res.get("steps") or [])
     _journal(row, res, "reentry", auto_)
     return res
 

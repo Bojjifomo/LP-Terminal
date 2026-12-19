@@ -4,6 +4,7 @@
 //   token-only Meteora StrategyType.BidAsk directly ABOVE activeBinId with the exact same bin span as before.
 // - --to bid: close old position(s), open single-sided SOL-only Meteora StrategyType.BidAsk directly
 //   BELOW activeBinId with the exact same bin span as before.
+import { sendOnce, chunks as rangeChunks, checkPrice, childResult } from "./safety.mjs";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -36,35 +37,12 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 function child(script, args) {
   const r = spawnSync("node", [join(HERE, script), ...args], { encoding: "utf8", env: process.env, timeout: 240_000 });
-  const line = (r.stdout || "").trim().split("\n").reverse().find(l => l.startsWith("{"));
-  return line ? JSON.parse(line) : { ok: false, error: (r.stderr || r.stdout || `exit ${r.status}`).slice(-400) };
+  return childResult(r.stdout || "", r.status);
 }
 
 function needsPos(tx, posKp) {
   const k = posKp.publicKey.toBase58();
   return tx.instructions.some(ix => ix.keys.some(m => m.isSigner && m.pubkey.toBase58() === k));
-}
-
-async function sendWithRetry(connection, tx, signersFn, tries = 3) {
-  let lastErr = null;
-  for (let i = 0; i < tries; i++) {
-    try {
-      const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash("confirmed");
-      tx.recentBlockhash = blockhash;
-      tx.lastValidBlockHeight = lastValidBlockHeight;
-      const signers = typeof signersFn === "function" ? signersFn(tx) : signersFn;
-      tx.feePayer = signers[0].publicKey;
-      tx.sign(...signers);
-      const sig = await connection.sendRawTransaction(tx.serialize(), { skipPreflight: false, maxRetries: 3 });
-      const conf = await connection.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, "confirmed");
-      if (conf.value?.err) throw new Error(JSON.stringify(conf.value.err));
-      return sig;
-    } catch (e) {
-      lastErr = e;
-      if (i < tries - 1) await sleep(1800 * (i + 1));
-    }
-  }
-  throw lastErr;
 }
 
 const pool = arg("pool");
@@ -93,7 +71,7 @@ const byKey = new Map(userPositions.map(p => [p.publicKey.toBase58(), p]));
 let minBin = Infinity, maxBin = -Infinity, expectedTok = 0n, expectedSol = 0n;
 for (const pk of positions) {
   const p = byKey.get(pk);
-  if (!p) continue;
+  if (!p) fail("Position missing");
   const lo = Number(p.positionData.lowerBinId);
   const hi = Number(p.positionData.upperBinId);
   if (lo < minBin) minBin = lo;
@@ -103,25 +81,13 @@ for (const pk of positions) {
   expectedTok += solIsX ? yAmt : xAmt;
   expectedSol += solIsX ? xAmt : yAmt;
 }
-const span = Number.isFinite(minBin) && maxBin > minBin ? (maxBin - minBin) : 60;
+if (![xMint,yMint].includes(SOL_MINT) || new Set(positions).size!==positions.length) fail("Invalid positions");
+const span = maxBin-minBin+1;
 const tokenIsX = !solIsX;
 // In Meteora DLMM: bins ABOVE activeBinId hold Token X; bins BELOW activeBinId hold Token Y.
 const depositIsX = to === "ask" ? tokenIsX : solIsX;
 
-function buildChunks(activeBinId, totalSpan) {
-  const chunks = [];
-  let rem = Math.max(1, totalSpan);
-  let cursor = depositIsX ? activeBinId + 1 : activeBinId - 1;
-  while (rem > 0) {
-    const w = Math.min(MAX_BINS_PER_POS - 1, rem);
-    const lo = depositIsX ? cursor : cursor - w;
-    const hi = depositIsX ? cursor + w : cursor;
-    chunks.push({ minBinId: lo, maxBinId: hi });
-    cursor = depositIsX ? hi + 1 : lo - 1;
-    rem -= (w + 1);
-  }
-  return chunks;
-}
+const buildChunks = (id,width) => rangeChunks(id,width,depositIsX,MAX_BINS_PER_POS);
 
 const previewChunks = buildChunks(active.binId, span);
 if (dry) {
@@ -133,52 +99,25 @@ if (dry) {
   process.exit(0);
 }
 
-async function tokenBalance() {
-  const accs = await connection.getParsedTokenAccountsByOwner(owner, { mint: new PublicKey(tokenMint) });
-  let raw = 0n;
-  for (const a of accs.value) raw += BigInt(a.account.data.parsed.info.tokenAmount.amount);
-  return raw;
-}
-
-const tokBefore = await tokenBalance();
-const solBefore = BigInt(await connection.getBalance(owner));
+checkPrice(active.binId,active.binId,lb.lbPair.binStep,slippagePct);
+if ((to==="ask"?expectedTok:expectedSol) < BigInt(previewChunks.length)) fail("Insufficient proceeds for chunks");
 const closed = [];
 for (let i = 0; i < positions.length; i++) {
   const p = positions[i];
   step("close", `Menutup posisi ${i + 1}/${positions.length} (${p.slice(0, 6)}…)…`);
   const r = child("close_position.mjs", ["--pool", pool, "--position", p]);
-  closed.push({ position: p, ok: !!r?.ok, error: r?.error });
+  closed.push({position:p,...r});
   if (!r?.ok) fail(`close ${p} failed: ${r?.error || "?"}`, { step: "close", closed });
 }
 
-let useRaw = 0n;
-if (to === "ask") {
-  step("balance", "Menunggu token hasil convert masuk ke wallet…");
-  let tokAfter = await tokenBalance(), waited = 0;
-  while (expectedTok > 0n && (tokAfter - tokBefore) * 100n < expectedTok * 90n && waited < 12) {
-    await sleep(2000);
-    waited++;
-    tokAfter = await tokenBalance();
-  }
-  useRaw = tokAfter - tokBefore;
-  if (useRaw <= 0n) useRaw = tokAfter < expectedTok ? tokAfter : expectedTok;
-  if (useRaw <= 0n) fail("close nggak balikin token yang sudah ke-convert untuk di-flip ke BidAsk", { step: "reopen", closed });
-} else {
-  step("balance", "Menunggu SOL hasil close masuk ke wallet…");
-  let solAfter = BigInt(await connection.getBalance(owner)), waited = 0;
-  while (expectedSol > 0n && (solAfter - solBefore) * 100n < expectedSol * 85n && waited < 12) {
-    await sleep(2000);
-    waited++;
-    solAfter = BigInt(await connection.getBalance(owner));
-  }
-  const reserve = 50_000_000n; // keep 0.05 SOL for rent + priority fees
-  useRaw = solAfter - solBefore > reserve ? solAfter - solBefore - reserve : 0n;
-  if (useRaw <= 0n) fail("SOL hasil close terlalu kecil untuk di-flip ke BidAsk", { step: "reopen", closed });
-}
+const returned = closed.reduce((a,r)=>a+BigInt(to==="ask"?r.received?.[tokenMint] || 0:r.lamports),0n);
+const useRaw = returned-(to==="ask"?0n:50000000n);
+if (useRaw<BigInt(previewChunks.length)) fail("Insufficient confirmed proceeds",{closed,sent:true,status:"partial"});
 
 // Re-open with native Meteora StrategyType.BidAsk using exact same bin span
 await lb.refetchStates();
 const freshActive = await lb.getActiveBin();
+checkPrice(active.binId,freshActive.binId,lb.lbPair.binStep,slippagePct);
 const chunks = buildChunks(freshActive.binId, span);
 const opened = [];
 const perChunk = useRaw / BigInt(chunks.length);
@@ -205,7 +144,11 @@ for (let i = 0; i < chunks.length; i++) {
   let lastSig = null;
   for (const tx of txs) {
     tx.instructions.unshift(ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 50_000 }));
-    lastSig = await sendWithRetry(connection, tx, t => (needsPos(t, posKp) ? [signer, posKp] : [signer]));
+    await lb.refetchStates();
+    const now = (await lb.getActiveBin()).binId;
+    checkPrice(active.binId,now,lb.lbPair.binStep,slippagePct);
+    if (depositIsX ? lo<=now : hi>=now) fail("Bin crossed",{sent:true,status:"partial",closed,opened});
+    lastSig = await sendOnce(connection,tx,t=>needsPos(t,posKp)?[signer,posKp]:[signer],"flip");
   }
   step("opened", `BidAsk slice ${i + 1}/${chunks.length} terbuka!`, { hash: lastSig, ok: true });
   opened.push({ position: posKp.publicKey.toBase58(), minBinId: lo, maxBinId: hi, signature: lastSig });
