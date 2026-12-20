@@ -28,10 +28,13 @@ def _record(directory):
 
 def status(root, stores, practice):
     rows = []
+    resolved = None
     for chain, store in stores.items():
         directory = root / chain
         with execution.exclusive(directory / "execution.lock") as free:
             item = _record(directory)
+            if chain == "solana" and free and item.get("resolvedAt", 0) > time.time() - 120:
+                resolved = {k:item.get(k) for k in ("operationId", "status", "action", "hashes")}
             interrupted = free and item.get("status") == "running"
             if interrupted:
                 item.update(status="confirmation_unknown", requiresAttention=True)
@@ -48,13 +51,17 @@ def status(root, stores, practice):
                         row["completedStages"] = [e["stage"] for e in log if e["confirmed"]]
                     except (ValueError, KeyError):
                         row["hashes"] = []
+                if (free and not interrupted and chain == "solana" and row.get("hashes")
+                        and row.get("status") == "confirmation_unknown"
+                        and row.get("action") in ("open","reenter","closeswap")):
+                    row["checking"] = True
                 rows.append(row)
         for gid, rule in store.view()["rules"].items():
             if rule.get("status")=="attention" and not any(
                     r["chain"]==chain and r.get("id")==gid for r in rows):
                 rows.append(dict(chain=chain,id=gid,action="Auto",status="attention",
                                  requiresAttention=True,locked=False,ruleOnly=True))
-    return dict(ok=True,practice=practice,paused=paused(root),items=rows)
+    return dict(ok=True,practice=practice,paused=paused(root),items=rows,solanaRecovery=resolved)
 
 
 def reconcile(root, chain, body):

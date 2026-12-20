@@ -221,3 +221,9 @@
 - `lp_terminal/executors/evm/bnb_rpc.mjs` — shared BNB chain, primary RPC and V4 state view constants.
 - `lp_terminal/core/notify.py` — optional Telegram critical alerts with the existing bot and chat configuration. In-memory delivery queue (64), 1.1 seconds between sends and 60-second operation deduplication. Local reconciliation remains authoritative. Offline mode disables delivery.
 - `lp_terminal/tests/test_ops.py`, `lp_terminal/executors/evm/tests/test_parity.mjs` — offline alert, circuit-breaker, snapshot and cross-executor regression checks.
+
+### Stage 4 Solana recovery
+
+- `dlmm_terminal/executor/recovery.mjs` — classify unsent attempts, simulate signed bytes, retry receipt reads and calculate the reopen budget.
+- `lp_terminal/core/solana_recovery.py` — read-only background status checks on recorded Solana open, reenter and closeswap signatures. Never signs or rearms rules. Partial execution, missing evidence and unverified old signatures stay on hold.
+- `dlmm_terminal/executor/test_recovery.mjs`, `lp_terminal/tests/test_solana_recovery.py` and `lp_terminal/tests/test_desk.mjs` — offline SDK, RPC, interlock and UI state tests.

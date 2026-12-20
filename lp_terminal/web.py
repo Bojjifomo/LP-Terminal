@@ -25,7 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import __version__, engines
-from .core import execution, cockpit, preflight
+from .core import execution, cockpit, preflight, solana_recovery
 from .adapters.evm.adapter import EvmAdapter
 from .adapters.solana.adapter import SolanaAdapter
 from .cli import DATA, REPO_ROOT, load_chain_config, load_env, practice_mode
@@ -1024,7 +1024,14 @@ def _chain_pool_loop(chain_id: str) -> None:
 
 def serve(host: str = "0.0.0.0", port: int = 8899) -> None:
     init_runtime()
+    def invalidate_solana():
+        with _CACHE_LOCK:
+            for key in list(_PF_CACHE):
+                if key.startswith("solana:"):
+                    del _PF_CACHE[key]
     engines.start_background_boot()
+    threading.Thread(target=solana_recovery.monitor, args=(DATA, invalidate_solana),
+                     daemon=True, name="solana-finality").start()
     for cid in chains.CHAIN_ORDER:
         threading.Thread(target=_chain_auto_loop, args=(cid,), daemon=True, name=f"auto-{cid}").start()
         threading.Thread(target=_chain_pool_loop, args=(cid,), daemon=True, name=f"warm-{cid}").start()

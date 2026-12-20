@@ -1,3 +1,5 @@
+import { createRequire } from "node:module";
+import { simulateSigned, readReceipt } from "./recovery.mjs";
 import { trace, beforeFirstSignature } from "../../lp_terminal/executors/trace.mjs";
 
 export function chunks(active, width, isX, limit=69) {
@@ -44,21 +46,31 @@ function signature(bytes) {
   return "1".repeat(bytes.findIndex(Boolean))+s;
 }
 
-export async function submit(connection, tx, expiry, stage) {
+export async function submit(connection, tx, expiry, stage, finalOpen=false) {
   const raw=tx.serialize();
   const sig=signature(tx.signature || tx.signatures[0]);
   if (!Number.isSafeInteger(expiry.lastValidBlockHeight) ||
       await connection.getBlockHeight("confirmed")>expiry.lastValidBlockHeight) throw Error("Expired before send");
-  trace(sig,stage);
+  if (["open","close_position"].includes(stage) && connection.simulateTransaction) {
+    const {VersionedTransaction}=createRequire(import.meta.url)("@solana/web3.js");
+    await simulateSigned(connection,raw,bytes=>VersionedTransaction.deserialize(bytes));
+    beforeFirstSignature();
+  }
+  trace(sig,stage,false,{lastValidBlockHeight:expiry.lastValidBlockHeight,finalOpen});
   let status;
   try {
     const id=await connection.sendRawTransaction(raw,{skipPreflight:false,maxRetries:3});
     if(id!==sig) throw Error("Signature mismatch");
     status=(await connection.confirmTransaction({...expiry,signature:sig},"confirmed")).value;
   } catch {
-    const seen=await connection.getSignatureStatuses([sig],{searchTransactionHistory:true}).catch(()=>null);
-    const item=seen?.value?.[0];
-    if (["confirmed","finalized"].includes(item?.confirmationStatus)) status=item;
+    // Read again after an ambiguous response. Do not rebuild or resend.
+    for (const delay of [0,500,1500]) {
+      if (delay) await new Promise(resolve=>setTimeout(resolve,delay));
+      let item;
+      try { item=(await connection.getSignatureStatuses([sig],{searchTransactionHistory:true}))?.value?.[0]; }
+      catch { continue; }
+      if (["confirmed","finalized"].includes(item?.confirmationStatus)) {status=item; break;}
+    }
   }
   if (status?.err!==null) throw Object.assign(Error(status?.err?"Transaction reverted":"Confirmation unknown"),
     {sent:true,signature:sig,requiresAttention:true,status:status?.err?"reverted":"confirmation_unknown"});
@@ -66,7 +78,7 @@ export async function submit(connection, tx, expiry, stage) {
   return sig;
 }
 
-export async function sendOnce(connection,tx,signers,stage) {
+export async function sendOnce(connection,tx,signers,stage,finalOpen=false) {
   const expiry=await connection.getLatestBlockhash("confirmed");
   tx.recentBlockhash=expiry.blockhash;
   tx.lastValidBlockHeight=expiry.lastValidBlockHeight;
@@ -74,11 +86,11 @@ export async function sendOnce(connection,tx,signers,stage) {
   tx.feePayer=keys[0].publicKey;
   beforeFirstSignature();
   tx.sign(...keys);
-  return submit(connection,tx,expiry,stage);
+  return submit(connection,tx,expiry,stage,finalOpen);
 }
 
 export async function proceeds(connection,sig,owner) {
-  const data=await connection.getTransaction(sig,{commitment:"confirmed",maxSupportedTransactionVersion:0});
+  const data=await readReceipt(connection,sig);
   const meta=data?.meta;
   const account=data?.transaction.message.staticAccountKeys?.[0] ?? data?.transaction.message.accountKeys?.[0];
   if (!meta || meta.err || String(account)!==String(owner)) throw Object.assign(Error("Receipt unavailable"),{sent:true,signature:sig});

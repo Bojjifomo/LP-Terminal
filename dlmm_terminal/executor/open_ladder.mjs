@@ -13,6 +13,7 @@
 //
 // env: SOLANA_RPC_URL (required except --plan), DLMM_PRIVATE_KEY or DLMM_KEYPAIR (default mode only).
 // Output is one JSON object on stdout.
+import { unsent, rentFor } from "./recovery.mjs";
 import { sendOnce, checkPrice } from "./safety.mjs";
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -27,14 +28,20 @@ const { StrategyType } = DLMMmod;
 const WSOL = "So11111111111111111111111111111111111111112";
 const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i > 0 ? process.argv[i + 1] : d; };
 const flag = n => process.argv.includes(`--${n}`);
-const out = o => { process.stdout.write(JSON.stringify({ ...o, rpc: rpcStats() }, (k, v) => (typeof v === "bigint" ? v.toString() : v)) + "\n"); };
-const fail = (msg, extra) => { out({ ok: false, error: msg, ...(extra || {}) }); process.exit(1); };
+const out = o => { fs.writeSync(1,JSON.stringify({ ...o, rpc: rpcStats() }, (k, v) => (typeof v === "bigint" ? v.toString() : v)) + "\n"); };
+const fail = (msg, extra) => { out({ ...unsent(msg,"open"), ...extra }); process.exit(1); };
 
 import { planLadder } from "./ladder.mjs";
 import { loadSigner } from "./keys.mjs";
 import { tradeConnection, withReadConnection, rpcStats } from "./rpc.mjs";
 
-// ---- main ----
+// Unhandled SDK errors during setup have no transaction. Once submission starts
+// only the per-transaction handler may assert that nothing was sent.
+let started=false;
+process.once("uncaughtException", e=>{
+  out(started ? {ok:false,requiresAttention:true,status:"confirmation_unknown",stage:"open"} : unsent(e,"open"));
+  process.exit(1);
+});
 const pool = arg("pool"), sol = Number(arg("sol")), slices = Number(arg("slices", "5"));
 const bottom = Number(arg("bottom", "70")), top = Number(arg("top", "0"));
 const strategyName = String(arg("strategy", "spot")).toLowerCase();
@@ -92,10 +99,7 @@ const summary = {
 if (mode === "plan") { out({ ok: true, mode, plan: summary }); process.exit(0); }
 
 const balance = await connection.getBalance(owner);
-const rentPerPosition = 0.0419e9; // a position account (8120 bytes), returned on close (bin arrays are not)
-// A wider slice is one extended position: rent grows with its bins (about 0.0000x SOL per bin over 70).
-const rentOf = s => s.width > 70 ? rentPerPosition + (s.width - 70) * 0.00060e9 : rentPerPosition;
-const need = Number(lamports) + plan.slices.reduce((a, s) => a + rentOf(s), 0) + 0.02e9;
+const need = Number(lamports + rentFor(plan.slices) + 20000000n);
 if (balance < need && mode !== "build") {
   // build mode lets the wallet itself refuse; the others stop here
   fail(`wallet holds ${(balance / 1e9).toFixed(3)} SOL, this needs about ${(need / 1e9).toFixed(3)} with rent and a 0.02 reserve`, { plan: summary });
@@ -118,7 +122,11 @@ async function buildSlice(s, posKp) {
     txs = [create, ...(await dlmm.addLiquidityByStrategyChunkable(params))];
   }
   // A little priority so it lands on a busy minute.
-  for (const tx of txs) tx.instructions.unshift(ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 50_000 }));
+  if (!txs.length) throw Error("No transactions");
+  for (const tx of txs) {
+    if (!tx.instructions.some(ix=>ix.programId.equals(ComputeBudgetProgram.programId) && ix.data[0]===3))
+      tx.instructions.unshift(ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 50_000 }));
+  }
   return txs;
 }
 // The new position account signs only the transaction that creates it; the later chunks of an extended slice don't list it.
@@ -126,7 +134,7 @@ const needsPos = (tx, kp) => tx.compileMessage().accountKeys.slice(0, tx.compile
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 // An uncertain submission must never be rebuilt, including by the outer slice loop.
 const sliceOk = (s, activeId) => (solIsX ? s.lo >= activeId : s.hi <= activeId);
-const errText = e => String((e && e.message) || e).replace(/\s+/g, " ").slice(0, 600);
+const errText = e => unsent(e,"open").error;
 
 if (mode === "dry-run" || mode === "build") {
   const results = [];
@@ -158,12 +166,9 @@ if (mode === "dry-run" || mode === "build") {
 }
 
 // ---- send: slice by slice, each built right before it is sent --------------------------------------------------
-// Building every slice up front (as this did) leaves the later slices with a price and bin-array picture that is
-// minutes old; on a fast token the program then refuses them (bin slippage) and the ladder stops after the first
-// slice. Now every slice is built from fresh state, a failed transaction is retried, a failed slice does not
-// block the next one, and what did not open is reported with everything needed to open it again.
+// Build with fresh state. Stop at the first unsuccessful slice to avoid holes.
 const results = [], failedSlices = [];
-let strikes = 0;
+let lastFailure;
 for (const [i, s] of plan.slices.entries()) {
   const r = { slice: i + 1, lo: s.lo, hi: s.hi, sol: Number(s.lamports) / 1e9, ...(s.width > 70 ? { extended: s.width } : {}) };
   results.push(r);
@@ -183,20 +188,22 @@ for (const [i, s] of plan.slices.entries()) {
         checkPrice(reference,current.binId,lb.binStep,slippagePct);
         if (!sliceOk(s,current.binId)) throw Error("Bin crossed");
         txs[j].feePayer = owner;
-        sigs.push(await sendOnce(connection,txs[j],t=>needsPos(t,posKp)?[signer,posKp]:[signer],"open"));
+        started=true;
+        const last=i===plan.slices.length-1 && j===txs.length-1;
+        sigs.push(await sendOnce(connection,txs[j],t=>needsPos(t,posKp)?[signer,posKp]:[signer],"open",last));
         created = true;
       }
       r.signature = sigs[sigs.length - 1]; r.signatures = sigs; r.ok = true; r.attempts = attempt;
       done = true;
     } catch (e) {
       lastErr = e;
-      r.error = errText(e);
+      r.error = e.sent || created ? "Periksa hasil transaksi" : errText(e);
       if (created || e.sent) {
         Object.assign(r,{ok:false,partial:true,signatures:sigs,signature:e.signature});
-        out({ok:false,sent:true,requiresAttention:true,status:e.status || "partial",stage:"open",results});
+        out({ok:false,sent:true,requiresAttention:true,status:e.status || "partial",stage:"open",results,error:"Status transaksi sedang diperiksa. Jangan buka ulang."});
         process.exit(1);
       }
-      if (e.final) break;
+      if (e.final || attempt===3) break;
       await sleep(2500 * attempt);
     }
   }
@@ -204,12 +211,9 @@ for (const [i, s] of plan.slices.entries()) {
     r.ok = false;
     r.error = (r.error || errText(lastErr)) + (r.partial ? ` (only part of it is in: position ${r.position})` : r.orphan ? ` (empty position ${r.orphan} left: close it)` : "");
     if (!r.partial) failedSlices.push({ slice: i + 1, lo: s.lo, hi: s.hi, lamports: s.lamports.toString(), width: s.width, error: r.error });
-    strikes++;
-    if (strikes >= 2 && i < plan.slices.length - 1) {                 // two in a row: something is wrong, stop here
-      r.note = "stopped after two slices in a row failed";
-      break;
-    }
-  } else strikes = 0;
+    lastFailure = lastErr;
+    break;
+  }
 }
 // slices never tried (stopped early) count as failed too, so they can be opened again
 for (let i = results.length; i < plan.slices.length; i++) {
@@ -217,5 +221,8 @@ for (let i = results.length; i < plan.slices.length; i++) {
   failedSlices.push({ slice: i + 1, lo: s.lo, hi: s.hi, lamports: s.lamports.toString(), width: s.width, error: "not tried (an earlier slice kept failing)" });
 }
 const okAll = results.length === plan.slices.length && results.every(r => r.ok);
-out({ ok: okAll, mode, plan: summary, results, ...(failedSlices.length ? { failedSlices } : {}) });
+const failure=results.some(r=>r.ok)
+  ? {status:"partial",requiresAttention:true,sent:true,stage:"open",error:"Sebagian ladder sudah masuk. Cek posisi."}
+  : unsent(lastFailure,"open");
+out({ ok: okAll, mode, plan: summary, results, ...(okAll ? {} : { ...failure,failedSlices }) });
 process.exit(okAll ? 0 : 1);

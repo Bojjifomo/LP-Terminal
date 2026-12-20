@@ -1,0 +1,156 @@
+// Actual CLI entrypoints in a temporary directory with local SDK doubles only.
+import assert from "node:assert/strict";
+import test from "node:test";
+import {mkdtempSync, mkdirSync, copyFileSync, writeFileSync, readFileSync, rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {spawnSync} from "node:child_process";
+import {readReceipt, rentFor, reopenBudget, simulateSigned, unsent, rawFloor} from "./recovery.mjs";
+
+test("lagging receipts retry reads only",async()=>{
+  let calls=0;
+  const data={meta:{err:null}};
+  const connection={getTransaction:async()=>{if(++calls===1) throw Error("429");return calls===2?null:data;}};
+  assert.equal(await readReceipt(connection,"id",async()=>{}),data);
+  assert.equal(calls,3);
+});
+test("missing receipt is not a pre-send failure",async()=>{
+  await assert.rejects(readReceipt({getTransaction:async()=>null},"id",async()=>{}),{sent:true});
+});
+test("rent is per new slice including extended bins",()=>{
+  const slices=[{width:70},{width:80}];
+  assert.equal(rentFor(slices),89800000n);
+  assert.ok(reopenBudget(200000000n,9000000000n,slices)<110200000n);
+  assert.ok(reopenBudget(200000000n,100000000n,slices)<0n);
+});
+test("simulation validates the actual signed message",async()=>{
+  const rpc={simulateTransaction:async(tx,opts)=>{
+    assert.equal(tx,5);assert.equal(opts.sigVerify,true);
+    return {value:{err:{InstructionError:[1,{Custom:6017}]}}};
+  }};
+  await assert.rejects(simulateSigned(rpc,4,n=>n+1),e=>unsent(e,"open").error.includes("6017"));
+});
+
+function run(scenario,script="open_ladder",slices=1){
+  const root=mkdtempSync(join(tmpdir(),"lp-dlmm-"));
+  const dir=join(root,"dlmm_terminal","executor");
+  const trace=join(root,"events");
+  function stub(name,body){
+    const path=join(dir,"node_modules",name);
+    mkdirSync(path,{recursive:true});
+    writeFileSync(join(path,"index.js"),body);
+  }
+  try {
+    mkdirSync(dir,{recursive:true});
+    mkdirSync(join(root,"lp_terminal","executors"),{recursive:true});
+    for(const name of ["open_ladder","safety","ladder","close_position","reenter","recovery","../../lp_terminal/executors/trace"])
+      copyFileSync(new URL(name+".mjs",import.meta.url),join(dir,name+".mjs"));
+    writeFileSync(join(dir,"keys.mjs"),'export const loadSigner=()=>({publicKey:"owner"});');
+    writeFileSync(join(dir,"swap.mjs"),'export const sellToSol=async()=>({ok:false});');
+    writeFileSync(join(dir,"rpc.mjs"),`
+      import {appendFileSync} from "node:fs";
+      const scene=process.env.TEST_SCENE;
+      let n=0;
+      export const rpcStats=()=>({});
+      export const connectionFor=()=>({
+        getLatestBlockhash:async()=>({blockhash:"mock",lastValidBlockHeight:100}),
+        getBalance:async()=>scene==="poor"?0:2000000000,
+        getBlockHeight:async()=>50,
+        simulateTransaction:async()=>({value:{err:scene==="reject" || (scene==="part"&&n>0)
+          ? {InstructionError:[1,{Custom:6002}]} : null}}),
+        sendRawTransaction:async()=>{
+          appendFileSync(process.env.TEST_SENDS,"x");
+          n++;
+          throw Error("timeout");
+        },
+        getSignatureStatuses:async()=>({value:[{confirmationStatus:"confirmed",err:null}]}),
+        getTransaction:async()=>({transaction:{message:{accountKeys:["owner"]}},
+          meta:{err:null,preBalances:[100],postBalances:[1000000100]}})
+      });
+      export const tradeConnection=connectionFor;
+      export const withReadConnection=()=>{throw Error("unexpected read")};
+    `);
+    stub("bn.js","module.exports=class BN {};");
+    stub("@solana/web3.js",`
+      module.exports={
+        PublicKey:class {},
+        Keypair:{generate:()=>({publicKey:{toBase58:()=>"position"}})},
+        VersionedTransaction:{deserialize:()=>({})},
+        ComputeBudgetProgram:{setComputeUnitPrice:()=>({})}
+      };
+    `);
+    stub("@meteora-ag/dlmm",`
+      let i=0;
+      const tx=()=>({instructions:[],compileMessage:()=>({header:{numRequiredSignatures:0},accountKeys:[]}),
+        sign(){this.signature=new Uint8Array(64).fill(++i+(process.argv[1].includes("close_position")?10:0))},
+        serialize(){return new Uint8Array([1])}});
+      const scene=process.env.TEST_SCENE;
+      module.exports={StrategyType:{Spot:0},create:async()=>({
+        lbPair:{binStep:100,tokenXMint:{toBase58:()=>"token"},
+          tokenYMint:{toBase58:()=>"So11111111111111111111111111111111111111112"}},
+        getActiveBin:async()=>({binId:5}),refetchStates:async()=>{},
+        initializePositionAndAddLiquidityByStrategy:async()=>tx(),
+        async getPositionsByUserAndLbPair(){return {userPositions:scene==="missing"?[]:[await this.getPosition()]};},
+        getPosition:async()=>({publicKey:"p",positionData:{owner:"owner",
+          lowerBinId:0,upperBinId:7,totalXAmount:scene==="no-route"?"100.25":"0.00004",totalYAmount:1000000000}}),
+        removeLiquidity:async()=>[tx()]
+      })};
+    `);
+    writeFileSync(trace,"");
+    const args=["--pool","pool","--sol","0.5","--slices",String(slices),"--bottom","20"];
+    if(script==="reenter") args.push("--reopen","--positions","p");
+    const sends=join(root,"sends");
+    writeFileSync(sends,"");
+    const result=spawnSync(process.execPath,[join(dir,script+".mjs"),...args],{
+      cwd:dir,encoding:"utf8",timeout:15000,env:{PATH:process.env.PATH,LP_OFFLINE:"1",
+        LP_PRACTICE_MODE:"true",TEST_SCENE:scenario,TEST_SENDS:sends,LP_EXEC_TRACE:trace,SOLANA_RPC_URL:"fixture"}
+    });
+    const data=JSON.parse(result.stdout.trim().split("\n").at(-1));
+    return {data,sends:readFileSync(sends,"utf8").length,
+      events:readFileSync(trace,"utf8").trim().split("\n").filter(Boolean).map(JSON.parse)};
+  } finally {rmSync(root,{recursive:true,force:true});}
+}
+test("pre-send rejection needs no review",()=>{
+  const {data,sends,events}=run("reject");
+  assert.equal(data.status,"simulation_failed");
+  assert.equal(data.sent,false);
+  assert.equal(sends,0);assert.equal(events.length,0);
+});
+test("insufficient balance stays unsent",()=>{
+  const {data,sends}=run("poor");
+  assert.equal(data.status,"insufficient_funds");assert.equal(sends,0);
+});
+test("timeout with confirmation never resends, complete ladder marked",()=>{
+  const {data,sends,events}=run("landed","open_ladder",2);
+  assert.equal(data.ok,true);assert.equal(sends,2);
+  assert.deepEqual(events.filter(e=>!e.confirmed).map(e=>e.finalOpen),[false,true]);
+  assert.equal(events[0].lastValidBlockHeight,100);
+});
+test("no holes after rejected second slice",()=>{
+  const {data,sends}=run("part","open_ladder",3);
+  assert.equal(data.status,"partial");assert.equal(sends,1);
+  assert.equal(data.failedSlices.length,2);
+});
+test("unavailable swap route leaves position open",()=>{
+  const {data,sends}=run("no-route","reenter");
+  assert.match(data.error,/Rute swap/);assert.equal(data.sent,false);assert.equal(sends,0);
+});
+test("first close rejected stays unsent",()=>{
+  const {data,sends}=run("reject","reenter");
+  assert.equal(data.status,"simulation_failed");assert.equal(data.sent,false);assert.equal(sends,0);
+});
+test("reentry confirms both close and reopen once",()=>{
+  const {data,sends,events}=run("landed","reenter");
+  assert.equal(data.ok,true);assert.equal(data.landedSlices,1);assert.equal(sends,2);
+  assert.deepEqual(events.filter(e=>e.confirmed).map(e=>e.stage),["close_position","open"]);
+});
+test("SDK decimal estimates floor before close without float precision loss",()=>{
+  assert.equal(rawFloor("1.23456789012345678901e+20"),123456789012345678901n);
+  assert.equal(rawFloor("9.99e-8"),0n);
+  assert.equal(rawFloor("340.75"),340n);
+  assert.throws(()=>rawFloor("NaN"));
+});
+test("missing position never begins reentry",()=>{
+  const {data,sends}=run("missing","reenter");
+  assert.equal(data.sent,false);assert.equal(sends,0);
+});

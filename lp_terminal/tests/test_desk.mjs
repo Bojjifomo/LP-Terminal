@@ -63,3 +63,19 @@ test("chain lock and attention filter distinguish other chains and rule-only hol
   assert.equal(c.matchesPosition(sample,{}),true);
   assert.equal(c.matchesPosition({...sample,id:"q"},{}),false);
 });
+test("Solana pending confirmation is distinguished from manual review",async()=>{
+  const c=setup();
+  c.response={ok:true,items:[{chain:"solana",requiresAttention:true,checking:true}],practice:false,paused:false};
+  await c.syncDesk();
+  assert.match(c.locked(),/dicek otomatis/);
+  assert.doesNotMatch(c.$("#notice").textContent,/perlu rekonsiliasi/);
+  const notices=[];
+  c.toast=msg=>notices.push(msg);
+  c.response.items=[];
+  c.response.solanaRecovery={operationId:"op",status:"confirmed"};
+  await c.syncDesk();
+  await c.syncDesk();
+  assert.equal(c.locked(),"");
+  assert.equal(notices.length,1);
+  assert.match(notices[0],/Jangan buka ulang/);
+});

@@ -128,7 +128,7 @@ async function sellToSolInner(mint, rawAmount, opts) {
   const { connection, signer, owner, maxLossPct = 5, dry } = opts;
   const verify = !dry || opts.verify;
   const tried = [];
-  const pools = await dlmmPools(mint, opts.pool || null);
+  const pools = opts.guardPreview && opts.pool ? [opts.pool] : await dlmmPools(mint, opts.pool || null);
   const raw = BigInt(rawAmount);
   const settled = async (out,sig,amount) => {
     try {
@@ -154,6 +154,10 @@ async function sellToSolInner(mint, rawAmount, opts) {
     const fair = await fairOf(amount);
     const u = fair ? under(Number(q.outAmount), fair) : Number(q.priceImpactPct || 0) * 100;
     if (u > maxLossPct) { const e = new Error(`pays ${u.toFixed(1)}% under the ${fair ? "pool price" : "market (price impact)"} (max ${maxLossPct}%) via ${labels.join("+")}`); e.guard = true; e.labels = labels; throw e; }
+    if (opts.guardPreview) {
+      checkQuote(q.otherAmountThreshold,fair,maxLossPct,started);
+      if (BigInt(q.inAmount)!==amount || q.inputMint!==mint || q.outputMint!==WSOL) throw Error("Unexpected quote");
+    }
     const out = { ok: true, via: "jupiter" + (label ? " " + label : ""), pool: pools[0] || null, sol: Number(q.outAmount) / 1e9, underPct: u, labels };
     if (dry && !verify) return { ...out, dryRun: true };
     const sw = await getJson(`${jupBase()}/swap`, { method: "POST", headers: jupHeaders({ "content-type": "application/json" }),
@@ -179,6 +183,7 @@ async function sellToSolInner(mint, rawAmount, opts) {
     const got = Number(q.outAmount.toString()), u = under(got, fairLamports);
     if (q.consumedInAmount.lt(new BN(String(amount)))) throw new Error("the pool cannot take the whole amount");
     if (u > maxLossPct) throw new Error(`pays ${u.toFixed(1)}% under its own price (max ${maxLossPct}%)`);
+    if (opts.guardPreview) checkQuote(q.minOutAmount.toString(),fairLamports,maxLossPct,started);
     const out = { ok: true, via: "dlmm", pool, sol: got / 1e9, underPct: u };
     if (dry && !verify) return { ...out, dryRun: true };
     const tx = await dlmm.swap({ inToken: new PublicKey(mint), outToken: new PublicKey(WSOL), inAmount: new BN(String(amount)),
