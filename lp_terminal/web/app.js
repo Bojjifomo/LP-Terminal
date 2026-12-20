@@ -814,7 +814,7 @@ async function act(p, url, body, confirmMsg, okText) {
       state.note[target] = { ok: true, html: s.noop ? esc(okText(s)) : s.dryRun
         ? `<span class="warn">🧪 simulasi lolos, tidak ada yang dikirim.</span> ${esc(okText(s))}`
         : `✓ ${esc(okText(s))}${steps ? "<br>" + steps : s.hash ? " " + txLink(s.hash) : ""}` };
-      toast(`✓ ${posName(p)}: ${s.noop ? "tidak ada yang diubah" : s.dryRun ? "simulasi lolos" : okText(s)}`);
+      toast(`✓ ${posName(p)}: ${s.noop ? (s.note || "tidak ada yang diubah") : s.dryRun ? "simulasi lolos" : okText(s)}`);
     } else {
       state.note[p.id] = { ok: false, operationId:s.operationId, html: `✗ ${esc(s.stage || s.step || "")} ${esc(s.error || "gagal")}${s.status==="partial" ? "<br>Cek saldo dan posisi di Attention sebelum melanjutkan." : ""}` };
       toast(`✗ ${posName(p)}: ${s.error || "gagal"}`);
@@ -830,7 +830,7 @@ async function act(p, url, body, confirmMsg, okText) {
 const closePos = p => act(p, "/api/trade/close", { ids: idsOf(p) },
   `Close ${posName(p)} (${p.posCount} NFT)?\nTarik 100% likuiditas + klaim fee, satu transaksi.\nToken yang keluar TIDAK dijual (pakai Close+swap kalau mau).`, s => s.dryRun ? "Close." : "closed");
 const claimPos = p => act(p, "/api/trade/claim", { ids: idsOf(p), feesUsd: p.feesUsd || 0 },
-  `Claim fee ${posName(p)} (${mU(p.feesUsd)})?\nLikuiditas tetap di tempat, cuma fee yang diambil.`, () => "fee diklaim");
+  `Claim fee ${posName(p)} (${mU(p.feesUsd)})?\nLikuiditas tetap di tempat, cuma fee yang diambil.`, s => s.note || "fee diklaim");
 const shapeWord = p => p.posCount > 1 ? `${p.posCount} slice, lebar tiap slice sama seperti sekarang` : `1 range, lebar ${p.widthPct != null ? p.widthPct.toFixed(2) + "%" : "sama"}`;
 function swapCostNote(p) {
   const fees = Number(p.feesUsd || 0), val = Number(p.valueUsd || 0), lpFee = Number(p.lpFeePct || 0.3);

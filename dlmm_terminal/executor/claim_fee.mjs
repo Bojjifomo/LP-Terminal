@@ -12,7 +12,7 @@ import { connectionFor, rpcStats } from "./rpc.mjs";
 
 const require = createRequire(import.meta.url);
 const DLMMmod = require("@meteora-ag/dlmm");
-const { PublicKey, sendAndConfirmTransaction } = require("@solana/web3.js");
+const { PublicKey } = require("@solana/web3.js");
 const DLMM = DLMMmod.default ?? DLMMmod;
 
 function arg(name) {
@@ -47,11 +47,21 @@ const dlmm = await DLMM.create(connection, new PublicKey(pool));
 const position = await dlmm.getPosition(new PublicKey(positionAddr));
 if (!position || !position.publicKey) throw new Error("position not found");
 
+// DLMM 1.9.14 rejects fee-free positions instead of returning an empty
+// transaction list. Check both raw BN amounts, independent of range and USD.
+const data = position.positionData;
+if (String(data.owner)!==String(owner)) throw Error("position not found");
+if (DLMMmod.isPositionNoFee?.(data) ?? (data.feeX?.isZero() && data.feeY?.isZero())) {
+  console.log(JSON.stringify({rpc:rpcStats(),ok:true,noop:true,sent:false,dryRun,
+    position:positionAddr,signatures:[],received:{},note:"Tidak ada fee di slice ini."}));
+  process.exit(0);
+}
 const txOrTxs = await dlmm.claimSwapFee({ owner, position });
 const txs = Array.isArray(txOrTxs) ? txOrTxs : txOrTxs ? [txOrTxs] : [];
 if (!txs.length) {
-  process.stdout.write(JSON.stringify({ rpc: rpcStats(), ok: true, position: positionAddr, signatures: [], note: "no fees to claim" }) + "\n");
-  process.exit(0);
+  console.log(JSON.stringify({rpc:rpcStats(),ok:false,sent:false,retryable:true,stage:"claim",
+    position:positionAddr,error:"Fee terdeteksi tetapi transaksi claim tidak terbentuk. Belum dikirim."}));
+  process.exit(1);
 }
 
 const sigs = [], received = {};
@@ -79,7 +89,7 @@ for (const tx of txs) {
         console.log(JSON.stringify(unsent(e,"claim")));
         process.exit(1);
       }
-      process.stdout.write(JSON.stringify({ rpc: rpcStats(), ok: false, position: positionAddr, signatures: sigs, sent:true, requiresAttention:true, status:e.status || "confirmation_unknown", error:"Check transaction receipts" }) + "\n");
+      process.stdout.write(JSON.stringify({ rpc: rpcStats(), ok: false, position: positionAddr, signatures: [...new Set([...sigs,e.signature].filter(Boolean))], sent:true, requiresAttention:true, status:e.status || "confirmation_unknown", error:"Check transaction receipts" }) + "\n");
       process.exit(1);
     }
   }

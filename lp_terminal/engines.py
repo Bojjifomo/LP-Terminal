@@ -818,8 +818,32 @@ def execute_solana(action: str, body: dict, wallet: str, cfg: dict, on_step=None
             return {"ok": False, "error": "Posisi Solana tidak ditemukan. Refresh portfolio.",
                     "sent": False, "retryable": True, "stage": "prepare"}
         from .core.execution import batch
-        return batch(pos_ids, lambda pid: d_node.run("claim_fee.mjs",
-                     ["--pool", pool, "--position", pid], timeout=300))
+        # Each position has its own fee balance. Process every distinct ID,
+        # including out-of-range positions that may still have accrued fees.
+        pos_ids = list(dict.fromkeys(pos_ids))
+        numbers = {pid: i for i, pid in enumerate(pos_ids, 1)}
+
+        def claim_slice(pid):
+            label = f"Slice {numbers[pid]}/{len(pos_ids)}"
+            if on_step:
+                on_step(f"{label} · cek fee dan siapkan claim…")
+            item = d_node.run("claim_fee.mjs", ["--pool", pool, "--position", pid], timeout=300)
+            if item.get("ok") and not item.get("noop") and not item.get("signatures"):
+                from .core.execution import unknown
+                return unknown("claim")
+            if on_step and item.get("ok"):
+                on_step(f"{label} · " + ("tanpa fee, dilewati" if item.get("noop") else "claim terkonfirmasi"))
+            return item
+
+        result = batch(pos_ids, claim_slice)
+        if result.get("ok"):
+            skipped = sum(r.get("noop") is True for r in result["results"])
+            claimed = len(pos_ids) - skipped
+            result["note"] = (f"Fee diklaim dari {claimed}/{len(pos_ids)} slice."
+                              if claimed else "Belum ada fee yang bisa diklaim. Tidak ada transaksi dikirim.")
+            if claimed and skipped:
+                result["note"] += f" {skipped} slice tanpa fee dilewati."
+        return result
 
     if action == "close":
         pool, pos_ids = _resolve_positions()
