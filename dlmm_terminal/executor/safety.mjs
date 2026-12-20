@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { createRequire } from "node:module";
 import { trackedSend } from "./rpc.mjs";
-import { simulateSigned, readReceipt } from "./recovery.mjs";
+import { simulateSigned, readReceipt, packCloses } from "./recovery.mjs";
 import { trace, beforeFirstSignature } from "../../lp_terminal/executors/trace.mjs";
 
 export function chunks(active, width, isX, limit=69) {
@@ -154,27 +154,26 @@ async function observeSigned(connection,sig,expiry,accepted,probe,relay) {
   finally { clearTimeout(deadline); control.abort(); }
 }
 
-export async function submit(connection, tx, expiry, stage, finalOpen=false, slice=null) {
+export async function submit(connection, tx, expiry, stage, finalOpen=false, slice=null, closed=[]) {
   const raw=tx.serialize();
   const sig=signature(tx.signature || tx.signatures[0]);
   if (!Number.isSafeInteger(expiry.lastValidBlockHeight) ||
       await connection.getBlockHeight("confirmed")>expiry.lastValidBlockHeight) throw Error("Expired before send");
-  if (["open","close_position"].includes(stage) && connection.simulateTransaction) {
+  const positionAction=["open","close_position","claim_fee","flip"].includes(stage);
+  if (positionAction && connection.simulateTransaction) {
     const {VersionedTransaction}=createRequire(import.meta.url)("@solana/web3.js");
-    await simulateSigned(connection,raw,bytes=>VersionedTransaction.deserialize(bytes));
-    if (stage==="open") {
-      const height=await connection.getBlockHeight("confirmed");
-      if (!Number.isSafeInteger(height) || height>=expiry.lastValidBlockHeight)
-        throw Error("Blockhash expired before broadcast");
-    }
+    await simulateSigned(connection,raw,bytes=>VersionedTransaction.deserialize(bytes),closed);
+    const height=await connection.getBlockHeight("confirmed");
+    if (!Number.isSafeInteger(height) || height>=expiry.lastValidBlockHeight)
+      throw Error("Blockhash expired before broadcast");
     beforeFirstSignature();
   }
   const progress=slice ? {slice:slice.number,slices:slice.count,endOfSlice:slice.last} : {};
   trace(sig,stage,false,{lastValidBlockHeight:expiry.lastValidBlockHeight,finalOpen,...progress});
   // As with the original SDK path, leave forwarding to the RPC for the
-  // lifetime of the blockhash. Only open uses this delivery policy.
+  // lifetime of the blockhash for position actions. Swaps are quote-bound.
   const options={skipPreflight:false,preflightCommitment:"confirmed",
-    ...(stage==="open" ? {} : {maxRetries:3})};
+    ...(positionAction ? {} : {maxRetries:3})};
   const forward=()=>trackedSend(()=>connection.sendRawTransaction(raw,options));
   const delivery={result:"no_ack",forwards:0};
   try {
@@ -201,7 +200,7 @@ export async function submit(connection, tx, expiry, stage, finalOpen=false, sli
   }
   // Once transport has started, even an unexpected observer failure is sent.
   // Otherwise the outer slice builder could treat it as a pre-send failure.
-  const retry=stage==="open" && delivery.result!=="mismatch" ? relay : null;
+  const retry=positionAction && delivery.result!=="mismatch" ? relay : null;
   const status=await observeSigned(connection,sig,expiry,delivery.result==="accepted",slice?.probe,retry).catch(()=>null);
   if (status?.err && status.confirmationStatus==="finalized") {
     recordFailure(sig,stage,"reverted",status.err);
@@ -212,7 +211,7 @@ export async function submit(connection, tx, expiry, stage, finalOpen=false, sli
   return sig;
 }
 
-export async function sendOnce(connection,tx,signers,stage,finalOpen=false,slice=null) {
+export async function sendOnce(connection,tx,signers,stage,finalOpen=false,slice=null,closed=[]) {
   const expiry=await connection.getLatestBlockhash("confirmed");
   tx.recentBlockhash=expiry.blockhash;
   tx.lastValidBlockHeight=expiry.lastValidBlockHeight;
@@ -220,18 +219,62 @@ export async function sendOnce(connection,tx,signers,stage,finalOpen=false,slice
   tx.feePayer=keys[0].publicKey;
   beforeFirstSignature();
   tx.sign(...keys);
-  return submit(connection,tx,expiry,stage,finalOpen,slice);
+  return submit(connection,tx,expiry,stage,finalOpen,slice,closed);
 }
 
-export async function proceeds(connection,sig,owner) {
+export async function proceeds(connection,sig,owner,closed=[]) {
   const data=await readReceipt(connection,sig);
   const meta=data?.meta;
-  const account=data?.transaction.message.staticAccountKeys?.[0] ?? data?.transaction.message.accountKeys?.[0];
-  if (!meta || meta.err || String(account)!==String(owner)) throw Object.assign(Error("Receipt unavailable"),{sent:true,signature:sig});
+  const message=data.transaction.message;
+  const keys=(message?.staticAccountKeys ?? message?.accountKeys ?? []).map(k=>String(k.pubkey??k));
+  const unavailable=()=>Object.assign(Error("Receipt unavailable"),{sent:true,signature:sig});
+  if (meta?.err!==null || keys[0]!==String(owner) ||
+      ![meta.preBalances?.[0],meta.postBalances?.[0]].every(Number.isSafeInteger)) throw unavailable();
+  // ClosePositionIfEmpty may succeed without closing. Never roll over an
+  // account still holding rent or liquidity as if it had disappeared.
+  for (const id of closed) {
+    const i=keys.indexOf(String(id));
+    if (i<=0 || !(meta.preBalances[i]>0) || meta.postBalances[i]!==0) throw unavailable();
+  }
   const tokens={};
   for (const [balances,sign] of [[meta.preTokenBalances,-1n],[meta.postTokenBalances,1n]]) {
     for (const b of balances || []) if(b.owner===String(owner))
       tokens[b.mint]=(tokens[b.mint]||0n)+sign*BigInt(b.uiTokenAmount.amount);
   }
-  return {tokens,lamports:BigInt(meta.postBalances[0])-BigInt(meta.preBalances[0])};
+  // An SDK unwrap may also release WSOL that predated this transaction.
+  // Exclude that inventory from the capital used by reentry and flip.
+  const wrapped=tokens.So11111111111111111111111111111111111111112 || 0n;
+  const net=BigInt(meta.postBalances[0])-BigInt(meta.preBalances[0]);
+  return {tokens,lamports:net+(wrapped<0n?wrapped:0n)};
+}
+
+// Null means unsupported BEFORE signing. Any failure after that point must
+// stop the caller, never fall back to closing those positions individually.
+export async function closeTogether(connection,dlmm,signer,positions,checkFresh) {
+  if (positions.length<2 || positions.length>3 ||
+      positions.some(p=>p.positionData.upperBinId-p.positionData.lowerBinId>=70)) return null;
+  const require=createRequire(import.meta.url);
+  const web3=require("@solana/web3.js"), BN=require("bn.js");
+  const owner=signer.publicKey;
+  const ids=positions.map(p=>String(p.publicKey));
+  if (new Set(ids).size!==ids.length || positions.some(p=>String(p.positionData.owner)!==String(owner)))
+    throw Error("Invalid position selection");
+  // At most three independent SDK builds. Complete all of them before
+  // signing so a failed build cannot strand earlier closes.
+  const built=await Promise.all(positions.map(async ({publicKey,positionData:d})=>{
+    return dlmm.removeLiquidity({user:owner,position:publicKey,
+      fromBinId:d.lowerBinId,toBinId:d.upperBinId,bps:new BN(10000),shouldClaimAndClose:true});
+  }));
+  if (built.some(parts=>parts.length!==1)) return null;
+  const tx=packCloses(web3,built.flat(),owner,dlmm.program.programId);
+  if (!tx) return null;
+  await checkFresh();
+  const sig=await sendOnce(connection,tx,[signer],"close_position",false,null,ids);
+  try {
+    const delta=await proceeds(connection,sig,owner,ids);
+    // One receipt covers the group. Never count its proceeds per position.
+    return {ok:true,positions:ids,signatures:[sig],received:delta.tokens,lamports:String(delta.lamports)};
+  } catch {
+    throw Object.assign(Error("Unverified close group"),{sent:true,signature:sig,status:"partial"});
+  }
 }

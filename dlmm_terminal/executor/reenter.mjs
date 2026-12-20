@@ -10,7 +10,7 @@
 // Without --reopen it is "close and swap to SOL". One JSON line on stdout. Needs the trading key (not --dry-run).
 import { unsent, reopenBudget, rawFloor } from "./recovery.mjs";
 import { planLadder } from "./ladder.mjs";
-import { childResult, checkPrice } from "./safety.mjs";
+import { childResult, checkPrice, closeTogether } from "./safety.mjs";
 import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -111,9 +111,21 @@ if (reopen) {
   await dlmm.refetchStates();
   checkPrice(active.binId,(await dlmm.getActiveBin()).binId,lb.binStep,3);
 }
-phase="close";
 const closed = [];
-for (const p of positions) {
+let group;
+try {
+  group=await closeTogether(connection,dlmm,signer,positions.map(id=>owned.get(id)),async()=>{
+    if (reopen) checkPrice(active.binId,(await dlmm.getActiveBin()).binId,lb.binStep,3);
+  });
+} catch(e) {
+  if (!e.sent) fail(e);
+  phase="close";
+  fail("Close grup belum terverifikasi. Jangan kirim ulang.",{
+    status:e.status || "confirmation_unknown",signatures:[e.signature].filter(Boolean)});
+}
+phase="close";
+if (group) closed.push(group);
+else for (const p of positions) {
   const r = child("close_position.mjs", ["--pool", pool, "--position", p]);
   closed.push({position:p,...r});
   if (!r?.ok) {
@@ -121,7 +133,8 @@ for (const p of positions) {
       out(r);
       process.exit(1);
     }
-    fail("Close belum lengkap. Periksa saldo.",{closed});
+    fail("Close belum lengkap. Periksa saldo.",{closed,
+      leftover:{confirmed:closed.filter(c=>c.ok).map(c=>c.position),unverified:positions.slice(closed.length-1)}});
   }
 }
 phase="swap";

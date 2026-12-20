@@ -91,6 +91,17 @@ class Safety(unittest.TestCase):
         self.assertEqual((r["completedStages"],fn.call_count),(["a"],2))
         self.assertTrue(r["requiresAttention"])
 
+    def test_partial_reentry_evicts_only_affected_portfolio_and_keeps_hold(self):
+        self.action.return_value=dict(ok=False,status="partial",sent=True,requiresAttention=True,
+                                      leftover={"unverified":["p"]})
+        with patch.object(web,"_PF_CACHE",{"solana:w":{}, "bnb:w":{}}), \
+             patch.object(web.preflight,"gate",return_value=None), patch.object(web.notify,"critical"):
+            result=web.run_trade_action("solana","reenter",{"id":"a","pool":"mock"})
+            self.assertEqual(result["status"],"partial")
+            self.assertEqual(web._PF_CACHE,{"bnb:w":{}})
+            self.assertTrue(web.run_trade_action("solana","reenter",{"id":"a","pool":"mock"})["locked"])
+            self.action.assert_called_once()
+
     def test_claim(self):
         self.action.side_effect=[dict(ok=True,received={"tok":"7"}),dict(ok=False)]
         r=web.run_trade_action("bnb","claim",dict(_convert=True,token="tok"))

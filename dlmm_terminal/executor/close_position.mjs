@@ -98,7 +98,7 @@ for (const [i, tx] of txs.entries()) {
       const sig = await sendOnce(connection, tx, [signer], "close_position");
       console.log(`  tx ${i + 1}: ${sig}`);
       sigs.push(sig);
-      const delta = await proceeds(connection, sig, owner);
+      const delta = await proceeds(connection, sig, owner, i===txs.length-1?[positionAddr]:[]);
       net += delta.lamports;
       for (const [mint, amount] of Object.entries(delta.tokens))
         received[mint] = String(BigInt(received[mint] || 0) + amount);
@@ -107,7 +107,7 @@ for (const [i, tx] of txs.entries()) {
         console.log(JSON.stringify(unsent(e,"close")));
         process.exit(1);
       }
-      process.stdout.write(JSON.stringify({ rpc: rpcStats(), ok: false, position: positionAddr, signatures: sigs, sent:true, requiresAttention:true, status:e.status || "confirmation_unknown", error:"Check transaction receipts" }) + "\n");
+      process.stdout.write(JSON.stringify({ rpc: rpcStats(), ok: false, position: positionAddr, signatures: [...new Set([...sigs,e.signature].filter(Boolean))], sent:true, requiresAttention:true, status:e.status || "confirmation_unknown", error:"Check transaction receipts" }) + "\n");
       process.exit(1);
     }
   }
