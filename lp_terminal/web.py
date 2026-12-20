@@ -447,6 +447,12 @@ def run_trade_action(chain_id: str, action: str, params: dict, *, decision=None)
         # An unreadable trace or failed final write cannot prove non-submission.
         result = execution.unknown(action)
     if result.get("requiresAttention") or result.get("status") in ("partial", "confirmation_unknown"):
+        # A partial close can invalidate the portfolio even when the action
+        # returned an error. Keep the execution interlock intact.
+        with _CACHE_LOCK:
+            for key in list(_PF_CACHE):
+                if key.startswith(chain_id + ":"):
+                    del _PF_CACHE[key]
         notify.critical(chain_id, result.get("id") or params.get("id"), result)
     return result
 

@@ -52,8 +52,8 @@ test("failed or truncated child",()=>{
 });
 test("confirmed raw delta excludes previous wallet balance",async()=>{
   const row=n=>({mint:"T",owner:"A",uiTokenAmount:{amount:String(n)}});
-  const rpc={getTransaction:async()=>({transaction:{message:{accountKeys:["A"]}},meta:{
-    preBalances:[100],postBalances:[110],preTokenBalances:[row(500)],postTokenBalances:[row(507)]}})};
+  const rpc={getTransaction:async()=>({transaction:{signatures:["fake"],message:{accountKeys:["A"]}},meta:{
+    err:null,preBalances:[100],postBalances:[110],preTokenBalances:[row(500)],postTokenBalances:[row(507)]}})};
   assert.equal((await proceeds(rpc,"fake","A")).tokens.T,7n);
 });
 test("HTTP 429 retry is bounded and preserves payload", async()=>{
@@ -215,4 +215,46 @@ test("later preflight refusal is not proof that an earlier packet failed",async(
   await sendOnce(rpc,tx,[{}],"open");
   assert.equal(tx.count,1);
   assert.equal(rpc.sent,2);
+});
+
+for(const stage of ["close_position","claim_fee","flip"]) test(stage+" retains RPC forwarding after a lost reply",async()=>{
+  const {tx,rpc}=mock();
+  let options;
+  rpc.sendRawTransaction=async(_,o)=>{options=o;throw Error("timeout")};
+  rpc.getSignatureStatuses=async()=>({value:[options.maxRetries==null?{confirmationStatus:"confirmed",err:null}:null]});
+  assert.ok(await sendOnce(rpc,tx,[{}],stage));
+  assert.equal(tx.count,1);
+  assert.equal(options.skipPreflight,false);
+});
+
+test("a close receipt cannot credit another transaction from the same signer",async()=>{
+  const {readReceipt}=await import("./recovery.mjs");
+  const wrong={transaction:{signatures:["different"]},meta:{err:null}};
+  await assert.rejects(readReceipt({getTransaction:async()=>wrong},"expected",async()=>{}),{sent:true});
+});
+
+test("parsed receipt fallback verifies owner, closed accounts and excludes existing WSOL",async()=>{
+  const row={mint:"So11111111111111111111111111111111111111112",owner:"owner",uiTokenAmount:{amount:"700"}};
+  const rpc={getTransaction:async()=>null,getParsedTransaction:async sig=>({
+    transaction:{signatures:[sig],message:{accountKeys:[{pubkey:"owner"},{pubkey:"p"}]}},
+    meta:{err:null,preBalances:[10,100],postBalances:[1010,0],preTokenBalances:[row],postTokenBalances:[]}
+  })};
+  const delta=await proceeds(rpc,"same","owner",["p"]);
+  assert.equal(delta.lamports,300n);
+});
+
+test("unsupported groups and oversized transactions are never truncated",async()=>{
+  const {packCloses}=await import("./recovery.mjs");
+  const id=s=>({equals:x=>x===s,toString:()=>s});
+  const key={pubkey:id("owner")};
+  const list=[{programId:id("compute"),data:[2,0,0,4,0]},
+    {programId:id("program"),data:[1],keys:[]},
+    {programId:id("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"),data:[9],keys:[key,key,key]}];
+  const sdk={PublicKey:{default:{toBase58:()=>""}},
+    ComputeBudgetProgram:{programId:"compute",setComputeUnitLimit:()=>({})},
+    Transaction:class {add(...instructions){this.instructions=instructions} serialize(){return new Uint8Array(1233)}}};
+  const tx={instructions:list};
+  assert.equal(packCloses(sdk,[tx,tx],"owner","program"),null);
+  const unknown={instructions:[...list,{programId:id("extra")}]};
+  assert.equal(packCloses(sdk,[tx,unknown],"owner","program"),null);
 });

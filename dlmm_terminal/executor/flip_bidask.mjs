@@ -5,7 +5,7 @@
 // - --to bid: close old position(s), open single-sided SOL-only Meteora StrategyType.BidAsk directly
 //   BELOW activeBinId with the exact same bin span as before.
 import { rawFloor, unsent } from "./recovery.mjs";
-import { sendOnce, chunks as rangeChunks, checkPrice, childResult } from "./safety.mjs";
+import { sendOnce, chunks as rangeChunks, checkPrice, childResult, closeTogether } from "./safety.mjs";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -109,7 +109,17 @@ if (dry) {
 checkPrice(active.binId,active.binId,lb.lbPair.binStep,slippagePct);
 if ((to==="ask"?expectedTok:expectedSol) < BigInt(previewChunks.length)) fail("Insufficient proceeds for chunks");
 const closed = [];
-for (let i = 0; i < positions.length; i++) {
+let group;
+try {
+  group=await closeTogether(connection,lb,signer,positions.map(id=>byKey.get(id)),async()=>{
+    checkPrice(active.binId,(await lb.getActiveBin()).binId,lb.lbPair.binStep,slippagePct);
+  });
+} catch(e) {
+  closing=!!e.sent;
+  fail(e,{stage:"close",status:e.status || "confirmation_unknown",signatures:[e.signature].filter(Boolean)});
+}
+if (group) { closing=true; closed.push(group); }
+else for (let i = 0; i < positions.length; i++) {
   const p = positions[i];
   step("close", `Menutup posisi ${i + 1}/${positions.length} (${p.slice(0, 6)}…)…`);
   closing=true;
