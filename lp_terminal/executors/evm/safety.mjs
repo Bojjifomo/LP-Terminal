@@ -1,3 +1,4 @@
+import { statSync } from "node:fs";
 import { trace, beforeFirstSignature } from "../trace.mjs";
 
 export function limit(pct, cap=5) {
@@ -58,14 +59,72 @@ export async function broadcast(wallet,request,hashOf,stage) {
     if (tx.hash!==hash) throw Error("Hash mismatch");
     return tx;
   } catch {
+    // A relay can accept the signed bytes and lose its reply. Recover the
+    // original response by hash only. Never populate a second nonce here.
+    try {
+      const found=await wallet.provider.getTransaction(hash);
+      if (found?.hash===hash && typeof found.wait==="function") return found;
+    } catch {}
     throw Object.assign(Error("Submission unknown"),{sent:true,hash,requiresAttention:true});
   }
 }
 export async function receipt(tx,stage="transaction") {
   let r;
   try { r=await tx.wait(1,180000); } catch (e) { r=e.receipt; }
+  if (!r) {
+    try { r=await tx.provider.getTransactionReceipt(tx.hash); } catch {}
+  }
+  if (r?.hash===tx.hash && r?.status===0) trace(tx.hash,stage,false,{outcome:"reverted"});
   if (!r || r.hash!==tx.hash || r.status!==1)
     throw Object.assign(Error(r?.status===0?"Reverted":"Confirmation unknown"),{sent:true,hash:tx.hash,requiresAttention:true});
   trace(tx.hash,stage,true);
   return r;
+}
+
+// Only the unified runner owns a fresh trace. A standalone CLI or an unreadable
+// trace cannot prove absence of an earlier approval, withdrawal or swap.
+export function executionFailure(err, extra={}) {
+  const info={...extra,ok:false};
+  let empty=false;
+  try { empty=statSync(process.env.LP_EXEC_TRACE).size===0; } catch {}
+  if (!empty || err?.sent || err?.hash || info.sent || info.requiresAttention ||
+      info.leftover || info.steps?.some(s=>s.hash)) {
+    return {...info,error:"Periksa hasil transaksi.",sent:true,requiresAttention:true,
+      ...(err?.hash ? {hash:err.hash} : {})};
+  }
+  const text=String(err?.shortMessage || err?.message || "");
+  let error="Gagal menyiapkan transaksi. Cek pool dan parameter.";
+  if (/insufficient|saldo|funds/i.test(text)) error="Saldo deposit atau gas tidak cukup.";
+  else if (/429|too many requests/i.test(text)) error="RPC 429. Tunggu sebelum mencoba lagi.";
+  else if (/timeout|socket|fetch|network/i.test(text)) error="RPC tidak merespons.";
+  else if (/slippage|price moved|route|quote/i.test(text)) error="Harga atau rute di luar batas. Refresh quote.";
+  else if (/revert|estimateGas/i.test(text)) error="Simulasi ditolak. Cek range dan allowance.";
+  return {...info,error:error+" Belum dikirim.",stage:info.step || "prepare",
+    sent:false,retryable:true,requiresAttention:false};
+}
+
+// Divide the approved quote once in integer units. Rounding each slice on
+// its own can make the final mint exceed allowance by one unit.
+export function ladderUnits(total,count) {
+  if (!Number.isInteger(count) || count<1 || count>12) throw Error("Invalid slice count");
+  const weight=BigInt(count*(count+1)/2);
+  if (total<weight) throw Error("Dust ladder");
+  let used=0n;
+  return Array.from({length:count},(_,i)=>{
+    const units=i===count-1 ? total-used : total*BigInt(i+1)/weight;
+    used+=units;
+    return units;
+  });
+}
+
+// A cached ERC-20 balance may include only the first of several receipts.
+// Wait for the complete delta without consuming unrelated inventory.
+export async function waitForDelta(read,before,expected,wait=ms=>new Promise(r=>setTimeout(r,ms))) {
+  if (expected<=0n) throw Error("Missing proceeds");
+  for (const delay of [0,350,700,1400,2800,3600]) {
+    if (delay) await wait(delay);
+    const after=await read();
+    if (after-before>=expected) return attributable(before,after,expected);
+  }
+  throw Error("Unverified proceeds");
 }

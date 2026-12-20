@@ -14,7 +14,7 @@
 //   close  multicall(decreaseLiquidity + collect + burn) per NFT
 //   claim  multicall(collect)
 //   swap   ElysiumSwap: SwapRouter.exactInputSingle. Official v3: Universal Router V3_SWAP_EXACT_IN
-import { minimum, floorAmount, broadcast, receipt } from "../../lp_terminal/executors/evm/safety.mjs";
+import { minimum, floorAmount, broadcast, receipt, executionFailure } from "../../lp_terminal/executors/evm/safety.mjs";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const { ethers } = require("ethers");
@@ -113,7 +113,7 @@ export const done = obj => { process.stdout.write(JSON.stringify({ ...obj, rpc: 
 export const progress = (msg, extra = {}) => {
   try { process.stderr.write("@@P " + JSON.stringify({ msg, ...extra }, (k, v) => typeof v === "bigint" ? v.toString() : v) + "\n"); } catch { /* panel only */ }
 };
-export const fail = (e, extra) => done({ ok:false, error:e?.sent ? "Reconcile transaction" : String(e?.message || "Execution failed").replace(/https?:\/\/\S+/g,"[endpoint]").slice(0,200), ...extra, ...(e?.sent ? {sent:true,hash:e.hash,requiresAttention:true}: {}) });
+export const fail = (e, extra) => done(executionFailure(e, extra));
 
 function counted(url) {
   const host = url.includes("alchemy") ? "alchemy" : new URL(url).hostname;

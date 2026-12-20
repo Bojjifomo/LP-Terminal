@@ -547,6 +547,10 @@ def _run_once(store: Store, rows: list[dict], partial: bool, now: float, execute
             res = {"ok": False, "error": "Executor interrupted", "status": "confirmation_unknown"}
         if res.get("requiresAttention") or res.get("status") in ("partial", "confirmation_unknown"):
             res = {**res, "ok": False, "sent": True, "notReady": False}
+        if res.get("locked") and res.get("sent") is False and not res.get("requiresAttention"):
+            store.patch(gid, {"status": "armed", "msg": "Wallet sibuk, tunggu cek berikutnya"})
+            done.append({"id": gid, "ok": False, "action": d["action"], "locked": True})
+            continue
         if res.get("notReady") and not res.get("sent"):                             # on chain it is not crossed yet: wait, count nothing
             store.patch(gid, {"status": "armed", "msg": res.get("error") or "belum ketembus on-chain, nunggu", "outSince": None})
             continue
@@ -560,7 +564,9 @@ def _run_once(store: Store, rows: list[dict], partial: bool, now: float, execute
         if not ok:
             err = f"{res.get('stage') or res.get('step') or ''} {res.get('error') or 'gagal'}".strip()[:240]
             fails = int(rule.get("fails") or 0) + 1
-            if res.get("sent") or res.get("retryable") is not True or res.get("sent") is not False:
+            if res.get("status") == "reverted" and res.get("requiresAttention") is False:
+                patch = {"status": "failed", "msg": "Revert di chain. Auto berhenti agar gas tidak terpakai lagi."}
+            elif res.get("sent") or res.get("retryable") is not True or res.get("sent") is not False:
                 patch = {"status": "attention", "msg": f"berhenti di tengah: {err}. Token mungkin ada di wallet. Tidak diulang otomatis."}
             elif fails >= MAX_FAILS:
                 patch = {"status": "failed", "msg": f"gagal {fails}×: {err}"}

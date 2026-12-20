@@ -6,6 +6,7 @@
 //   tradeConnection()  build, simulate, send, confirm: the keyed RPC (public if none is set).
 //   rpcStats()         {calls, byHost: {host: n}, byMethod: {method: n}} for the JSON output;
 //                      Python logs it to data/rpc_usage.jsonl (`python -m dlmm_terminal rpc`).
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
@@ -80,7 +81,21 @@ const label = url => {
   } catch { return "?"; }
 };
 
-function countingFetch(url) {
+// web3.js turns a JSON-RPC preflight failure into a generic SendTransactionError.
+// Keep only a matched, first-attempt refusal. A refusal after a network retry
+// cannot establish that the earlier request did not land.
+const submission = new AsyncLocalStorage();
+export async function trackedSend(send) {
+  const evidence={attempts:0};
+  try { return await submission.run(evidence,send); }
+  catch (error) {
+    if (evidence.attempts===1 && evidence.rejection)
+      throw Object.assign(Error("Preflight rejected"),{rejection:evidence.rejection});
+    throw error;
+  }
+}
+
+export function countingFetch(url, fetchImpl=fetch) {
   const host = label(url);
   return (input, init) => {
     let methods = [];
@@ -93,7 +108,26 @@ function countingFetch(url) {
       stats.byHost[host] = (stats.byHost[host] || 0) + 1;
       stats.byMethod[m] = (stats.byMethod[m] || 0) + 1;
     }
-    return resilientFetch(input, init);
+    const context=submission.getStore();
+    if (!context || methods.length!==1 || methods[0]!=="sendTransaction")
+      return resilientFetch(input,init,{fetchImpl});
+    const request=JSON.parse(init.body);
+    return resilientFetch(input,init,{fetchImpl:async (target,options)=>{
+      context.attempts++;
+      const response=await fetchImpl(target,options);
+      if (context.attempts===1 && response.ok) {
+        try {
+          const reply=await response.clone().json();
+          const err=reply.error?.data?.err;
+          const refused=Array.isArray(err?.InstructionError) ||
+            ["BlockhashNotFound","InsufficientFundsForFee","AccountNotFound"].includes(err);
+          if (request.id!=null && reply.jsonrpc==="2.0" && reply.id===request.id &&
+              !("result" in reply) && reply.error?.code===-32002 && refused)
+            context.rejection=err;
+        } catch {} // Malformed replies remain ambiguous.
+      }
+      return response;
+    }});
   };
 }
 

@@ -64,3 +64,61 @@ test("HTTP 429 retry is bounded and preserves payload", async()=>{
   assert.equal(calls,3);
   assert.equal(r.status,429);
 });
+
+test("3% pool cost leaves a smaller slippage budget, never a lower floor",async()=>{
+  const {quoteFloor,remainingBps}=await import("./safety.mjs");
+  const floor=quoteFloor(10000,5);
+  assert.equal(floor,9500n);
+  const bps=remainingBps(9700n,floor);
+  assert.equal(bps,206);
+  checkQuote(9700n*(10000n-BigInt(bps))/10000n,10000,5,Date.now());
+  assert.equal(remainingBps(11000n,floor),300);
+  assert.throws(()=>remainingBps(9499n,floor));
+});
+test("matched RPC simulation rejection is different from a refusal after GOAWAY",async()=>{
+  const {countingFetch,trackedSend}=await import("./rpc.mjs");
+  for(const scenario of ["first","retry","wrong-id","malformed","duplicate"]) {
+    let tries=0;
+    const request=countingFetch("mock",async()=>{
+      if (++tries===1 && scenario==="retry") throw Error("GOAWAY");
+      return Response.json({id:scenario==="wrong-id"?2:1,jsonrpc:"2.0",
+        error:{code:-32002,data:scenario==="malformed"?{}:{err:scenario==="duplicate"?"AlreadyProcessed":"BlockhashNotFound"}}});
+    });
+    const attempt=trackedSend(async()=>{
+      await request("mock",{body:JSON.stringify({id:1,method:"sendTransaction"})});
+      throw Error("SDK exception");
+    });
+    await assert.rejects(attempt,e=>scenario==="first"?e.rejection==="BlockhashNotFound":!e.rejection);
+  }
+});
+test("HTTP receipt confirms after status endpoint failure",async()=>{
+  const {rpc,tx}=mock("timeout");
+  rpc.getSignatureStatuses=async()=>{throw Error("429")};
+  rpc.getTransaction=async sig=>({transaction:{signatures:[sig]},meta:{err:null}});
+  assert.ok(await sendOnce(rpc,tx,[{}],"swap"));
+  assert.equal(rpc.sent,1);
+});
+test("HTTP-only confirmation does not require websocket subscriptions",async()=>{
+  const {rpc,tx}=mock("",{confirmationStatus:"confirmed",err:null});
+  const fs=await import("node:fs");
+  const root=fs.mkdtempSync((await import("node:os")).tmpdir()+"/sol-http-");
+  const original=process.env.LP_EXEC_TRACE;
+  try {
+    const file=process.env.LP_EXEC_TRACE=root+"/events";
+    fs.writeFileSync(file,"");
+    rpc.sendRawTransaction=async(_,options)=>{
+      rpc.sent++;
+      assert.equal(options.preflightCommitment,"confirmed");
+      return JSON.parse(fs.readFileSync(file,"utf8")).hash;
+    };
+    const sig=await sendOnce(rpc,tx,[{}],"open",true);
+    const events=fs.readFileSync(file,"utf8").trim().split("\n").map(x=>JSON.parse(x));
+    assert.equal(events[1].hash,sig);
+    assert.equal(events[1].confirmed,true);
+    assert.equal(rpc.sent,1);
+  } finally {
+    fs.rmSync(root,{recursive:true});
+    if(original===undefined) delete process.env.LP_EXEC_TRACE;
+    else process.env.LP_EXEC_TRACE=original;
+  }
+});

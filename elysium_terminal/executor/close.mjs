@@ -12,6 +12,7 @@ export async function closePositions({ pool, ids, claim = false, dry = false, ow
   const who = (dry ? owner : signer.address).toLowerCase();
   const pr = signer ? signer.provider : tradeProvider();
   const desc = await describePool(pr, pool);
+  if (!ids.length || new Set(ids.map(String)).size!==ids.length) throw Error("Invalid position list");
   const ps = [];
   for (const id of ids) {
     const p = await positionInfo(pr, id, desc.dex, desc.manager);
@@ -21,12 +22,16 @@ export async function closePositions({ pool, ids, claim = false, dry = false, ow
         (p.poolId && p.poolId.toLowerCase()!==desc.pool.toLowerCase())) throw Error("Position pool mismatch");
     p.key.tickSpacing = p.key.tickSpacing || desc.key.tickSpacing;
     p.key.hooks = p.key.hooks || desc.key.hooks;
-    if (!claim && !dry && p.liquidity>0n) {
-      const spot=await slot0(pr,desc.dex==="v4"?desc.pool:desc.key.pool,desc.dex);
-      p.referenceTick=spot.tick;
-      Object.assign(p,withdrawal(p,spot.sqrtPriceX96));
-    }
     ps.push(p);
+  }
+  // All NFTs have been checked against one pool. Use a single fresh slot
+  // for withdrawal bounds and the later re-entry price comparison.
+  if (!claim && !dry) {
+    const spot=await slot0(pr,desc.dex==="v4"?desc.pool:desc.key.pool,desc.dex);
+    for (const p of ps) {
+      p.referenceTick=spot.tick;
+      if (p.liquidity>0n) Object.assign(p,withdrawal(p,spot.sqrtPriceX96));
+    }
   }
   const cur = [...new Set(ps.flatMap(p => [p.key.currency0, p.key.currency1]))];
   const nativeBefore = cur.includes(ZERO) ? await balanceOf(pr, ZERO, who) : 0n;

@@ -2,25 +2,32 @@
 //   node close.mjs --ids 123,124 [--claim] [--dry-run --owner 0x..]
 import { withdrawal } from "../../lp_terminal/executors/evm/safety.mjs";
 import { pathToFileURL } from "node:url";
-import { slot0, args, done, fail, pickTradeProvider, loadSigner, positionInfo, closeCalldata, sendTx, deadline,
+import { quoteSide, slot0, args, done, fail, pickTradeProvider, loadSigner, positionInfo, closeCalldata, sendTx, deadline,
   receivedFromLogs, ethDeltaAt, POSITION_MANAGER, ZERO } from "./lib.mjs";
 
-export async function closePositions({ ids, claim = false, dry = false, owner, signer = null }) {
+export async function closePositions({ ids, claim = false, dry = false, owner, signer = null, expectedPool, reentry = false }) {
   if (!dry && !signer) signer = loadSigner((await pickTradeProvider()));
   if (!dry && !signer) throw new Error("no RH_PRIVATE_KEY in .env");
   const who = (dry ? owner : signer.address).toLowerCase();
   const pr = signer ? signer.provider : (await pickTradeProvider());
+  if (!ids.length || new Set(ids.map(String)).size!==ids.length) throw Error("Invalid position list");
   const ps = [];
   for (const id of ids) {
     const p = await positionInfo(pr, id);
+    if (expectedPool && p.poolId.toLowerCase()!==expectedPool.toLowerCase()) throw Error("Position pool mismatch");
+    if (reentry && quoteSide(p.key)===null) throw Error("Unsupported quote");
     if (p.owner !== who) throw new Error(`position ${id} belongs to ${p.owner}, not ${who}`);
-    if (!claim && !dry && p.liquidity>0n) {
-      const spot=await slot0(pr,p.poolId);
-      p.referenceTick=spot.tick;
-      Object.assign(p,withdrawal(p,spot.sqrtPriceX96));
-    }
     if (ps.length && p.poolId!==ps[0].poolId) throw Error("Mixed pools");
     ps.push(p);
+  }
+  // All NFTs have been checked against one pool. Use a single fresh slot
+  // for withdrawal bounds and the later re-entry price comparison.
+  if (!claim && !dry) {
+    const spot=await slot0(pr,ps[0].poolId);
+    for (const p of ps) {
+      p.referenceTick=spot.tick;
+      if (p.liquidity>0n) Object.assign(p,withdrawal(p,spot.sqrtPriceX96));
+    }
   }
   const cur = [...new Set(ps.flatMap(p => [p.key.currency0, p.key.currency1]))];
   const data = closeCalldata(ps, who, deadline(), claim);

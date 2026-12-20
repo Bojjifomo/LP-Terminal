@@ -742,18 +742,24 @@ function openZap(r, size) {
     const over = [...cur.gateFails, ...(cur.over ? ["di atas cap loss budget"] : [])];
     if (over.length && !confirm(`Entry check bilang jangan:\n${over.join("\n")}\n\nTetap buka? (dicatat sebagai override)`)) return;
     const szLabel = isSolZap ? `${cur.rawSz} SOL (${fmtUsd(cur.sz)})` : fmtUsd(cur.sz);
-    const btn = $("#zOpen");
+    const btn = $("#zOpen"), message = $("#zMsg");
+    delete message.dataset.operation;
     btn.disabled = true;
     try {
-      $("#zMsg").textContent = practice() ? "Simulasi di chain…" : "Approve (kalau perlu) + simulasi + kirim… (±10–60 detik)";
+      message.textContent = practice() ? "Simulasi di chain…" : "Approve (kalau perlu) + simulasi + kirim… (±10–60 detik)";
       const openBody = { pool: r.pool, symbol: r.symbol, usd: cur.sz, slices: cur.slices, top: cur.top, bottom: cur.bottom, override: over.length > 0, counterThesis: ct, volTriageNote: vt, regime: reg };
       if (isSolZap) openBody.sol = cur.rawSz;
       const s = await trade.call("/api/trade/open", openBody);
-      $("#zMsg").innerHTML = s.ok ? `${stepsHtml(s)}<br>${s.dryRun ? "✓ Simulasi lolos." : `✓ Ladder kebuka${(s.positions || []).length ? ": posisi #" + s.positions.join(", #") : ""}.`}${practiceNote(s)}`
+      if (isSolZap && s.status==="confirmation_unknown" && s.operationId) {
+        message.dataset.operation=s.operationId;
+        message.textContent="Menunggu konfirmasi Solana. Jangan kirim ulang.";
+        return;
+      }
+      message.innerHTML = s.ok ? `${stepsHtml(s)}<br>${s.dryRun ? "✓ Simulasi lolos." : `✓ Ladder kebuka${(s.positions || []).length ? ": posisi #" + s.positions.join(", #") : ""}.`}${practiceNote(s)}`
         : `<span class="neg">✗ ${esc(s.error || "gagal")}</span>`;
       if (s.ok && !s.dryRun) setTimeout(() => loadPortfolio(true), 4000);
-    } catch (e) { $("#zMsg").innerHTML = `<span class="neg">✗ ${esc(e.message || e)}</span>`; }
-    finally { btn.disabled = !trade.ready(); }
+    } catch (e) { message.innerHTML = `<span class="neg">✗ ${esc(e.message || e)}</span>`; }
+    finally { btn.disabled = !!message.dataset.operation || !trade.ready(); }
   };
 }
 
@@ -790,7 +796,7 @@ async function act(p, url, body, confirmMsg, okText) {
         : `✓ ${esc(okText(s))}${steps ? "<br>" + steps : s.hash ? " " + txLink(s.hash) : ""}` };
       toast(`✓ ${posName(p)}: ${s.noop ? "tidak ada yang diubah" : s.dryRun ? "simulasi lolos" : okText(s)}`);
     } else {
-      state.note[p.id] = { ok: false, html: `✗ ${esc(s.stage || s.step || "")} ${esc(s.error || "gagal")}${s.sent ? "<br>Sebagian transaksi sudah terkirim: cek wallet, sisa token bisa dijual lewat Cleanup." : ""}` };
+      state.note[p.id] = { ok: false, operationId:s.operationId, html: `✗ ${esc(s.stage || s.step || "")} ${esc(s.error || "gagal")}${s.status==="partial" ? "<br>Cek saldo dan posisi di Attention sebelum melanjutkan." : ""}` };
       toast(`✗ ${posName(p)}: ${s.error || "gagal"}`);
     }
   } catch (e) {
@@ -815,10 +821,11 @@ function swapCostNote(p) {
   const warn = fees < estUsd ? `\n⚠ PERINGATAN: fee terkumpul (${fmtUsd(fees)}) masih LEBIH KECIL dari estimasi biaya swap (~${fmtUsd(estUsd)})!` : "";
   return `\n📊 Fee terkumpul: ${fmtUsd(fees)} · Umur: ${age(p.heldHours)} · Est. biaya swap: ~${fmtUsd(estUsd)} (~${estPct.toFixed(1)}%)${warn}`;
 }
-const swapPos = p => act(p, "/api/trade/closeswap", {},
+const positionRefs = p => ["solana","rh"].includes(chainId()) ? {ids:idsOf(p)} : {};
+const swapPos = p => act(p, "/api/trade/closeswap", positionRefs(p),
   `CLOSE + SWAP ${posName(p)}\nClose, lalu jual token yang keluar ke ${p.quoteSymbol} (batal kalau > max loss di bawah harga pool).${swapCostNote(p)}\n\nLanjut?`,
   s => s.dryRun ? "Close lolos; jual token baru jalan kalau live." : "closed + swapped");
-const reenterPos = p => act(p, "/api/trade/reenter", chainId()==="solana" ? {ids:idsOf(p)} : {},
+const reenterPos = p => act(p, "/api/trade/reenter", positionRefs(p),
   `RE-ENTRY ${posName(p)}\n1) Close (fee ikut)\n2) Jual token yang keluar ke ${p.quoteSymbol} (batal kalau > max loss di bawah harga pool)\n3) Buka lagi dengan bentuk yang sama: ${shapeWord(p)}, ${p.quoteSymbol} saja, tepat di bawah harga sekarang${swapCostNote(p)}\n\nTidak ada token yang dibeli. Lanjut?`,
   s => s.noop ? "Range sudah tepat di bawah harga dengan bentuk yang sama: tidak ada yang diubah." : s.dryRun ? `Close lolos; range baru ${shapeWord(p)}, ${p.quoteSymbol} saja, baru jalan kalau live.` : "re-entry selesai, range sama di harga sekarang");
 const tokLbl = t => (t && (t.symbol || String(t.token || t.mint || "?").slice(0, 8))) || "?";
@@ -878,7 +885,7 @@ const flipPos = p => {
   const descAsk = isSol
     ? `3) Dibuka lagi full ${p.symbol} yang sudah ke-convert di ATAS harga sekarang pakai Meteora BidAsk${rngInfo}`
     : `3) Dibuka lagi full ${p.symbol} di ATAS harga sekarang (${shapeWord(p)}, bobot terbalik Bid-Ask: makin naik makin gede 1:2:...:n)`;
-  return act(p, "/api/trade/flip", { to, depositUsd: p.depositUsd },
+  return act(p, "/api/trade/flip", { to, depositUsd: p.depositUsd, ...positionRefs(p) },
     to === "ask"
       ? `FLIP → BIDASK (ASK) ${posName(p)}\n1) Close posisi lama (fee ikut di-claim)\n2) ${p.symbol} yang sudah ke-convert TIDAK dijual\n${descAsk}\n\nTokennya kejual jadi ${p.quoteSymbol} bertahap saat harga balik naik. Lanjut?`
       : `FLIP → BIDASK (BID) ${posName(p)}\n1) Close posisi lama (fee ikut di-claim)\n2) ${p.quoteSymbol} yang keluar dibuka lagi di BAWAH harga sekarang (${isSol ? `Meteora BidAsk${rngInfo}` : "mirrored Bid-Ask 1:2:...:n, makin turun makin gede"})\n\nLanjut?`,
@@ -1364,10 +1371,30 @@ async function syncDesk() {
     const recovered=r.solanaRecovery;
     if(chainId()==="solana" && recovered && recovered.operationId!==desk.recovered){
       desk.recovered=recovered.operationId;
+      for (const [id,note] of Object.entries(state.note || {})) {
+        if (note?.operationId===recovered.operationId) delete state.note[id];
+      }
       if ($("#attentionDrawer").open) $("#attentionDrawer").close();
       toast(recovered.status==="confirmed" ? "Solana · posisi sudah masuk. Jangan buka ulang." :
         "Solana · "+recovered.status+" · kunci dibuka otomatis. Tidak ada pengiriman ulang.");
       if(state.wallet) loadPortfolio(true);
+    }
+    const msg=$("#zMsg"), button=$("#zOpen");
+    if (chainId()==="solana" && msg?.dataset?.operation && button) {
+      const id=msg.dataset.operation;
+      const current=r.items.find(i=>i.operationId===id);
+      if (recovered?.operationId===id) {
+        msg.textContent=recovered.status==="confirmed" ? "✓ Ladder terkonfirmasi. Cek portfolio." :
+          "Transaksi "+recovered.status+". Tidak dikirim ulang. Refresh harga sebelum mencoba lagi.";
+        delete msg.dataset.operation;
+      } else if (current?.status==="partial") {
+        msg.textContent="Sebagian ladder sudah masuk. Periksa posisi di Attention.";
+      } else if (!current) {
+        msg.textContent="Status berubah. Cek Activity dan portfolio sebelum membuka lagi.";
+        delete msg.dataset.operation;
+      }
+      button.disabled=!!msg.dataset.operation || !trade.ready() ||
+        r.items.some(i=>i.chain==="solana" && !i.ruleOnly);
     }
     const changed=JSON.stringify(desk.items)!==JSON.stringify(r.items);
     Object.assign(desk,{items:r.items,paused:r.paused,mode:r.practice});
@@ -1461,8 +1488,8 @@ async function confirmLive(action,body,summary="") {
   const cfg=state.cfg?.cfg?.trade||{};
   const bnb=chainId()==="bnb";
   const quoteOnly=bnb && ["swap","cleanup"].includes(action);
-  const slip=chainId()==="solana" ? 3 : Number(body.slippage??(bnb?cfg.slippagePct:1)??1);
   const loss=Number(body.maxloss??cfg.maxLossPct);
+  const slip=chainId()==="solana" ? Math.min(3,loss>0?loss:3) : Number(body.slippage??(bnb?cfg.slippagePct:1)??1);
   const sells=["swap","closeswap","reenter","cleanup"].includes(action);
   const max=sells && !quoteOnly && loss>0 ? loss : null;
   const labels=[["Modal",Number.isFinite(capital)?fmtUsd(capital):body.pct?body.pct+"% saldo":"Belum tersedia"],

@@ -57,3 +57,61 @@ test("live counterpart bridges retry only simulation",async()=>{
     assert.equal(broadcasts,1);
   }
 });
+test("lost EVM broadcast reply recovers only the original transaction",async()=>{
+  let sends=0;
+  const tx={hash:"h",wait:async()=>({hash:"h",status:1})};
+  const wallet={populateTransaction:async req=>req,signTransaction:async()=>"fixture",
+    provider:{broadcastTransaction:async()=>{sends++;throw Error("timeout")},
+      getTransaction:async h=>h==="h"?tx:null}};
+  const original=await broadcast(wallet,{},()=>"h","mint");
+  assert.equal((await receipt(original)).status,1);
+  assert.equal(sends,1);
+});
+test("wait timeout falls back to a matching receipt, never an unrelated one",async()=>{
+  const tx={hash:"h",wait:async()=>{throw Error("timeout")},provider:{
+    getTransactionReceipt:async hash=>({hash,status:1})}};
+  assert.equal((await receipt(tx)).hash,"h");
+  tx.provider.getTransactionReceipt=async()=>({hash:"other",status:1});
+  await assert.rejects(receipt(tx),{sent:true});
+});
+test("BNB, Elysium and RH only mark failures unsent with an empty runner trace",async()=>{
+  const {executionFailure}=await import("../safety.mjs");
+  const fs=await import("node:fs");
+  const root=fs.mkdtempSync((await import("node:os")).tmpdir()+"/execution-");
+  const original=process.env.LP_EXEC_TRACE;
+  try {
+    const file=process.env.LP_EXEC_TRACE=root+"/events";
+    fs.writeFileSync(file,"");
+    const err=Error("would revert fixture-detail");
+    assert.equal(executionFailure(err).sent,false);
+    assert.doesNotMatch(executionFailure(err).error,/fixture-detail/);
+    assert.equal(executionFailure({sent:true}).requiresAttention,true);
+    fs.appendFileSync(file,"approval");
+    assert.equal(executionFailure(err).requiresAttention,true);
+  } finally {
+    fs.rmSync(root,{recursive:true});
+    if(original===undefined) delete process.env.LP_EXEC_TRACE;
+    else process.env.LP_EXEC_TRACE=original;
+  }
+});
+test("BNB ladder uses exactly the approved units even for repeating fractions",async()=>{
+  const {ladderUnits}=await import("../safety.mjs");
+  for (let n=1;n<=12;n++) {
+    const amounts=ladderUnits(1000001n,n);
+    assert.equal(amounts.reduce((a,b)=>a+b,0n),1000001n);
+    assert.ok(amounts.every(x=>x>0n));
+  }
+  assert.throws(()=>ladderUnits(1n,3));
+});
+test("BNB waits past a partial RPC balance, caps at receipts and stops on persistent shortfall",async()=>{
+  const {waitForDelta}=await import("../safety.mjs");
+  const balances=[100n,104n,129n];
+  const wait=async()=>{};
+  assert.equal(await waitForDelta(async()=>balances.shift(),100n,10n,wait),10n);
+  assert.equal(balances.length,0);
+  await assert.rejects(waitForDelta(async()=>104n,100n,10n,wait));
+});
+test("RH duplicate ids stop before position calls or signing",async()=>{
+  const {closePositions}=await import("../../../../rh_terminal/executor/close.mjs");
+  await assert.rejects(closePositions({ids:[1n,1n],signer:{address:"mock",provider:{}}}),/Invalid position/);
+});

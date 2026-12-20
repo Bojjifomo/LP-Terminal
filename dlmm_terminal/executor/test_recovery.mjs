@@ -51,10 +51,11 @@ function run(scenario,script="open_ladder",slices=1){
       import {appendFileSync} from "node:fs";
       const scene=process.env.TEST_SCENE;
       let n=0;
+      export const trackedSend=send=>send();
       export const rpcStats=()=>({});
       export const connectionFor=()=>({
         getLatestBlockhash:async()=>({blockhash:"mock",lastValidBlockHeight:100}),
-        getBalance:async()=>scene==="poor"?0:2000000000,
+        getBalance:async()=>scene==="instar"?55204000000:scene==="poor"?0:2000000000,
         getBlockHeight:async()=>50,
         simulateTransaction:async()=>({value:{err:scene==="reject" || (scene==="part"&&n>0)
           ? {InstructionError:[1,{Custom:6002}]} : null}}),
@@ -97,7 +98,7 @@ function run(scenario,script="open_ladder",slices=1){
       })};
     `);
     writeFileSync(trace,"");
-    const args=["--pool","pool","--sol","0.5","--slices",String(slices),"--bottom","20"];
+    const args=["--pool","pool","--sol",scenario==="instar"?"10":"0.5","--slices",String(slices),"--bottom",scenario==="instar"?"60":"20"];
     if(script==="reenter") args.push("--reopen","--positions","p");
     const sends=join(root,"sends");
     writeFileSync(sends,"");
@@ -153,4 +154,12 @@ test("SDK decimal estimates floor before close without float precision loss",()=
 test("missing position never begins reentry",()=>{
   const {data,sends}=run("missing","reenter");
   assert.equal(data.sent,false);assert.equal(sends,0);
+});
+
+test("10 SOL 100bp ladder, 3 slices to -60%, one submission per slice",()=>{
+  const {data,sends,events}=run("instar","open_ladder",3);
+  assert.equal(data.ok,true);
+  assert.equal(sends,3);
+  assert.equal(data.results.reduce((n,r)=>n+Math.round(r.sol*1e9),0),10000000000);
+  assert.deepEqual(events.filter(e=>!e.confirmed).map(e=>e.finalOpen),[false,false,true]);
 });

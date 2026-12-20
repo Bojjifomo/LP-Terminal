@@ -139,10 +139,13 @@ def mark_clones(rows: list[dict]) -> None:
 def run_node(cmd: list[str], cwd: Path, timeout: int = 300, on_step=None, env: dict | None = None) -> dict:
     """Run a Node executor script, streaming stderr progress lines to on_step and parsing final JSON on stdout."""
     from lp_terminal.core.execution import child_env
-    proc = subprocess.Popen(
-        cmd, cwd=str(cwd), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        text=True, env=child_env({**os.environ, **(env or {})}),
-    )
+    try:
+        proc = subprocess.Popen(
+            cmd, cwd=str(cwd), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, env=child_env({**os.environ, **(env or {})}),
+        )
+    except OSError:
+        return {"ok": False, "error": "Node gagal dijalankan", "stage": "prepare", "sent": False, "retryable": True}
     out_buf: list[str] = []
     err_buf: list[str] = []
 

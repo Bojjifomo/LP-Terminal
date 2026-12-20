@@ -86,6 +86,8 @@ def gate(chain, pool, decision=None):
         start = min(start, stamp)
     try:
         data = probe(chain, pool)
+        if data.get("error") == "invalid_pool" and not data.get("degraded"):
+            return rejected("invalid_pool")
         if data.get("error") or data.get("degraded"):
             _until[chain] = time.monotonic() + _COOLDOWN
             return rejected("rpc_429" if data.get("error") == "429" else "rpc_degraded")

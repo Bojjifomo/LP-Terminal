@@ -1,6 +1,6 @@
 // BNB Smart Chain (56) V3 LP & Swap Executor (PancakeSwap V3 + Uniswap V3 + KyberSwap BSC)
 // Reads BNB_PRIVATE_KEY from env (never prints the key). Emits progress via `@@P {...}` on stderr and JSON on stdout.
-import {broadcast,receipt,limit,checkQuote,checkTick,floorAmount,withdrawal,attributable,minimum} from "./safety.mjs";
+import {executionFailure,broadcast,receipt,limit,checkQuote,checkTick,floorAmount,withdrawal,waitForDelta,ladderUnits,minimum} from "./safety.mjs";
 import { ethers } from "ethers";
 
 import { CHAIN_ID, RPCS, V4_SV } from "./bnb_rpc.mjs";
@@ -119,7 +119,7 @@ const done = (obj) => {
   console.log(JSON.stringify(obj,(_,v)=>typeof v==="bigint"?String(v):v));
   process.exit(obj.ok===false?1:0);
 };
-const fail = (err) => { console.log(JSON.stringify({ ok: false, error: "BNB execution stopped. Verify receipts.",hash:err?.hash,requiresAttention:true })); process.exit(1); };
+const fail = err => { console.log(JSON.stringify(executionFailure(err))); process.exitCode=1; };
 
 async function getProvider() {
   let lastErr;
@@ -232,6 +232,10 @@ function buildLadderSlices(meta, usd, slices, topPct, bottomPct, bnbUsd) {
   const n = Math.max(1, Math.min(12, Number(slices || 5)));
   const quoteUsd = STABLES.has(meta.quote) ? 1.0 : (bnbUsd || 600.0);
   const totalQuote = usd / quoteUsd;
+  const scale=10**Math.min(6,meta.quoteDec);
+  const units=Math.floor(totalQuote*scale);
+  if (!Number.isSafeInteger(units)) throw Error("Invalid quote amount");
+  const amounts=ladderUnits(BigInt(units),n);
   const absBot = Math.abs(Number(bottomPct || 60));
   const top = Number(topPct || 0);
   const out = [];
@@ -255,7 +259,7 @@ function buildLadderSlices(meta, usd, slices, topPct, bottomPct, bnbUsd) {
       if (tickUpper <= tickLower) tickUpper = tickLower + sp;
     }
     const share = (i + 1) / totalW;
-    const qAmt = Number((totalQuote * share).toFixed(6));
+    const qAmt = Number(amounts[i])/scale;
     out.push({
       slice: i + 1, tickLower, tickUpper,
       pctTop: Number(pHi.toFixed(2)), pctBottom: Number(pLo.toFixed(2)),
@@ -264,7 +268,7 @@ function buildLadderSlices(meta, usd, slices, topPct, bottomPct, bnbUsd) {
       usd: Number((usd * share).toFixed(2)),
     });
   }
-  const tot = Number(totalQuote.toFixed(6));
+  const tot = units/scale;
   return { total: tot, totalQuote: tot, quoteUsd, quoteSymbol: meta.quoteSymbol, realEnd: absBot, slices: out };
 }
 
@@ -806,7 +810,7 @@ async function main() {
         }
       }
       olds.sort((x, y) => x.weight - y.weight);
-      const totalW = olds.reduce((s, o) => s + o.weight, 0) || olds.reduce((s, _, i) => s + (i + 1), 0);
+      const totalW = olds.reduce((s,o,i)=>s+(o.weight>0 ? o.weight : i+1),0);
       reenterMakeRanges = (curTick) => {
         let edge = depositIs0 ? alignUp(curTick + 1, sp) : alignDown(curTick, sp);
         if (depositIs0 && edge <= curTick) edge += sp;
@@ -881,7 +885,7 @@ async function main() {
     const amount=received(collected,meta.base,signer.address);
     let swapRes=null;
     if ((action==="closeswap" || isReenter) && amount>0n) {
-      attributable(baseBefore,await baseC.balanceOf(signer.address),amount);
+      await waitForDelta(()=>baseC.balanceOf(signer.address),baseBefore,amount);
       const spot=await readSlot0(meta.pool,provider);
       checkTick(meta.tick,spot.tick);
       const min=minimum(amount,!meta.quoteIs0,spot.sqrtPriceX96,Number(meta.fee || 0)/1e6,Number(a.maxloss||5));
@@ -892,13 +896,13 @@ async function main() {
       received:{[meta.base.toLowerCase()]:String(amount)}});
 
     // Re-entry step 3: re-open the same quote-only ladder shape at the fresh current tick
-    let quoteAfter = await readQuoteBal();
-    for (let i = 0; i < 6 && quoteAfter <= quoteBefore; i++) {
-      await new Promise((r) => setTimeout(r, 1500));
+    let quoteAfter = quoteBefore;
+    for (let i = 0; meta.quote===ZERO && i < 6 && quoteAfter <= quoteBefore; i++) {
+      if (i) await new Promise((r) => setTimeout(r, 1500));
       quoteAfter = await readQuoteBal();
     }
     const receivedQuote = meta.quote===ZERO ? quoteAfter-quoteBefore :
-      attributable(quoteBefore,quoteAfter,received(collected,meta.quote,signer.address)+BigInt(swapRes?.amountOut || 0));
+      await waitForDelta(readQuoteBal,quoteBefore,received(collected,meta.quote,signer.address)+BigInt(swapRes?.amountOut || 0));
     if (receivedQuote <= 0n) throw new Error(`Re-entry: tidak ada ${meta.quoteSymbol} yang kembali setelah close/swap`);
 
     await ensureQuoteApproval(meta, receivedQuote, signer);
@@ -996,7 +1000,7 @@ async function main() {
     }
     // Mirrored Bid-Ask: smallest slice closest to spot, largest slice furthest away (makin naik/turun makin gede)
     olds.sort((x, y) => x.weight - y.weight);
-    const totalW = olds.reduce((s, o) => s + o.weight, 0) || olds.reduce((s, _, i) => s + (i + 1), 0);
+    const totalW = olds.reduce((s,o,i)=>s+(o.weight>0 ? o.weight : i+1),0);
     const sp = meta.tickSpacing;
     const makeRanges = (curTick) => {
       let edge = depositIs0 ? alignUp(curTick + 1, sp) : alignDown(curTick, sp);
@@ -1053,13 +1057,13 @@ async function main() {
         const burn = await npm.burn(tid); await receipt(burn,"bnb"); txs.push(burn.hash);
       }
     }
-    let balAfter = await readDepBal();
-    for (let i = 0; i < 6 && balAfter <= balBefore; i++) {
-      await new Promise((r) => setTimeout(r, 1500));
+    let balAfter = balBefore;
+    for (let i = 0; depositToken===ZERO && i < 6 && balAfter <= balBefore; i++) {
+      if (i) await new Promise((r) => setTimeout(r, 1500));
       balAfter = await readDepBal();
     }
     const funded = depositToken===ZERO ? balAfter-balBefore :
-      attributable(balBefore,balAfter,received(collected,depositToken,signer.address));
+      await waitForDelta(readDepBal,balBefore,received(collected,depositToken,signer.address));
     if (funded <= 0n) throw new Error(`Close nggak balikin ${to === "ask" ? meta.baseSymbol : meta.quoteSymbol} untuk di-flip`);
     const freshSlot = await readSlot0(meta.pool, provider);
     checkTick(meta.tick,freshSlot.tick);

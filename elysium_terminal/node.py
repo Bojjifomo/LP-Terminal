@@ -74,15 +74,15 @@ def run(script: str, args: list[str], timeout: int = 300, on_progress=None) -> d
     while it runs; the answer is the last JSON line on stdout."""
     missing = ready()
     if missing:
-        return {"ok": False, "error": missing}
+        return {"ok": False, "error": missing, "stage": "prepare", "sent": False, "retryable": True}
     env = dict(os.environ)
     env.pop("RH_PRIVATE_KEY", None)     # never let the Robinhood key sign an Elysium tx by accident
     try:
         from lp_terminal.core.execution import child_env
         proc = subprocess.Popen(["node", str(EXECUTOR / script), *args], start_new_session=True, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True, env=child_env(env))
-    except OSError as exc:
-        return {"ok": False, "error": f"node gagal jalan: {exc}"}
+    except OSError:
+        return {"ok": False, "error": "Node gagal dijalankan", "stage": "prepare", "sent": False, "retryable": True}
     errs: list[str] = []
 
     def pump():

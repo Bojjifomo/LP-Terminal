@@ -221,6 +221,11 @@ def ladder_plan(chain_id: str, body: dict, cfg: dict) -> dict:
     return {"ok": False, "error": f"ladder plan belum tersedia di {chain_id}"}
 
 
+def _unsent(message):
+    """Only for local validation failures before calling a trade executor."""
+    return dict(ok=False, sent=False, retryable=True, stage="prepare", error=message)
+
+
 def execute_elysium(action: str, body: dict, wallet: str, cfg: dict, store, on_step=None) -> dict:
     """Dispatch any trade command on Elysium through elysium_terminal's real executors."""
     eng = ensure_elysium()
@@ -238,9 +243,7 @@ def execute_elysium(action: str, body: dict, wallet: str, cfg: dict, store, on_s
         load_env(reload=True)
         tw = e_node.trade_wallet(force=True)
     if not tw.get("ok"):
-        if not e_node.key_configured():
-            return {"ok": False, "error": "belum ada ELYSIUM_PRIVATE_KEY di LP-Terminal/.env"}
-        return {"ok": False, "error": f"Elysium executor/key gagal: {tw.get('error') or 'unknown error'}"}
+        return _unsent("Wallet trading belum siap. Cek konfigurasi wallet dan executor.")
     w = tw["address"]
     auto_ = bool(body.get("_auto"))
     if on_step:
@@ -265,7 +268,7 @@ def execute_elysium(action: str, body: dict, wallet: str, cfg: dict, store, on_s
         row = eng._snapshot_row(pool) or {}
         quote_usd = row.get("quoteUsd") or (1.0 if row.get("quoteSymbol") == "USDC" else eng.STATE["ix"].hype_usd())
         if not quote_usd:
-            return {"ok": False, "error": "harga quote belum kebaca, coba lagi sebentar"}
+            return _unsent("harga quote belum kebaca, coba lagi sebentar")
         width = e_tight.sanitize_config({"widthPct": body.get("widthPct")}, {})["widthPct"]
         slip = int(body.get("slippageBps") or store.view()["global"].get("slippageBps") or 100)
         args = ["--mode", "open", "--pool", pool, "--usd", str(usd), "--quote-usd", str(quote_usd),
@@ -286,7 +289,7 @@ def execute_elysium(action: str, body: dict, wallet: str, cfg: dict, store, on_s
                 pool = pool or row["pool"]
                 ids = ids or [str(p["tokenId"]) for p in row["positions"]]
         if not pool or not ids:
-            return {"ok": False, "error": "posisi tidak ketemu (refresh portfolio dulu)"}
+            return _unsent("posisi tidak ketemu (refresh portfolio dulu)")
         claim = action == "claim"
         return eng.run_trade("close.mjs", ["--pool", pool, "--ids", ",".join(ids)] + (["--claim"] if claim else []),
                              w, 300, pool=pool, kind="claim" if claim else "close", auto_=auto_,
@@ -295,13 +298,13 @@ def execute_elysium(action: str, body: dict, wallet: str, cfg: dict, store, on_s
     if action == "closeswap":
         row = eng._find_row(w, str(body["id"]), force=True)
         if row is None:
-            return {"ok": False, "error": "posisi tidak ketemu (refresh portfolio dulu)"}
+            return _unsent("posisi tidak ketemu (refresh portfolio dulu)")
         return eng.do_exit(row, w, cfg, auto_=auto_)
 
     if action == "reenter":
         row = eng._find_row(w, str(body["id"]), force=True)
         if row is None:
-            return {"ok": False, "error": "posisi tidak ketemu (refresh portfolio dulu)"}
+            return _unsent("posisi tidak ketemu (refresh portfolio dulu)")
         res = eng.do_reentry(row, w, cfg, auto_=auto_)
         if res.get("newId") and not auto_:
             store.move(row["id"], res["newId"], {"lastFire": time.time()})
@@ -310,10 +313,10 @@ def execute_elysium(action: str, body: dict, wallet: str, cfg: dict, store, on_s
     if action == "flip":
         row = eng._find_row(w, str(body["id"]), force=True)
         if row is None:
-            return {"ok": False, "error": "posisi tidak ketemu (refresh portfolio dulu)"}
+            return _unsent("posisi tidak ketemu (refresh portfolio dulu)")
         to = str(body.get("to") or ("bid" if row.get("kind") == "ask" else "ask"))
         if row.get("hooked") or row.get("dynamicFee"):
-            return {"ok": False, "error": "pool ber-hook / fee dinamis: flip tidak didukung"}
+            return _unsent("pool ber-hook / fee dinamis: flip tidak didukung")
         res = eng.do_flip(row, w, to, auto_=auto_)
         if res.get("newId") and not auto_:
             store.move(row["id"], res["newId"], {"lastFire": time.time(), "flipReady": None, "flipNotified": None})
@@ -323,7 +326,7 @@ def execute_elysium(action: str, body: dict, wallet: str, cfg: dict, store, on_s
         tok = str(body.get("token") or "").strip().lower()
         t = eng._resolve_swap_token(w, eng.cleanup_list(w), tok)
         if not t:
-            return {"ok": False, "error": "token ini nggak ada saldo di wallet"}
+            return _unsent("token ini nggak ada saldo di wallet")
         pct = max(1.0, min(100.0, float(body.get("pct") or 100)))
         slip = max(0.05, min(50.0, float(body.get("slippage") or cfg["trade"].get("slippagePct", 1))))
         args = ["--token", t["token"], "--to", "usdc", "--amount", body.get("_raw") or ("all" if pct >= 100 else f"{pct:g}%"),
@@ -341,7 +344,7 @@ def execute_elysium(action: str, body: dict, wallet: str, cfg: dict, store, on_s
                 "--maxloss", str(float(body.get("maxloss") or cfg["trade"]["maxLossPct"]))]
         return eng.run_trade("cleanup.mjs", args, w, 900, kind="cleanup", auto_=auto_, title="Cleanup: jual sisa token → USDC")
 
-    return {"ok": False, "error": f"aksi Elysium '{action}' tidak dikenal"}
+    return _unsent(f"aksi Elysium '{action}' tidak dikenal")
 
 
 def execute_rh(action: str, body: dict, wallet: str, cfg: dict, on_step=None) -> dict:
@@ -360,9 +363,7 @@ def execute_rh(action: str, body: dict, wallet: str, cfg: dict, on_step=None) ->
         load_env(reload=True)
         tw = r_node.trade_wallet(force=True)
     if not tw.get("ok"):
-        if not r_node.key_configured():
-            return {"ok": False, "error": "belum ada RH_PRIVATE_KEY di LP-Terminal/.env"}
-        return {"ok": False, "error": f"RH executor/key gagal: {tw.get('error') or 'unknown error'}"}
+        return _unsent("Wallet trading belum siap. Cek konfigurasi wallet dan executor.")
     w = tw["address"]
     prac = practice_mode()
     extra = ["--dry-run", "--owner", w] if prac else []
@@ -374,7 +375,7 @@ def execute_rh(action: str, body: dict, wallet: str, cfg: dict, on_step=None) ->
         gid = str(body.get("id") or "")
         pool = str(body.get("pool") or "").lower()
         for r in pf.get("rows") or []:
-            if (gid and r.get("id") == gid) or (pool and str(r.get("pool") or "").lower() == pool):
+            if (r.get("id") == gid if gid else pool and str(r.get("pool") or "").lower() == pool):
                 return r
         return None
 
@@ -401,7 +402,7 @@ def execute_rh(action: str, body: dict, wallet: str, cfg: dict, on_step=None) ->
         row = _find_rh_row() if not body.get("ids") else None
         ids = _ids_of(row)
         if not ids:
-            return {"ok": False, "error": "posisi RH tidak ketemu (refresh portfolio dulu)"}
+            return _unsent("posisi RH tidak ketemu (refresh portfolio dulu)")
         args = ["--ids", ",".join(ids)] + (["--claim"] if action == "claim" else [])
         if on_step:
             on_step(f"Menjalankan close.mjs ({len(ids)} NFT)…")
@@ -410,12 +411,14 @@ def execute_rh(action: str, body: dict, wallet: str, cfg: dict, on_step=None) ->
         return res
 
     if action in ("closeswap", "reenter"):
-        row = _find_rh_row()
+        row = None if body.get("ids") and body.get("pool") else _find_rh_row()
         ids = _ids_of(row)
         if not ids:
-            return {"ok": False, "error": "posisi RH tidak ketemu (refresh portfolio dulu)"}
+            return _unsent("posisi RH tidak ketemu (refresh portfolio dulu)")
         pos = cfg["position"]
         args = ["--ids", ",".join(ids), "--maxloss", str(float(body.get("maxloss") or cfg["trade"]["maxLossPct"]))]
+        if body.get("pool"):
+            args += ["--pool", str(body["pool"])]
         if action == "reenter":
             args += ["--reopen", "--slices", str(int(body.get("slices") or len(ids))),
                      "--top", str(float(body.get("top") if body.get("top") is not None else pos["rangeTopPct"])),
@@ -433,9 +436,12 @@ def execute_rh(action: str, body: dict, wallet: str, cfg: dict, on_step=None) ->
         row = _find_rh_row()
         ids = _ids_of(row)
         if not ids:
-            return {"ok": False, "error": "posisi RH tidak ketemu (refresh portfolio dulu)"}
+            return _unsent("posisi RH tidak ketemu (refresh portfolio dulu)")
         to = str(body.get("to") or ("bid" if (row or {}).get("kind") == "ask" else "ask"))
-        res = r_node.run("reenter.mjs", ["--ids", ",".join(ids), "--flip", to] + extra, timeout=900, on_step=on_step)
+        args = ["--ids", ",".join(ids), "--flip", to]
+        if body.get("pool"):
+            args += ["--pool", str(body["pool"])]
+        res = r_node.run("reenter.mjs", args + extra, timeout=900, on_step=on_step)
         res["practice"] = prac
         if res.get("ok") and not res.get("dryRun"):
             if res.get("positions"):
@@ -461,7 +467,7 @@ def execute_rh(action: str, body: dict, wallet: str, cfg: dict, on_step=None) ->
         lst = eng.cleanup_list(w)
         t = next((x for x in lst if x["token"] == tok), None)
         if not t:
-            return {"ok": False, "error": "token tidak ada di daftar wallet RH"}
+            return _unsent("token tidak ada di daftar wallet RH")
         args = ["--pool", t["pool"], "--amount", body.get("_raw") or "all", "--maxloss", str(cfg["trade"]["maxLossPct"])]
         if on_step:
             on_step(f"Menjalankan swap.mjs ({t.get('symbol') or tok[:8]})…")
@@ -469,7 +475,7 @@ def execute_rh(action: str, body: dict, wallet: str, cfg: dict, on_step=None) ->
         res["practice"] = prac
         return res
 
-    return {"ok": False, "error": f"aksi RH '{action}' belum didukung"}
+    return _unsent(f"aksi RH '{action}' belum didukung")
 
 
 _SOL_USD_CACHE: dict[str, float] = {}
@@ -818,7 +824,7 @@ def execute_solana(action: str, body: dict, wallet: str, cfg: dict, on_step=None
     if action == "close":
         pool, pos_ids = _resolve_positions()
         if not pool or not pos_ids:
-            return {"ok": False, "error": "Missing Solana position"}
+            return _unsent("Missing Solana position")
         from .core.execution import batch
         return batch(pos_ids, lambda pid: d_node.run("close_position.mjs",
                      ["--pool", pool, "--position", pid], timeout=300, on_step=on_step))
@@ -869,7 +875,7 @@ def execute_solana(action: str, body: dict, wallet: str, cfg: dict, on_step=None
     if action == "swap":
         mint = str(body.get("mint") or body.get("token") or "").strip()
         if not mint:
-            return {"ok": False, "error": "mint token Solana kosong"}
+            return _unsent("mint token Solana kosong")
         args = ["--mint", mint, "--maxloss", str(float(body.get("maxloss") or cfg["trade"]["maxLossPct"]))]
         if body.get("pool"):
             args += ["--pool", str(body["pool"])]
@@ -885,7 +891,7 @@ def execute_solana(action: str, body: dict, wallet: str, cfg: dict, on_step=None
         res = d_node.run("cleanup.mjs", ["--maxloss", str(float(body.get("maxloss") or cfg["trade"]["maxLossPct"]))], timeout=600, on_step=on_step)
         return _normalize_cleanup_result(res)
 
-    return {"ok": False, "error": f"aksi Solana '{action}' belum didukung"}
+    return _unsent(f"aksi Solana '{action}' belum didukung")
 
 
 def _normalize_cleanup_result(res: dict) -> dict:
@@ -998,7 +1004,7 @@ def _run_bnb_node(args: list[str], timeout: int = 300, on_step=None) -> dict:
     load_env(reload=True)
     script = _BNB_EXEC_DIR / "bnb_v3.mjs"
     if not (_BNB_EXEC_DIR / "node_modules" / "ethers").exists():
-        return {"ok": False, "error": f"ethers belum terinstall di {_BNB_EXEC_DIR} (double-click Buka LP Terminal.command)"}
+        return _unsent("Dependensi ethers belum terpasang.")
     return run_node(["node", str(script), *args], _BNB_EXEC_DIR, timeout=timeout, on_step=on_step)
 
 
@@ -1439,7 +1445,7 @@ def execute_bnb(action: str, body: dict, wallet: str, cfg: dict, on_step=None) -
     prac = practice_mode()
     owner = wallet or os.environ.get("BNB_WALLET", "").strip()
     if not prac and not (os.environ.get("BNB_PRIVATE_KEY") or "").strip():
-        return {"ok": False, "error": "belum ada BNB_PRIVATE_KEY di LP-Terminal/.env"}
+        return _unsent("Wallet trading belum siap. Cek konfigurasi wallet.")
     extra = ["--dry-run", "--owner", owner or "0x0000000000000000000000000000000000000001"] if prac else []
 
     def _resolve_ids() -> tuple[str, list[str]]:
@@ -1486,7 +1492,7 @@ def execute_bnb(action: str, body: dict, wallet: str, cfg: dict, on_step=None) -
     if action in ("close", "claim", "closeswap", "reenter"):
         pool, ids = _resolve_ids()
         if not pool or not ids:
-            return {"ok": False, "error": "posisi BNB tidak ketemu (refresh portfolio dulu)"}
+            return _unsent("posisi BNB tidak ketemu (refresh portfolio dulu)")
         args = ["--action", action, "--pool", pool, "--ids", ",".join(ids),
                 "--slippage", str(float(body.get("slippage") or cfg["trade"].get("slippagePct", 1)))]
         args += ["--maxloss", str(cfg["trade"]["maxLossPct"])]
@@ -1502,7 +1508,7 @@ def execute_bnb(action: str, body: dict, wallet: str, cfg: dict, on_step=None) -
     if action == "flip":
         pool, ids = _resolve_ids()
         if not pool or not ids:
-            return {"ok": False, "error": "posisi BNB tidak ketemu (refresh portfolio dulu)"}
+            return _unsent("posisi BNB tidak ketemu (refresh portfolio dulu)")
         to = str(body.get("to") or "ask")
         args = ["--action", "flip", "--pool", pool, "--ids", ",".join(ids), "--to", to]
         return _track_v4(_run_bnb_node(args + extra, timeout=600, on_step=on_step), kind="ask" if to == "ask" else "ladder")
@@ -1522,7 +1528,7 @@ def execute_bnb(action: str, body: dict, wallet: str, cfg: dict, on_step=None) -
                 "--slippage", str(float(body.get("slippage") or cfg["trade"].get("slippagePct", 1)))]
         return _run_bnb_node(args + extra, timeout=600, on_step=on_step)
 
-    return {"ok": False, "error": f"aksi BNB '{action}' belum didukung"}
+    return _unsent(f"aksi BNB '{action}' belum didukung")
 
 
 _SERIES_CACHE: dict[str, dict] = {}

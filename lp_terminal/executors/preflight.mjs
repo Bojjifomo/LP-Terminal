@@ -16,6 +16,8 @@ export async function evmSnapshot(url, chainId, stateView, pool, transport=check
     const response = await transport(url, {method:"POST",headers:{"Content-Type":"application/json"},
       body:JSON.stringify({jsonrpc:"2.0",id:1,method,params})});
     const data=await response.json();
+    if (method==="eth_call" && data.id===1 && (data.error?.code===3 || data.result==="0x"))
+      throw Error("Invalid pool");
     if (data.error || data.id!==1 || data.result==null)
       throw Error(Number(data.error?.code)===429 ? "429" : "Invalid RPC reply");
     return data.result;
@@ -34,8 +36,7 @@ export async function evmSnapshot(url, chainId, stateView, pool, transport=check
 
 export async function solanaSnapshot(connection,createPair) {
   const slot=await connection.getSlot("confirmed");
-  const timestamp=await connection.getBlockTime(slot);
-  const pair=await createPair();
+  const [timestamp,pair]=await Promise.all([connection.getBlockTime(slot),createPair()]);
   const active=await pair.getActiveBin();
   if (!Number.isSafeInteger(active.binId) || !(pair.lbPair.binStep>0)) throw Error("Invalid bin");
   return {timestamp,activeBin:active.binId};
@@ -68,6 +69,7 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
     const result=await snapshot(process.argv[2],process.argv[3]);
     console.log(JSON.stringify(result));
   } catch (e) {
-    console.log(JSON.stringify({error:/429/.test(e.message)?"429":"degraded"}));
+    const error=e.message==="Invalid pool"?"invalid_pool":/429/.test(e.message)?"429":"degraded";
+    console.log(JSON.stringify({error}));
   }
 }
