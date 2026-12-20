@@ -4,6 +4,7 @@
 //   token-only Meteora StrategyType.BidAsk directly ABOVE activeBinId with the exact same bin span as before.
 // - --to bid: close old position(s), open single-sided SOL-only Meteora StrategyType.BidAsk directly
 //   BELOW activeBinId with the exact same bin span as before.
+import { rawFloor, unsent } from "./recovery.mjs";
 import { sendOnce, chunks as rangeChunks, checkPrice, childResult } from "./safety.mjs";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
@@ -32,7 +33,13 @@ const step = (stage, msg, extra = {}) => {
 const out = o => {
   process.stdout.write(JSON.stringify({ ...o, rpc: rpcStats() }, (k, v) => (typeof v === "bigint" ? v.toString() : v)) + "\n");
 };
-const fail = (msg, extra = {}) => { out({ ok: false, error: msg, ...extra }); process.exit(1); };
+let closing=false;
+const fail = (msg, extra = {}) => {
+  out(closing ? {ok:false,sent:true,requiresAttention:true,status:"partial",error:"Periksa hasil flip.",...extra}
+              : unsent(msg,"flip"));
+  process.exit(1);
+};
+process.once("uncaughtException",error=>fail(error));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 function child(script, args) {
@@ -76,8 +83,8 @@ for (const pk of positions) {
   const hi = Number(p.positionData.upperBinId);
   if (lo < minBin) minBin = lo;
   if (hi > maxBin) maxBin = hi;
-  const xAmt = BigInt(p.positionData.totalXAmount || "0");
-  const yAmt = BigInt(p.positionData.totalYAmount || "0");
+  const xAmt = rawFloor(p.positionData.totalXAmount || "0");
+  const yAmt = rawFloor(p.positionData.totalYAmount || "0");
   expectedTok += solIsX ? yAmt : xAmt;
   expectedSol += solIsX ? xAmt : yAmt;
 }
@@ -105,8 +112,13 @@ const closed = [];
 for (let i = 0; i < positions.length; i++) {
   const p = positions[i];
   step("close", `Menutup posisi ${i + 1}/${positions.length} (${p.slice(0, 6)}…)…`);
+  closing=true;
   const r = child("close_position.mjs", ["--pool", pool, "--position", p]);
   closed.push({position:p,...r});
+  if (i===0 && !r?.ok && r?.sent===false && r.retryable===true && !r.requiresAttention) {
+    out(r);
+    process.exit(1);
+  }
   if (!r?.ok) fail(`close ${p} failed: ${r?.error || "?"}`, { step: "close", closed });
 }
 

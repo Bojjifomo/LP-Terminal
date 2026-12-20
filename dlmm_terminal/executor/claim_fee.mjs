@@ -4,6 +4,7 @@
 //
 // env: SOLANA_RPC_URL (required), DLMM_PRIVATE_KEY or DLMM_KEYPAIR (required unless --dry-run).
 // Prints one JSON line at the end: {"ok", "position", "signatures": [...]}.
+import { unsent } from "./recovery.mjs";
 import { sendOnce, proceeds } from "./safety.mjs";
 import { createRequire } from "node:module";
 import { loadSigner } from "./keys.mjs";
@@ -28,6 +29,12 @@ if (!pool || !positionAddr || !rpc) {
   process.exit(2);
 }
 
+let started=false;
+if (!dryRun) process.once("uncaughtException", error=>{
+  console.log(JSON.stringify(started ? {ok:false,requiresAttention:true,status:"confirmation_unknown"}
+                                    : unsent(error,"claim")));
+  process.exit(1);
+});
 const signer = dryRun ? null : loadSigner();
 const owner = signer ? signer.publicKey : arg("owner") ? new PublicKey(arg("owner")) : null;
 if (!owner) {
@@ -60,6 +67,7 @@ for (const tx of txs) {
     }
   } else {
     try {
+      started=true;
       const sig = await sendOnce(connection, tx, [signer], "claim_fee");
       sigs.push(sig);
       const delta = await proceeds(connection, sig, owner);
@@ -67,6 +75,10 @@ for (const tx of txs) {
       for (const [mint, amount] of Object.entries(delta.tokens))
         received[mint] = String(BigInt(received[mint] || 0) + amount);
     } catch (e) {
+      if (!sigs.length && !e.sent) {
+        console.log(JSON.stringify(unsent(e,"claim")));
+        process.exit(1);
+      }
       process.stdout.write(JSON.stringify({ rpc: rpcStats(), ok: false, position: positionAddr, signatures: sigs, sent:true, requiresAttention:true, status:e.status || "confirmation_unknown", error:"Check transaction receipts" }) + "\n");
       process.exit(1);
     }

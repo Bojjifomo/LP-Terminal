@@ -97,6 +97,9 @@ def batch(ids, run):
         result = run(pid)
         results.append(result)
         if result.get("ok") is not True:
+            if (len(results) == 1 and result.get("sent") is False and result.get("retryable") is True
+                    and not result.get("requiresAttention") and not list(hashes(result))):
+                return {**result, "failedPosition": pid}
             return {**unknown("batch"), "status": "partial" if len(results)>1 else "confirmation_unknown",
                     "results": results, "completedStages": ids[:len(results)-1], "failedPosition": pid}
     received = {}
@@ -154,8 +157,6 @@ def guarded(directory, chain, action, params, execute):
                                      result.get("sent") is False and result.get("retryable") is True):
             result.update(requiresAttention=True, retryable=False)
             result.setdefault("status", "confirmation_unknown")
-        if result["ok"] and not result.get("noop"):
-            recent[fingerprint] = time.time() + (86400 if key else 30)
         record.update(status=result.get("status") or ("done" if result["ok"] else "failed"),
                       requiresAttention=bool(result.get("requiresAttention")), hashes=list(dict.fromkeys(hashes(result))),
                       stage=result.get("stage") or result.get("step") or action,
@@ -164,14 +165,47 @@ def guarded(directory, chain, action, params, execute):
         log = events(trace)
         record["hashes"] = list(dict.fromkeys(record["hashes"] + [e["hash"] for e in log]))
         record["completedStages"] += [e["stage"] for e in log if e["confirmed"]]
-        if log and not result["ok"] and log[-1]["confirmed"]:
-            result.update(status="partial", requiresAttention=True, sent=True)
+        # A negative receipt resolves only its own intent. Never erase an earlier
+        # success or release a wallet on missing, conflicting or malformed evidence.
+        intents = [e["hash"] for e in log if not e["confirmed"]
+                   and e.get("outcome") not in ("rejected", "reverted")]
+        failed = [e for e in log if e.get("outcome") in ("rejected", "reverted")]
+        success = {e["hash"] for e in log if e["confirmed"]}
+        if failed:
+            result.update(ok=False, requiresAttention=True, retryable=False, sent=True)
+            record.update(requiresAttention=True)
+        if success and not result["ok"]:
+            result.update(status="partial", requiresAttention=True, sent=True, retryable=False)
+            if failed:
+                result.update(stage=failed[-1]["stage"], error="Sebagian transaksi berhasil. Cek posisi dan saldo.")
+                record["stage"] = result["stage"]
             record.update(status="partial",requiresAttention=True)
-        if any(not e["confirmed"] and not any(x["confirmed"] and x["hash"] == e["hash"] for x in log) for e in log):
+        resolved = success | {e["hash"] for e in failed}
+        if (len(log) == 2 and len(failed) == 1 and log[-1] is failed[0] and not success
+                and all(e["confirmed"] is False for e in log)
+                and list(hashes(log[0])) == intents and "outcome" not in log[0]
+                and intents == record["hashes"] == [failed[0]["hash"]]
+                and not record["completedStages"] and not record["leftover"]
+                and log[0]["stage"] == failed[0]["stage"]):
+            status = failed[0]["outcome"]
+            sent = status == "reverted"
+            message = ("Transaksi revert di chain. Cek biaya sebelum mencoba lagi." if sent else
+                       "Simulasi RPC ditolak sebelum pengiriman. Refresh harga dan range.")
+            code = failed[0].get("programCode")
+            if type(code) is int and 0 <= code <= 0xffffffff:
+                message += f" (program {code})"
+            result = dict(ok=False, status=status, sent=sent, retryable=not sent,
+                          requiresAttention=False, error=message, stage=failed[0]["stage"],
+                          hashes=record["hashes"])
+            record.update(status=status, requiresAttention=False, stage=result["stage"])
+        elif (set(intents) - resolved or failed and (not success or
+                success.intersection(e["hash"] for e in failed))):
             result = unknown(log[-1]["stage"], hashes=record["hashes"], leftover=record.get("leftover"))
-            if chain == "solana":
+            if chain == "solana" and action in ("open", "reenter", "closeswap"):
                 result["error"] = "Status transaksi belum pasti. Terminal mengecek otomatis. Jangan kirim ulang."
             record.update(status=result["status"], requiresAttention=True, stage=result["stage"])
+        if result["ok"] and not result.get("noop"):
+            recent[fingerprint] = time.time() + (86400 if key else 30)
         write(state, record)
         if record["requiresAttention"]:
             result.update(hashes=record["hashes"], completedStages=record["completedStages"],

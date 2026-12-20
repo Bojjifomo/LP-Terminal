@@ -5,7 +5,7 @@
 //   DLMM:    the pool's active price vs. what the swap quote returns.
 // Used by reenter.mjs (Close+swap / Re-entry / auto exit) and cleanup.mjs.
 import { beforeFirstSignature } from "../../lp_terminal/executors/trace.mjs";
-import { submit, sendOnce, proceeds, checkQuote } from "./safety.mjs";
+import { submit, sendOnce, proceeds, checkQuote, quoteFloor, remainingBps } from "./safety.mjs";
 import { createRequire } from "node:module";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -145,16 +145,22 @@ async function sellToSolInner(mint, rawAmount, opts) {
   };
 
   // --- one Jupiter attempt: quote -> guard -> build -> simulate -> send
-  async function jup(amount, extra, label) {
+  async function jup(amount, extra, label, bps=300) {
     const started=Date.now();
-    const qs = `inputMint=${mint}&outputMint=${WSOL}&amount=${amount}&slippageBps=300${extra.excludeDexes ? "&excludeDexes=" + encodeURIComponent(extra.excludeDexes) : ""}${extra.onlyDirectRoutes ? "&onlyDirectRoutes=true" : ""}`;
+    const qs = `inputMint=${mint}&outputMint=${WSOL}&amount=${amount}&slippageBps=${bps}${extra.excludeDexes ? "&excludeDexes=" + encodeURIComponent(extra.excludeDexes) : ""}${extra.onlyDirectRoutes ? "&onlyDirectRoutes=true" : ""}`;
     const q = await getJson(`${jupBase()}/quote?${qs}`, { headers: jupHeaders() });
     if (!q.outAmount) throw new Error("no route" + (q.error ? ` (${q.error})` : ""));
     const labels = [...new Set((q.routePlan || []).map(r => (r.swapInfo || {}).label).filter(Boolean))];
     const fair = await fairOf(amount);
     const u = fair ? under(Number(q.outAmount), fair) : Number(q.priceImpactPct || 0) * 100;
     if (u > maxLossPct) { const e = new Error(`pays ${u.toFixed(1)}% under the ${fair ? "pool price" : "market (price impact)"} (max ${maxLossPct}%) via ${labels.join("+")}`); e.guard = true; e.labels = labels; throw e; }
-    if (opts.guardPreview) {
+    if (!dry || opts.guardPreview) {
+      const floor=quoteFloor(fair,maxLossPct);
+      // Requote once with a tighter bound. Never edit Jupiter's response.
+      if (bps===300 && BigInt(q.otherAmountThreshold)<floor) {
+        const tighter=remainingBps(q.outAmount,floor);
+        if (tighter<bps) return jup(amount,extra,label,tighter);
+      }
       checkQuote(q.otherAmountThreshold,fair,maxLossPct,started);
       if (BigInt(q.inAmount)!==amount || q.inputMint!==mint || q.outputMint!==WSOL) throw Error("Unexpected quote");
     }
@@ -183,18 +189,21 @@ async function sellToSolInner(mint, rawAmount, opts) {
     const got = Number(q.outAmount.toString()), u = under(got, fairLamports);
     if (q.consumedInAmount.lt(new BN(String(amount)))) throw new Error("the pool cannot take the whole amount");
     if (u > maxLossPct) throw new Error(`pays ${u.toFixed(1)}% under its own price (max ${maxLossPct}%)`);
-    if (opts.guardPreview) checkQuote(q.minOutAmount.toString(),fairLamports,maxLossPct,started);
+    const minimum=(!dry || opts.guardPreview) ?
+      BN.max(q.minOutAmount,new BN(String(quoteFloor(fairLamports,maxLossPct)))) : q.minOutAmount;
+    if (minimum.gt(q.outAmount)) throw Error("Quote below loss limit");
+    if (!dry || opts.guardPreview) checkQuote(minimum.toString(),fairLamports,maxLossPct,started);
     const out = { ok: true, via: "dlmm", pool, sol: got / 1e9, underPct: u };
     if (dry && !verify) return { ...out, dryRun: true };
     const tx = await dlmm.swap({ inToken: new PublicKey(mint), outToken: new PublicKey(WSOL), inAmount: new BN(String(amount)),
-      minOutAmount: q.minOutAmount, lbPair: dlmm.pubkey, user: owner, binArraysPubkey: q.binArraysPubkey });
+      minOutAmount: minimum, lbPair: dlmm.pubkey, user: owner, binArraysPubkey: q.binArraysPubkey });
     tx.instructions.unshift(ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 50_000 }));
     tx.feePayer = owner;
     tx.recentBlockhash = (await connection.getLatestBlockhash("confirmed")).blockhash;
     const sim = await connection.simulateTransaction(tx);
     if (sim.value.err) throw new Error(`simulation failed: ${simErr(sim)}`);
     if (dry) return { ...out, dryRun: true, simulated: true };
-    checkQuote(q.minOutAmount.toString(),fairLamports,maxLossPct,started);
+    checkQuote(minimum.toString(),fairLamports,maxLossPct,started);
     return settled(out,await sendOnce(connection,tx,[signer],"swap"),amount);
   }
 

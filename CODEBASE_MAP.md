@@ -217,7 +217,7 @@
 
 ### Stage 3 operational safety
 
-- `lp_terminal/core/preflight.py` and `lp_terminal/executors/preflight.mjs` — live unified open, tight-open, flip, reenter and auto gates. A read-only probe uses the primary trading RPC. `LP_SNAPSHOT_MAX_AGE_SEC` defaults to 30 seconds (positive, up to 300). A failed probe or observed rate limit trips a process-local 30-second chain cooldown. The first signature must meet the deadline. Subsequent legs retain their own checks.
+- `lp_terminal/core/preflight.py` and `lp_terminal/executors/preflight.mjs` — live unified open, tight-open, flip, reenter and auto gates. A read-only probe uses the primary trading RPC. `LP_SNAPSHOT_MAX_AGE_SEC` defaults to 30 seconds (positive, up to 300). A degraded RPC probe or observed rate limit trips a process-local 30-second chain cooldown. An invalid pool fails its own request without starting a chain cooldown. The first signature must meet the deadline. Subsequent legs retain their own checks.
 - `lp_terminal/executors/evm/bnb_rpc.mjs` — shared BNB chain, primary RPC and V4 state view constants.
 - `lp_terminal/core/notify.py` — optional Telegram critical alerts with the existing bot and chat configuration. In-memory delivery queue (64), 1.1 seconds between sends and 60-second operation deduplication. Local reconciliation remains authoritative. Offline mode disables delivery.
 - `lp_terminal/tests/test_ops.py`, `lp_terminal/executors/evm/tests/test_parity.mjs` — offline alert, circuit-breaker, snapshot and cross-executor regression checks.
@@ -227,3 +227,9 @@
 - `dlmm_terminal/executor/recovery.mjs` — classify unsent attempts, simulate signed bytes, retry receipt reads and calculate the reopen budget.
 - `lp_terminal/core/solana_recovery.py` — read-only background status checks on recorded Solana open, reenter and closeswap signatures. Never signs or rearms rules. Partial execution, missing evidence and unverified old signatures stay on hold.
 - `dlmm_terminal/executor/test_recovery.mjs`, `lp_terminal/tests/test_solana_recovery.py` and `lp_terminal/tests/test_desk.mjs` — offline SDK, RPC, interlock and UI state tests.
+
+### Multi-chain execution recovery
+
+- `lp_terminal/core/execution.py` releases a failed operation automatically only for a known unsent result or one matching, definitive negative outcome with no completed leg. Conflicting evidence keeps the wallet locked.
+- `dlmm_terminal/executor/rpc.mjs` and `safety.mjs` track first-attempt preflight rejections and poll HTTP status by signature. A second transport attempt invalidates preflight refusal evidence. `swap.mjs` tightens the minimum when pool costs consume part of the loss budget.
+- `lp_terminal/executors/evm/safety.mjs` recovers matching hashes and receipts after transport errors. BNB uses integer ladder allocations and waits for ERC-20 balances to reflect receipt proceeds.

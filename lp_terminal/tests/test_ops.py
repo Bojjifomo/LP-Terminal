@@ -44,6 +44,12 @@ class Operations(unittest.TestCase):
         self.assertFalse(result.get("requiresAttention"))
         self.assertEqual(result["reason"], reason)
 
+    def test_invalid_pool_does_not_poison_next_pool(self):
+        self.probe.side_effect = [{"error":"invalid_pool"},self.probe.return_value]
+        self.rejected(self.trade(pool="bad"),"invalid_pool")
+        self.assertTrue(self.trade(pool="valid")["ok"])
+        self.dispatch.assert_called_once()
+
     def test_all_chain_probe_contracts(self):
         for chain in ("solana", "rh", "elysium", "bnb"):
             with self.subTest(chain=chain):

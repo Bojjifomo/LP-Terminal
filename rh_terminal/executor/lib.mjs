@@ -11,7 +11,7 @@
 //   claim    DECREASE_LIQUIDITY(0) x n + TAKE_PAIR per pool
 //   swap     UniversalRouter.execute(V4_SWAP): SWAP_EXACT_IN_SINGLE + SETTLE_ALL + TAKE_ALL on an
 //            exact PoolKey (decoded from mined router swaps on this chain)
-import { minimum, floorAmount, broadcast, receipt } from "../../lp_terminal/executors/evm/safety.mjs";
+import { minimum, floorAmount, broadcast, receipt, executionFailure } from "../../lp_terminal/executors/evm/safety.mjs";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const { ethers } = require("ethers");
@@ -72,7 +72,7 @@ export function args() {
 }
 const stats = { calls: 0, byHost: {} };
 export const done = obj => { process.stdout.write(JSON.stringify({ ...obj, rpc: stats }, (k, v) => typeof v === "bigint" ? v.toString() : v) + "\n"); };
-export const fail = (e, extra) => done({ ok:false, error:e?.sent ? "Reconcile transaction" : String(e?.message || "Execution failed").replace(/https?:\/\/\S+/g,"[endpoint]").slice(0,200), ...extra, ...(e?.sent ? {sent:true,hash:e.hash,requiresAttention:true}: {}) });
+export const fail = (e, extra) => done(executionFailure(e, extra));
 
 // ------------------------------------------------------------------ rpc ----
 function counted(url) {

@@ -56,7 +56,7 @@ try {
   }
 
   out.step = "close";
-  const c = await closePositions({ ids, owner, signer });
+  const c = await closePositions({ ids, owner, signer, expectedPool:a.pool, reentry:true });
   out.steps.push({ step: "close", hash: c.tx.hash });
   const keys = [...new Map(c.positions.map(p => [p.poolId, p.key])).entries()];
   if (keys.length !== 1) throw new Error("re-entry works on one ladder (one pool) at a time");

@@ -79,3 +79,20 @@ test("Solana pending confirmation is distinguished from manual review",async()=>
   assert.equal(notices.length,1);
   assert.match(notices[0],/Jangan buka ulang/);
 });
+test("Zap progress follows only the matching operation through partial and resolution",async()=>{
+  const c=setup();
+  c.toast=()=>{};
+  c.trade={ready:()=>true};
+  const msg=c.$("#zMsg");
+  msg.dataset={operation:"pending"};
+  c.response={ok:true,items:[{operationId:"pending",chain:"solana",status:"partial",requiresAttention:true}],
+    practice:false,paused:false,solanaRecovery:{operationId:"other",status:"confirmed"}};
+  await c.syncDesk();
+  assert.match(msg.textContent,/Sebagian/);
+  assert.equal(c.$("#zOpen").disabled,true);
+  c.response.items=[];
+  c.response.solanaRecovery.operationId="pending";
+  await c.syncDesk();
+  assert.match(msg.textContent,/terkonfirmasi/);
+  assert.equal(c.$("#zOpen").disabled,false);
+});

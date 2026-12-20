@@ -47,6 +47,7 @@ class Safety(unittest.TestCase):
                 self.assertTrue(self.run_trade()["locked"])
                 self.assertTrue(web.run_trade_action("bnb","swap",{"id":"b"})["locked"])
                 self.assertFalse(self.tick(self.run_trade)[0]["ok"])
+                self.assertEqual(self.rule.view()["rules"]["a"]["status"], "armed")
             finally:
                 release.set()
             self.assertTrue(running.result()["ok"])
@@ -134,3 +135,81 @@ class Safety(unittest.TestCase):
             return {"ok":True}
         self.action.side_effect=execute
         self.assertEqual(self.run_trade()["status"],"confirmation_unknown")
+
+
+class ResolvedOutcomes(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def invoke(self, chain, outcome, prior=False, mismatch=False):
+        def executor():
+            sig = "a"*88 if chain == "solana" else "0x"+"a"*64
+            other = sig.replace("a","b")
+            def event(h, confirmed=False, **fields):
+                return json.dumps(dict(hash=h, stage="mint", confirmed=confirmed, **fields))
+            log = [event(other), event(other, True)] if prior else []
+            log += [event(sig), event(other if mismatch else sig, outcome=outcome, programCode=6002)]
+            Path(ex.child_env({})["LP_EXEC_TRACE"]).write_text("\n".join(log))
+            return ex.unknown()
+        return ex.guarded(self.root, chain, "open", {}, executor)
+
+    def test_definitive_failure_all_chains(self):
+        for chain in ("solana", "elysium", "rh", "bnb"):
+            with self.subTest(chain=chain):
+                r = self.invoke(chain, "reverted")
+                self.assertEqual(r["status"], "reverted")
+                self.assertTrue(r["sent"])
+                self.assertFalse(r["requiresAttention"] or r["retryable"])
+                self.assertTrue(ex.guarded(self.root, chain, "open", {}, lambda: {"ok": True})["ok"])
+
+    def test_rpc_refusal_before_broadcast(self):
+        r = self.invoke("solana", "rejected")
+        self.assertFalse(r["sent"] or r["requiresAttention"])
+        self.assertIn("6002",r["error"])
+
+    def test_rejection_after_success_keeps_wallet_locked(self):
+        r = self.invoke("solana", "rejected", prior=True)
+        self.assertEqual(r["status"], "partial")
+        self.assertTrue(r["requiresAttention"])
+        self.assertTrue(ex.guarded(self.root, "solana", "open", {}, self.fail)["locked"])
+
+    def test_different_hash_never_releases(self):
+        self.assertEqual(self.invoke("rh","reverted",mismatch=True)["status"], "confirmation_unknown")
+
+    def test_first_unsent_in_batch(self):
+        from lp_terminal.engines import _unsent
+        res = ex.batch(["a","b"],lambda _: _unsent("no position"))
+        self.assertFalse(res["sent"])
+        self.assertTrue(res["retryable"])
+        self.assertEqual(res["failedPosition"], "a")
+
+    def test_launch_failure_no_review(self):
+        from lp_terminal.adapters.base import run_node
+        from dlmm_terminal import node as sol
+        from elysium_terminal import node as ely
+        from rh_terminal import node as rh
+        with patch("subprocess.Popen",side_effect=OSError):
+            results=[run_node(["node"],self.root)]
+            for node in (sol,ely,rh):
+                with patch.object(node,"ready",return_value=None):
+                    results.append(node.run("fixture.mjs",[]))
+        for result in results:
+            self.assertFalse(result["sent"])
+            self.assertTrue(result["retryable"])
+
+    def test_rh_reentry_pins_pool_without_reloading_portfolio(self):
+        from lp_terminal import engines
+        from rh_terminal import node
+        cfg = dict(position={"rangeTopPct":0,"rangeBottomPct":60}, trade={"maxLossPct":5})
+        eng = Mock()
+        with patch.object(engines,"ensure_rh",return_value=eng), patch.object(engines,"_sync_practice_env"), \
+                patch.object(engines,"practice_mode",return_value=False), \
+                patch.object(node,"trade_wallet",return_value={"ok":True,"address":"mock"}), \
+                patch.object(node,"run",return_value={"ok":True,"positions":["3"]}) as run:
+            engines.execute_rh("reenter",dict(id="row",ids=["1","2"],pool="pair"),"mock",cfg)
+            eng.portfolio_of.assert_not_called()
+            args=run.call_args.args[1]
+            self.assertEqual(args[args.index("--pool")+1],"pair")
+            self.assertEqual(args[args.index("--ids")+1],"1,2")

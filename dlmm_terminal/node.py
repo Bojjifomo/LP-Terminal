@@ -88,7 +88,7 @@ def run(script: str, args: list[str], timeout: int = 240, on_step=None) -> dict:
     import threading
     missing = ready()
     if missing:
-        return {"ok": False, "error": missing}
+        return {"ok": False, "error": missing, "stage": "prepare", "sent": False, "retryable": True}
     env = {**os.environ, "SOLANA_RPC_URL": rpc_url()}
     try:
         from lp_terminal.core.execution import child_env
@@ -97,8 +97,8 @@ def run(script: str, args: list[str], timeout: int = 240, on_step=None) -> dict:
             start_new_session=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, env=child_env(env),
         )
-    except OSError as exc:
-        return {"ok": False, "error": f"node gagal jalan: {exc}"}
+    except OSError:
+        return {"ok": False, "error": "Node gagal dijalankan", "stage": "prepare", "sent": False, "retryable": True}
 
     out_lines: list[str] = []
     err_lines: list[str] = []

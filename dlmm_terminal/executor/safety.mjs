@@ -1,4 +1,5 @@
 import { createRequire } from "node:module";
+import { trackedSend } from "./rpc.mjs";
 import { simulateSigned, readReceipt } from "./recovery.mjs";
 import { trace, beforeFirstSignature } from "../../lp_terminal/executors/trace.mjs";
 
@@ -21,9 +22,23 @@ export function checkPrice(from, to, binStep, tolerance) {
   if (!(binStep>0 && tolerance>0 && tolerance<=5 && change<=tolerance)) throw Error("Active price moved");
 }
 
+// Keep the stricter of the venue minimum and the operator's remaining budget.
+// The venue quote already includes fees and price impact.
+export function quoteFloor(fair,loss) {
+  if (!(Number.isFinite(fair) && fair>0 && loss>0 && loss<=50))
+    throw Error("Invalid price or loss limit");
+  return BigInt(Math.ceil(fair*(1-loss/100)));
+}
+
+export function remainingBps(out,floor) {
+  const amount=BigInt(out);
+  if (amount<floor || floor<=0n) throw Error("Quote below loss limit");
+  return Math.min(300,Number((amount-floor)*10000n/amount));
+}
+
 export function checkQuote(minimum,fair,loss,started) {
   if (!(Number.isFinite(fair) && fair>0 && loss>0 && loss<=50 && Date.now()-started<=15000)
-      || BigInt(minimum)<=0n || BigInt(minimum)<BigInt(Math.ceil(fair*(1-loss/100))))
+      || BigInt(minimum)<=0n || BigInt(minimum)<quoteFloor(fair,loss))
     throw Error("Stale quote or minimum below loss limit");
 }
 
@@ -46,6 +61,12 @@ function signature(bytes) {
   return "1".repeat(bytes.findIndex(Boolean))+s;
 }
 
+function recordFailure(sig,stage,outcome,err) {
+  const code=err.InstructionError?.[1]?.Custom;
+  try { trace(sig,stage,false,{outcome,programCode:Number.isSafeInteger(code)?code:undefined}); }
+  catch { throw Object.assign(Error("Trace failure"),{sent:true,signature:sig}); }
+}
+
 export async function submit(connection, tx, expiry, stage, finalOpen=false) {
   const raw=tx.serialize();
   const sig=signature(tx.signature || tx.signatures[0]);
@@ -57,20 +78,43 @@ export async function submit(connection, tx, expiry, stage, finalOpen=false) {
     beforeFirstSignature();
   }
   trace(sig,stage,false,{lastValidBlockHeight:expiry.lastValidBlockHeight,finalOpen});
-  let status;
+  let status, accepted=false;
   try {
-    const id=await connection.sendRawTransaction(raw,{skipPreflight:false,maxRetries:3});
-    if(id!==sig) throw Error("Signature mismatch");
-    status=(await connection.confirmTransaction({...expiry,signature:sig},"confirmed")).value;
-  } catch {
-    // Read again after an ambiguous response. Do not rebuild or resend.
-    for (const delay of [0,500,1500]) {
-      if (delay) await new Promise(resolve=>setTimeout(resolve,delay));
-      let item;
-      try { item=(await connection.getSignatureStatuses([sig],{searchTransactionHistory:true}))?.value?.[0]; }
-      catch { continue; }
-      if (["confirmed","finalized"].includes(item?.confirmationStatus)) {status=item; break;}
+    const id=await trackedSend(()=>connection.sendRawTransaction(raw,{
+      skipPreflight:false,preflightCommitment:"confirmed",maxRetries:3
+    }));
+    accepted=id===sig;
+  } catch (error) {
+    if (error.rejection) {
+      recordFailure(sig,stage,"rejected",error.rejection);
+      // Stop the outer loop even on a definitive rejection. Python checks
+      // earlier legs before deciding whether the wallet can be released.
+      throw Object.assign(Error("RPC preflight rejected"),{sent:true,signature:sig,status:"rejected"});
     }
+  }
+  // HTTP-only providers may have no websocket service. Confirm the exact
+  // signed message over the same HTTP transport; never sign a replacement.
+  const delays=accepted ? [300,500,800,1200,1800,...Array(12).fill(2000)] : [0,500,1500];
+  for (const [index,delay] of delays.entries()) {
+    if (delay) await new Promise(resolve=>setTimeout(resolve,delay));
+    try {
+      const item=(await connection.getSignatureStatuses([sig],{searchTransactionHistory:true}))?.value?.[0];
+      if (["confirmed","finalized"].includes(item?.confirmationStatus) && "err" in item) {
+        status=item;
+        break;
+      }
+    } catch {}
+    if (!connection.getTransaction || (accepted && index%4!==3 && index!==delays.length-1)) continue;
+    try {
+      const receipt=await connection.getTransaction(sig,{commitment:"confirmed",maxSupportedTransactionVersion:0});
+      if (receipt?.transaction?.signatures?.[0]===sig && receipt.meta?.err===null) {
+        status=receipt.meta;
+        break;
+      }
+    } catch {}
+  }
+  if (status?.err && status.confirmationStatus==="finalized") {
+    recordFailure(sig,stage,"reverted",status.err);
   }
   if (status?.err!==null) throw Object.assign(Error(status?.err?"Transaction reverted":"Confirmation unknown"),
     {sent:true,signature:sig,requiresAttention:true,status:status?.err?"reverted":"confirmation_unknown"});
