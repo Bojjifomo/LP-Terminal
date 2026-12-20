@@ -91,6 +91,27 @@ def hashes(value):
         yield value
 
 
+def ladder_progress(log, verified=()):
+    """A chunk receipt counts only when the final transaction of that slice lands."""
+    confirmed = set(verified) | {e["hash"] for e in log if e.get("confirmed") is True}
+    legs = [e for e in log if e.get("stage") == "open" and e.get("confirmed") is False
+            and "outcome" not in e and "slice" in e]
+    if not legs:
+        return {}
+    total = legs[0].get("slices")
+    if type(total) is not int or total < 1:
+        return {}
+    complete = 0
+    for leg in legs:
+        if leg.get("slices") != total or leg.get("slice") != complete + 1 or complete >= total:
+            return {}
+        if leg["hash"] not in confirmed:
+            break
+        if leg.get("endOfSlice") is True:
+            complete += 1
+    return {"completed": complete, "total": total}
+
+
 def batch(ids, run):
     results = []
     for pid in ids:
@@ -163,6 +184,8 @@ def guarded(directory, chain, action, params, execute):
                       completedStages=result.get("completedStages") or [s.get("step") for s in result.get("steps") or []
                          if isinstance(s,dict) and s.get("hash")], leftover=result.get("leftover"))
         log = events(trace)
+        if chain == "solana" and (progress := ladder_progress(log)):
+            record["ladder"] = progress
         record["hashes"] = list(dict.fromkeys(record["hashes"] + [e["hash"] for e in log]))
         record["completedStages"] += [e["stage"] for e in log if e["confirmed"]]
         # A negative receipt resolves only its own intent. Never erase an earlier
@@ -210,4 +233,6 @@ def guarded(directory, chain, action, params, execute):
         if record["requiresAttention"]:
             result.update(hashes=record["hashes"], completedStages=record["completedStages"],
                           stage=record["stage"])
+        if "ladder" in record:
+            result["ladder"] = record["ladder"]
         return {**result, "operationId":record["operationId"]}

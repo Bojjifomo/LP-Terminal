@@ -691,9 +691,14 @@ function openZap(r, size) {
     const planBody = { pool: r.pool, usd: cur.sz, slices: cur.slices, top: cur.top, bottom: cur.bottom };
     if (isSolZap) planBody.sol = cur.rawSz;
     const p = await post("/api/ladder/plan", planBody).catch(e => ({ ok: false, error: e.message }));
-    if (seq !== planSeq) return;
+    if (seq !== planSeq || !$("#zLadder")) return;
     if (!p.ok) { $("#zLadder").innerHTML = `<span class="neg">${esc(p.error || "plan gagal")}</span>`; cur.plan = null; return; }
-    const pl = p.plan, mx = Math.max(...pl.slices.map(s => s.amount));
+    const pl = isSolZap ? solanaPreview(p.plan) : p.plan;
+    if (!pl?.slices?.length) {
+      $("#zLadder").textContent="Rincian ladder belum tersedia. Refresh harga.";
+      return;
+    }
+    const mx = Math.max(...pl.slices.map(s => s.amount));
     const unit = pl.quoteSymbol || r.quoteSymbol || "quote";
     const isBnb = chainId() === "bnb";
     cur.plan = pl;
@@ -701,7 +706,7 @@ function openZap(r, size) {
       <table class="ladder"><tr><th>#</th><th>range (di bawah harga)</th><th class="r">${isBnb ? "$ USD" : unit}</th><th></th></tr>
       ${pl.slices.map((s, i) => `<tr><td>${i + 1}</td><td>−${s.nearPct.toFixed(1)}% → −${s.farPct.toFixed(1)}%</td>
         <td class="r">${isBnb && s.usd != null ? fmtUsd(s.usd) : s.amount.toPrecision(5)}</td><td><span class="lbar" style="width:${Math.round(s.amount / mx * 120)}px"></span></td></tr>`).join("")}</table>
-      <div class="muted">Range nempel ke grid tick pool (spacing ${pl.tickSpacing || r.tickSpacing || "?"}), jadi angkanya sedikit beda dari yang diminta.</div>`;
+      <div class="muted">${isSolZap ? `Rentang mengikuti bin step ${Number(pl.binStep)} bp.` : `Range nempel ke grid tick pool (spacing ${pl.tickSpacing || r.tickSpacing || "?"}), jadi angkanya sedikit beda dari yang diminta.`}</div>`;
   }
   draw();
   loadRiskHint();
@@ -720,7 +725,7 @@ function openZap(r, size) {
     if (!el) return;
     el.innerHTML = fundsLine(funds, cur ? cur.sz : size);
     const short = funds && funds.px && cur && funds.have + 1e-9 < cur.sz / funds.px;
-    if ($("#zOpen")) $("#zOpen").disabled = !trade.ready() || !!short;
+    if ($("#zOpen")) $("#zOpen").disabled = !trade.ready() || !!short || !!$("#zMsg")?.dataset.operation || desk.submitting;
   }
   if (trade.ready()) quoteFunds(r).then(f => { funds = f; paintFunds(); });
   $("#zOpen").onclick = async () => {
@@ -743,23 +748,38 @@ function openZap(r, size) {
     if (over.length && !confirm(`Entry check bilang jangan:\n${over.join("\n")}\n\nTetap buka? (dicatat sebagai override)`)) return;
     const szLabel = isSolZap ? `${cur.rawSz} SOL (${fmtUsd(cur.sz)})` : fmtUsd(cur.sz);
     const btn = $("#zOpen"), message = $("#zMsg");
-    delete message.dataset.operation;
+    if (message.dataset.operation || desk.submitting) return;
+    let timer;
     btn.disabled = true;
     try {
       message.textContent = practice() ? "Simulasi di chain…" : "Approve (kalau perlu) + simulasi + kirim… (±10–60 detik)";
       const openBody = { pool: r.pool, symbol: r.symbol, usd: cur.sz, slices: cur.slices, top: cur.top, bottom: cur.bottom, override: over.length > 0, counterThesis: ct, volTriageNote: vt, regime: reg };
       if (isSolZap) openBody.sol = cur.rawSz;
+      if (isSolZap && !practice()) {
+        timer=setInterval(async()=>{
+          if (!message.isConnected || !desk.submitting || !$("#liveReview") || $("#liveReview").open) return;
+          const info=await syncDesk();
+          const active=info?.items.find(i=>i.chain==="solana" && i.action==="open" && i.locked);
+          if (active && timer && desk.submitting)
+            message.textContent=ladderStatus(active);
+        },3000);
+      }
       const s = await trade.call("/api/trade/open", openBody);
-      if (isSolZap && s.status==="confirmation_unknown" && s.operationId) {
+      if (isSolZap && ["confirmation_unknown","partial"].includes(s.status) && s.operationId) {
         message.dataset.operation=s.operationId;
-        message.textContent="Menunggu konfirmasi Solana. Jangan kirim ulang.";
+        message.textContent=ladderStatus(s);
+        if (state.wallet) loadPortfolio(true);
         return;
       }
       message.innerHTML = s.ok ? `${stepsHtml(s)}<br>${s.dryRun ? "✓ Simulasi lolos." : `✓ Ladder kebuka${(s.positions || []).length ? ": posisi #" + s.positions.join(", #") : ""}.`}${practiceNote(s)}`
         : `<span class="neg">✗ ${esc(s.error || "gagal")}</span>`;
       if (s.ok && !s.dryRun) setTimeout(() => loadPortfolio(true), 4000);
     } catch (e) { message.innerHTML = `<span class="neg">✗ ${esc(e.message || e)}</span>`; }
-    finally { btn.disabled = !!message.dataset.operation || !trade.ready(); }
+    finally {
+      clearInterval(timer);
+      timer=null;
+      btn.disabled = !!message.dataset.operation || !trade.ready();
+    }
   };
 }
 
@@ -1284,6 +1304,22 @@ function stateWord(p) {
 // One signer per chain. The server owns the lock and the unresolved-operation record.
 const desk={items:[],mode:null,paused:false,filter:"all",submitting:false,seq:0};
 function localIcon(url) { return typeof url==="string" && /^\/(?![\\/])/.test(url); }
+function solanaPreview(plan) {
+  if (!plan || !Array.isArray(plan.slices)) return null;
+  const slices=plan.slices.map(s=>({...s,amount:Number(s.amount??s.sol)}));
+  const total=Number(plan.total??plan.sol);
+  if (!(total>0 && Number.isFinite(total) && Number.isFinite(plan.realEnd)) ||
+      slices.some(s=>!(s.amount>0) || ![s.amount,s.nearPct,s.farPct].every(Number.isFinite))) return null;
+  return {...plan,slices,total,quoteSymbol:"SOL"};
+}
+function ladderStatus(item) {
+  const {completed,total}=item.ladder||{};
+  const prefix=Number.isInteger(completed) && Number.isInteger(total) ?
+    `${completed}/${total} slice terkonfirmasi. ` : "";
+  if (item.locked) return prefix+"Eksekusi berjalan. Jangan kirim ulang.";
+  if (item.status==="partial") return prefix+"Sebagian ladder sudah masuk. Eksekusi berhenti. Cek Attention.";
+  return prefix+"Eksekusi berhenti. Status transaksi belum pasti. Cek Attention. Jangan kirim ulang.";
+}
 function locked() {
   const event=desk.items.find(r=>r.chain===chainId() && !r.ruleOnly);
   return event ? (event.checking?"Solana · dicek otomatis":event.locked?"Locked · sedang diproses":"Locked · rekonsiliasi") : "";
@@ -1387,9 +1423,9 @@ async function syncDesk() {
         msg.textContent=recovered.status==="confirmed" ? "✓ Ladder terkonfirmasi. Cek portfolio." :
           "Transaksi "+recovered.status+". Tidak dikirim ulang. Refresh harga sebelum mencoba lagi.";
         delete msg.dataset.operation;
-      } else if (current?.status==="partial") {
-        msg.textContent="Sebagian ladder sudah masuk. Periksa posisi di Attention.";
-      } else if (!current) {
+      } else if (current) {
+        msg.textContent=ladderStatus(current);
+      } else {
         msg.textContent="Status berubah. Cek Activity dan portfolio sebelum membuka lagi.";
         delete msg.dataset.operation;
       }
@@ -1434,6 +1470,7 @@ async function showAttention() {
   panel.innerHTML=data.items.map((r,i)=>`<article>
     <small>${esc(r.chain.toUpperCase())} / ${esc(r.action||"Trade")} · ${esc(r.id||"wallet")}</small>
     <h3 class="${r.locked?"muted":"warn"}">${esc(r.status)}</h3>
+    ${r.ladder ? `<p>${esc(ladderStatus(r))}</p>` : ""}
     ${r.checking
       ? "<p>Status dicek otomatis. Jangan kirim ulang. Kalau data tidak lengkap, verifikasi manual dulu.</p>":""}
     <p>Selesai · ${esc((r.completedStages||[]).filter(Boolean).join(", ")||"—")}</p>

@@ -44,6 +44,14 @@ def status(root, stores, practice):
                 row.update(chain=chain, locked=not free, requiresAttention=bool(free))
                 if not free:
                     row.update(status="running")
+                if chain == "solana" and item.get("action") in ("open", "reenter"):
+                    row["ladder"] = item.get("ladder")
+                    if not free:
+                        try:
+                            row["ladder"] = execution.ladder_progress(
+                                execution.events(directory / "execution-events.jsonl"))
+                        except (ValueError, KeyError, OSError):
+                            pass  # the executor may still be appending an event
                 if interrupted:
                     try:
                         log = execution.events(directory / "execution-events.jsonl")
