@@ -178,7 +178,7 @@ async function sellToSolInner(mint, rawAmount, opts) {
     if (BigInt(q.inAmount)!==amount || q.inputMint!==mint || q.outputMint!==WSOL) throw Error("Unexpected quote");
     beforeFirstSignature();
     tx.sign([signer]);
-    const sig=await submit(connection,tx,{blockhash:tx.message.recentBlockhash,lastValidBlockHeight:sw.lastValidBlockHeight},"swap");
+    const sig=await submit(connection,tx,{blockhash:tx.message.recentBlockhash,lastValidBlockHeight:sw.lastValidBlockHeight,quoteStarted:started},"swap");
     return settled(out,sig,amount);
   }
 
@@ -204,7 +204,7 @@ async function sellToSolInner(mint, rawAmount, opts) {
     if (sim.value.err) throw new Error(`simulation failed: ${simErr(sim)}`);
     if (dry) return { ...out, dryRun: true, simulated: true };
     checkQuote(minimum.toString(),fairLamports,maxLossPct,started);
-    return settled(out,await sendOnce(connection,tx,[signer],"swap"),amount);
+    return settled(out,await sendOnce(connection,tx,[signer],"swap",false,null,[],started),amount);
   }
 
   // --- all the ways to sell `amount`, in order; the first that works wins

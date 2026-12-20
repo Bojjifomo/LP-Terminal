@@ -63,6 +63,16 @@ addEventListener("load",()=>setTimeout(async()=>{
    await showAttention();
    check(document.querySelector("#reviewItems").textContent.includes("partial"),"attention");
    fit("drawer");
+   fake.items=[{id:"demo",chain:"solana",action:"reenter",operationId:"12345678abcdef",
+     auto:false,stage:"swap",completedStages:["close_position"],checking:true,requiresAttention:true,
+     status:"confirmation_unknown",hashes:["a".repeat(88),"b".repeat(88)]}];
+   await syncDesk();
+   const summary=()=>document.querySelector("#reviewItems").textContent;
+   check(summary().includes("#12345678") && summary().includes("Manual"),"operation identity");
+   fake.items=[{...fake.items[0],status:"partial",checking:false,swapOutcome:"expired"}];
+   await syncDesk();
+   check(summary().includes("Swap kedaluwarsa") && summary().includes("Belum ada bukti buka ulang"),"swap recovery");
+   fit("partial swap");
    document.querySelector("#attentionDrawer").close();
    fake.items=[];
    fake.lastSolanaExpiry={action:"open",status:"expired",hashes:["a".repeat(88)],delivery:{result:"accepted",forwards:2}};

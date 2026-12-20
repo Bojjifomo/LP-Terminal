@@ -471,6 +471,8 @@ def _dispatch(chain_id, action, params):
     wallet = str(params.get("wallet") or ad.wallet_from_env() or "").strip()
     sym = params.get("symbol") or params.get("token") or params.get("pool") or ""
     title = f"[{ad.meta['short']}] {action} {str(sym)[:16]}".strip()
+    if cid == "solana" and execution.operation_id.get():
+        title += " · #" + execution.operation_id.get()[:8]
     aid = feed.start(cid, action, title, symbol=str(sym) or None, auto_=bool(params.get("_auto")), practice=prac)
     _on_step = lambda m, hash_=None, ok=None: feed.step(aid, m, hash_=hash_, ok=ok)  # noqa: E731
     try:

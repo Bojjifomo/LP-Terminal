@@ -258,3 +258,32 @@ test("unsupported groups and oversized transactions are never truncated",async()
   const unknown={instructions:[...list,{programId:id("extra")}]};
   assert.equal(packCloses(sdk,[tx,unknown],"owner","program"),null);
 });
+
+for (const scenario of ["lost swap packet","quote aged","already observed"]) {
+  test(scenario+" uses a single signed payload and respects the quote window", async()=>{
+    const {rpc,tx}=mock();
+    const raw=[];
+    let reads=0;
+    rpc.sendRawTransaction=async(bytes,options)=>{
+      raw.push([Buffer.from(bytes),options]);
+      throw Error("GOAWAY");
+    };
+    rpc.getBlockHeight=async level=>level==="finalized" && reads>3?11:5;
+    rpc.getSignatureStatuses=async()=>{
+      if (++reads>=4) return {value:[{confirmationStatus:"confirmed",err:null}]};
+      return {value:[scenario==="already observed"?{confirmationStatus:"processed",err:null}:null]};
+    };
+    const start=Date.now()-(scenario==="quote aged"?14300:0);
+    await sendOnce(rpc,tx,[{}],"swap",false,null,[],start);
+    assert.equal(tx.count,1);
+    assert.equal(raw.length,scenario==="lost swap packet"?2:1);
+    if(raw.length===2) assert.deepEqual(raw[0],raw[1]);
+    assert.equal(raw[0][1].skipPreflight,false);
+  });
+}
+test("quote expired while fetching blockhash leaves swap unsigned",async()=>{
+  const {rpc,tx}=mock();
+  await assert.rejects(sendOnce(rpc,tx,[{}],"swap",false,null,[],Date.now()-16000),/Stale quote/);
+  assert.equal(tx.count,0);
+  assert.equal(rpc.sent,0);
+});

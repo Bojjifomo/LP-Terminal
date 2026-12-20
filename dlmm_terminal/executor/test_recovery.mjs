@@ -46,7 +46,18 @@ function run(scenario,script="open_ladder",slices=1){
     for(const name of ["open_ladder","safety","ladder","close_position","claim_fee","flip_bidask","reenter","recovery","../../lp_terminal/executors/trace"])
       copyFileSync(new URL(name+".mjs",import.meta.url),join(dir,name+".mjs"));
     writeFileSync(join(dir,"keys.mjs"),'export const loadSigner=()=>({publicKey:"owner"});');
-    writeFileSync(join(dir,"swap.mjs"),'export const sellToSol=async()=>({ok:false});');
+    writeFileSync(join(dir,"swap.mjs"),`
+      export async function sellToSol(mint,amount,opts) {
+        const scene=process.env.TEST_SCENE;
+        if (!scene.startsWith("group-token") || scene==="group-token-no-route") return {ok:false};
+        if(opts.dry) return {ok:amount==="300"};
+        if(amount!=="310") throw Error("must use the receipt, not preview or wallet");
+        if(scene==="group-token-unknown")
+          throw Object.assign(Error("GOAWAY"),{sent:true,signature:"a".repeat(88),
+            delivery:{result:"no_ack",forwards:1}});
+        return {ok:true,netLamports:"100000000",signature:"a".repeat(88)};
+      }
+    `);
     writeFileSync(join(dir,"rpc.mjs"),`
       import {appendFileSync} from "node:fs";
       const scene=process.env.TEST_SCENE;
@@ -88,7 +99,9 @@ function run(scenario,script="open_ladder",slices=1){
         getTransaction:async sig=>scene==="delayed" ? {transaction:{signatures:[sig]},meta:null} :
           batch && scene!=="group-unknown" && !(scene==="group-drop" && n===1) ?
           {transaction:{signatures:[sig],message:{accountKeys:["owner","p","q","r"]}},
-           meta:{err:null,preBalances:[300,123,123,123],postBalances:[12000000300,0,0,scene==="group-residual"?123:0]}} :
+           meta:{err:null,preBalances:[300,123,123,123],
+             postTokenBalances:scene.startsWith("group-token")?[{owner:"owner",mint:"token",uiTokenAmount:{amount:"310"}}]:[],
+             postBalances:[12000000300,0,0,scene==="group-residual"?123:0]}} :
           /close_position|claim_fee/.test(process.argv[1]) ?
           {transaction:{signatures:[sig],message:{accountKeys:["owner","p"]}},
            meta:{err:null,preBalances:[100,123],postBalances:[1000000100,0]}} : null
@@ -138,7 +151,9 @@ function run(scenario,script="open_ladder",slices=1){
             ["p","q","r"].map(id=>({...pos,publicKey:{toString:()=>id,toBase58:()=>id}})):[pos]};
         },
         getPosition:async()=>({publicKey:"p",positionData:{owner:"owner",
-          lowerBinId:0,upperBinId:7,totalXAmount:scene==="no-route"?"100.25":"0.00004",totalYAmount:1000000000}}),
+          lowerBinId:0,upperBinId:7,feeX:{isZero:()=>!scene.startsWith("group-token") && !process.argv[1].includes("claim_fee"),
+            toString:()=>scene.startsWith("group-token")?"100":"0"},
+          feeY:{isZero:()=>true,toString:()=>"0"},totalXAmount:scene==="no-route"?"100.25":"0.00004",totalYAmount:1000000000}}),
         removeLiquidity:async()=>{
           if (!scene.startsWith("group")) return [tx()];
           const id=s=>({equals:x=>x===s,toString:()=>s});
@@ -307,4 +322,27 @@ test("flip uses one confirmed group before opening on the bid side",()=>{
   assert.equal(data.ok,true);
   assert.deepEqual(events.filter(e=>e.confirmed).map(e=>e.stage),["close_position","flip"]);
   assert.equal(sends,2);
+});
+
+test("non-SOL fees alone require a route before any reentry close",()=>{
+  const {data,sends}=run("group-token-no-route","reenter",3);
+  assert.equal(data.sent,false);
+  assert.equal(sends,0);
+  assert.match(data.error,/Rute swap/);
+});
+test("uncertain swap after close records the initial credit but never reopens",()=>{
+  const {data,sends}=run("group-token-unknown","reenter",3);
+  assert.equal(data.ok,false);
+  assert.equal(data.stage,"swap");
+  assert.equal(data.leftover.closeTokenRaw,"310");
+  assert.equal(data.delivery.result,"no_ack");
+  assert.equal(data.opened,undefined);
+  assert.equal(sends,1);
+});
+test("reentry swaps the actual fee credit and funds three new slices from receipts",()=>{
+  const {data,sends}=run("group-token-ok","reenter",3);
+  assert.equal(data.ok,true);
+  assert.equal(data.solBack,12.1);
+  assert.equal(data.landedSlices,3);
+  assert.equal(sends,4);
 });

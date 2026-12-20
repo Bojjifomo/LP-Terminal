@@ -3,6 +3,7 @@ import fcntl
 from contextvars import ContextVar
 
 sign_deadline = ContextVar("sign_deadline", default=0)
+operation_id = ContextVar("execution_operation", default="")
 _trace = ContextVar("execution_trace", default="")
 
 
@@ -158,7 +159,7 @@ def guarded(directory, chain, action, params, execute):
         record = dict(chain=chain, action=action, id=str(params.get("id") or "")[:120],
                       operationId=uuid.uuid4().hex, started=time.time(), status="running", recent=recent)
         if chain == "solana":
-            record.update(fingerprint=fingerprint, explicitKey=bool(key))
+            record.update(fingerprint=fingerprint, explicitKey=bool(key), auto=bool(params.get("_auto")))
         trace = root / "execution-events.jsonl"
         expired = Path(str(trace) + ".expired")
         expired.unlink(missing_ok=True)
@@ -166,12 +167,14 @@ def guarded(directory, chain, action, params, execute):
         write(state, record)
         try:
             deadline_token = sign_deadline.set(0)
+            op_token = operation_id.set(record["operationId"])
             token = _trace.set(str(trace.resolve()))
             try:
                 result = execute()
             finally:
                 sign_deadline.reset(deadline_token)
                 _trace.reset(token)
+                operation_id.reset(op_token)
             if not isinstance(result, dict) or type(result.get("ok")) is not bool:
                 result = unknown("result")
         except Exception:
@@ -192,7 +195,7 @@ def guarded(directory, chain, action, params, execute):
                          if isinstance(s,dict) and s.get("hash")], leftover=result.get("leftover"))
         log = events(trace)
         delivery = result.get("delivery")
-        if (chain == "solana" and action == "open" and isinstance(delivery, dict)
+        if (chain == "solana" and action in ("open","reenter","closeswap") and isinstance(delivery, dict)
                 and delivery.get("result") in ("accepted", "rate_limited", "no_ack", "mismatch")
                 and type(delivery.get("forwards")) is int and 0 <= delivery["forwards"] <= 2):
             record["delivery"] = {k: delivery[k] for k in ("result", "forwards")}
