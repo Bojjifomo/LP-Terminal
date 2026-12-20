@@ -28,13 +28,20 @@ def _record(directory):
 
 def status(root, stores, practice):
     rows = []
-    resolved = None
+    resolved = last_expiry = None
     for chain, store in stores.items():
         directory = root / chain
         with execution.exclusive(directory / "execution.lock") as free:
             item = _record(directory)
-            if chain == "solana" and free and item.get("resolvedAt", 0) > time.time() - 120:
-                resolved = {k:item.get(k) for k in ("operationId", "status", "action", "hashes")}
+            if chain == "solana" and free and item.get("resolvedAt"):
+                summary = {k:item.get(k) for k in ("operationId", "status", "action", "hashes",
+                                                    "ladder", "delivery", "started")}
+                if item["resolvedAt"] > time.time() - 120:
+                    resolved = summary
+                # Keep the last expired attempt inspectable after the toast
+                # expires. It is history, never a pending item or a retry.
+                if item.get("status") == "expired" and item.get("action") == "open":
+                    last_expiry = summary
             interrupted = free and item.get("status") == "running"
             if interrupted:
                 item.update(status="confirmation_unknown", requiresAttention=True)
@@ -69,7 +76,8 @@ def status(root, stores, practice):
                     r["chain"]==chain and r.get("id")==gid for r in rows):
                 rows.append(dict(chain=chain,id=gid,action="Auto",status="attention",
                                  requiresAttention=True,locked=False,ruleOnly=True))
-    return dict(ok=True,practice=practice,paused=paused(root),items=rows,solanaRecovery=resolved)
+    return dict(ok=True,practice=practice,paused=paused(root),items=rows,solanaRecovery=resolved,
+                lastSolanaExpiry=last_expiry)
 
 
 def reconcile(root, chain, body):

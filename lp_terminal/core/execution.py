@@ -184,6 +184,11 @@ def guarded(directory, chain, action, params, execute):
                       completedStages=result.get("completedStages") or [s.get("step") for s in result.get("steps") or []
                          if isinstance(s,dict) and s.get("hash")], leftover=result.get("leftover"))
         log = events(trace)
+        delivery = result.get("delivery")
+        if (chain == "solana" and action == "open" and isinstance(delivery, dict)
+                and delivery.get("result") in ("accepted", "rate_limited", "no_ack", "mismatch")
+                and type(delivery.get("forwards")) is int and 0 <= delivery["forwards"] <= 2):
+            record["delivery"] = {k: delivery[k] for k in ("result", "forwards")}
         if chain == "solana" and (progress := ladder_progress(log)):
             record["ladder"] = progress
         record["hashes"] = list(dict.fromkeys(record["hashes"] + [e["hash"] for e in log]))

@@ -1312,6 +1312,26 @@ function solanaPreview(plan) {
       slices.some(s=>!(s.amount>0) || ![s.amount,s.nearPct,s.farPct].every(Number.isFinite))) return null;
   return {...plan,slices,total,quoteSymbol:"SOL"};
 }
+function expiredOpen(item) {
+  const delivery=item.delivery;
+  const reason=({
+    accepted:"RPC menerima signature, tetapi transaksi tidak ditemukan di chain",
+    rate_limited:"RPC membatasi permintaan (429)",
+    no_ack:"Tidak ada tanda terima dari RPC",
+    mismatch:"Signature balasan RPC tidak cocok"
+  })[delivery?.result] || "Transaksi tidak ditemukan di chain";
+  return "Blockhash kedaluwarsa. "+reason+". Cek posisi sebelum buka lagi.";
+}
+function expiryHistory(item) {
+  if (item?.action!=="open" || item.status!=="expired") return "";
+  const sig=item.hashes?.[0];
+  if (typeof sig!=="string" || !/^[1-9A-HJ-NP-Za-km-z]{80,90}$/.test(sig)) return "";
+  const when=Number.isFinite(item.started) ? new Date(item.started*1000).toLocaleString("id-ID") : "";
+  return `<article><small>SOLANA / open · ${esc(when)}</small>
+    <h3>Riwayat · expired</h3><p>${esc(expiredOpen(item))}</p>
+    <p>Signature lokal · ${Number.isInteger(item.delivery?.forwards) ? item.delivery.forwards+" penerusan tambahan dengan signature yang sama" : "cek di explorer"}</p>
+    <code>${esc(sig)}</code></article>`;
+}
 function ladderStatus(item) {
   const {completed,total}=item.ladder||{};
   const prefix=Number.isInteger(completed) && Number.isInteger(total) ?
@@ -1410,8 +1430,12 @@ async function syncDesk() {
       for (const [id,note] of Object.entries(state.note || {})) {
         if (note?.operationId===recovered.operationId) delete state.note[id];
       }
-      if ($("#attentionDrawer").open) $("#attentionDrawer").close();
+      if ($("#attentionDrawer").open) {
+        if (r.lastSolanaExpiry) renderAttention(r);
+        else $("#attentionDrawer").close();
+      }
       toast(recovered.status==="confirmed" ? "Solana · posisi sudah masuk. Jangan buka ulang." :
+        recovered.status==="expired" && recovered.action==="open" ? "Solana · expired. Detail di Attention." :
         "Solana · "+recovered.status+" · kunci dibuka otomatis. Tidak ada pengiriman ulang.");
       if(state.wallet) loadPortfolio(true);
     }
@@ -1421,6 +1445,7 @@ async function syncDesk() {
       const current=r.items.find(i=>i.operationId===id);
       if (recovered?.operationId===id) {
         msg.textContent=recovered.status==="confirmed" ? "✓ Ladder terkonfirmasi. Cek portfolio." :
+          recovered.status==="expired" && recovered.action==="open" ? expiredOpen(recovered)+" Signature di Attention." :
           "Transaksi "+recovered.status+". Tidak dikirim ulang. Refresh harga sebelum mencoba lagi.";
         delete msg.dataset.operation;
       } else if (current) {
@@ -1466,7 +1491,12 @@ async function showAttention() {
   panel.textContent="Memuat eksekusi…";
   const data=await syncDesk();
   if (!data) {panel.textContent="Gagal membaca status. Tutup dan buka lagi.";return;}
-  if (!data.items.length) {panel.textContent="Tidak ada eksekusi tertunda.";return;}
+  renderAttention(data);
+}
+function renderAttention(data) {
+  const panel=$("#reviewItems");
+  const history=expiryHistory(data.lastSolanaExpiry);
+  if (!data.items.length && !history) {panel.textContent="Tidak ada eksekusi tertunda.";return;}
   panel.innerHTML=data.items.map((r,i)=>`<article>
     <small>${esc(r.chain.toUpperCase())} / ${esc(r.action||"Trade")} · ${esc(r.id||"wallet")}</small>
     <h3 class="${r.locked?"muted":"warn"}">${esc(r.status)}</h3>
@@ -1482,7 +1512,7 @@ async function showAttention() {
        <p>Verifikasi manual di explorer dan wallet. Pastikan tidak ada transaksi pending. Membuka kunci tidak mengirim transaksi atau mengaktifkan rule.</p>
        <label><input type="checkbox"> Saya sudah memeriksa riwayat, saldo dan posisi.</label>
        <button disabled data-resolve="${i}">Catat verifikasi & buka kunci</button></div>`}
-  </article>`).join("");
+  </article>`).join("")+history;
   panel.querySelectorAll("[data-review]").forEach(b=>b.onclick=()=>{
     b.hidden=true;
     const area=b.nextElementSibling, save=area.querySelector("button"), r=data.items[+b.dataset.review];

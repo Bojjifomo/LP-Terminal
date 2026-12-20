@@ -56,9 +56,12 @@ function run(scenario,script="open_ladder",slices=1){
       export const connectionFor=()=>({
         getLatestBlockhash:async()=>({blockhash:"mock",lastValidBlockHeight:100}),
         getBalance:async()=>["instar","sdk","recent","delayed","position"].includes(scene)?55480000000:scene==="poor"?0:2000000000,
-        getBlockHeight:async()=>50,
-        simulateTransaction:async()=>({value:{err:scene==="reject" || (scene==="part"&&n>0)
-          ? {InstructionError:[1,{Custom:6002}]} : null}}),
+        getBlockHeight:async()=>scene==="stale" && reads ? 101 : 50,
+        simulateTransaction:async()=>{
+          if(scene==="stale") reads++;
+          return {value:{err:scene==="reject" || (scene==="part"&&n>0)
+            ? {InstructionError:[1,{Custom:6002}]} : null}};
+        },
         sendRawTransaction:async()=>{
           appendFileSync(process.env.TEST_SENDS,"x");
           n++; reads=0;
@@ -222,4 +225,12 @@ test("position evidence requires a funded DLMM account with the exact owner, pai
   assert.equal(await check(),false);
   account=null;
   assert.equal(await check(),false);
+});
+
+test("a blockhash expiring during signed simulation never reaches the send RPC",()=>{
+  const {data,events,sends}=run("stale");
+  assert.equal(data.ok,false);
+  assert.equal(data.sent,false);
+  assert.equal(sends,0);
+  assert.equal(events.length,0);
 });
