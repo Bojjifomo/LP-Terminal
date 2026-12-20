@@ -8,10 +8,13 @@
 //        [--dry-run --owner PK]   read positions, quote the sale, print the plan; sends nothing
 //
 // Without --reopen it is "close and swap to SOL". One JSON line on stdout. Needs the trading key (not --dry-run).
+import { unsent, reopenBudget, rawFloor } from "./recovery.mjs";
+import { planLadder } from "./ladder.mjs";
 import { childResult, checkPrice } from "./safety.mjs";
 import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { writeSync } from "node:fs";
 import path from "node:path";
 import { loadSigner } from "./keys.mjs";
 import { tradeConnection, rpcStats } from "./rpc.mjs";
@@ -25,8 +28,17 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const WSOL = "So11111111111111111111111111111111111111112";
 const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i > 0 ? process.argv[i + 1] : d; };
 const flag = n => process.argv.includes(`--${n}`);
-const out = o => process.stdout.write(JSON.stringify({ ...o, rpc: rpcStats() }, (k, v) => (typeof v === "bigint" ? v.toString() : v)) + "\n");
-const fail = (error, extra) => { out({ ok: false, error, ...(extra || {}) }); process.exit(1); };
+const out = o => writeSync(1,JSON.stringify({ ...o, rpc: rpcStats() }, (k, v) => (typeof v === "bigint" ? v.toString() : v)) + "\n");
+let phase="prepare";
+const fail = (error, extra) => {
+  out(phase==="prepare" ? {...unsent(error,"prepare"),...extra} :
+    {ok:false,sent:true,requiresAttention:true,status:"partial",stage:phase,error,...extra});
+  process.exit(1);
+};
+process.once("uncaughtException",e=>{
+  if (phase==="prepare") fail(e);
+  fail("Periksa posisi dan saldo setelah "+phase);
+});
 function child(script,args) {
   try {
     return childResult(execFileSync("node",[path.join(here,script),...args],{encoding:"utf8",maxBuffer:1e8}),0);
@@ -50,13 +62,16 @@ const active = await dlmm.getActiveBin();
 
 // where each position stands now
 const view = [];
+// Resolve all positions against the chosen wallet and pair before the first close.
+const owned = dry ? null : new Map((await dlmm.getPositionsByUserAndLbPair(owner))
+  .userPositions.map(pos=>[String(pos.publicKey), pos]));
 for (const p of positions) {
-  const pos = await dlmm.getPosition(new PublicKey(p));
-  if (!pos.publicKey) fail("position not found: " + p);
+  const pos = owned ? owned.get(p) : await dlmm.getPosition(new PublicKey(p));
+  if (!pos?.publicKey) fail("position not found: " + p);
   const d = pos.positionData;
   const tok = Number(solIsX ? d.totalYAmount : d.totalXAmount), solAmt = Number(solIsX ? d.totalXAmount : d.totalYAmount);
   view.push({ position: p, lo: d.lowerBinId, hi: d.upperBinId, inRange: d.lowerBinId <= active.binId && active.binId <= d.upperBinId,
-    rawExact:String(solIsX ? d.totalYAmount : d.totalXAmount), solLamports: solAmt, tokenRaw: tok, holdsToken: tok > 0 });
+    rawExact:String(rawFloor(solIsX ? d.totalYAmount : d.totalXAmount)), solLamports: solAmt, tokenRaw: tok, holdsToken: tok > 0 });
 }
 
 const tokenBalance = async () => {
@@ -80,13 +95,36 @@ if (dry) {
 }
 
 if (!(maxLoss>0 && maxLoss<=50) || new Set(positions).size!==positions.length) fail("Invalid close parameters");
+const expected = view.reduce((a,v)=>a+BigInt(v.rawExact),0n);
+let target;
+if (reopen) {
+  const slices=Number(arg("slices","5")), top=Number(arg("top","0")), range=Number(arg("bottom","70"));
+  if (!(Number.isInteger(slices) && slices>=1 && slices<=20 && top>=0 && range>top && range<100)
+      || !["spot","bidask","curve"].includes(arg("strategy","spot").toLowerCase()))
+    fail("Invalid ladder");
+  target=planLadder({activeId:active.binId,binStep:lb.binStep,solIsX,lamports:1000000000n,slices,top,range,exact:true});
+  if (!target.slices.length) fail("Invalid ladder");
+  if (expected>0n) {
+    const quote=await sellToSol(tokenMint,String(expected),{connection,owner,maxLossPct:maxLoss,pool,dry:true,guardPreview:true});
+    if (!quote.ok) fail("No sale route",{error:"Rute swap belum tersedia dalam batas rugi. Posisi belum ditutup."});
+  }
+  await dlmm.refetchStates();
+  checkPrice(active.binId,(await dlmm.getActiveBin()).binId,lb.binStep,3);
+}
+phase="close";
 const closed = [];
 for (const p of positions) {
   const r = child("close_position.mjs", ["--pool", pool, "--position", p]);
   closed.push({position:p,...r});
-  if (!r?.ok) { out({ ok: false, step: "close", error: `close ${p} failed: ${r?.error || "?"}`, closed }); process.exit(1); }
+  if (!r?.ok) {
+    if (closed.length===1 && r?.sent===false && r.retryable===true && !r.requiresAttention) {
+      out(r);
+      process.exit(1);
+    }
+    fail("Close belum lengkap. Periksa saldo.",{closed});
+  }
 }
-const expected = view.reduce((a,v)=>a+BigInt(v.rawExact),0n);
+phase="swap";
 const gained = closed.reduce((a,r)=>a+BigInt(r.received?.[tokenMint] || 0),0n);
 if (expected>0n && gained<=0n) fail("Missing confirmed proceeds",{closed,sent:true,status:"partial"});
 let swap=null;
@@ -106,16 +144,18 @@ if (!reopen) {
   out({ok:true, mode:"close-swap",closed,swap,solBack:back,tokenMint,expectedTokenRaw:String(expected)});
   process.exit(0);
 }
-const available=(net-BigInt(positions.length)*41900000n)*999n/1000n;
+phase="reopen";
+const balance=BigInt(await connection.getBalance(owner,"confirmed"));
+const available=reopenBudget(net,balance,target.slices);
 const ask=arg("sol")?Number(arg("sol")):Number(available/1000000n)/1000;
 if (!(ask>=0.01 && Number.isSafeInteger(Math.round(ask*1e9)) && BigInt(Math.round(ask*1e9))<=available))
-  fail("Reopen exceeds proceeds",{closed,swap,sent:true,status:"partial"});
+  fail("SOL hasil close tidak cukup untuk deposit, rent dan biaya",{closed,swap,sent:true,status:"partial"});
 await dlmm.refetchStates();
 checkPrice(active.binId,(await dlmm.getActiveBin()).binId,lb.binStep,3);
 const opened = child("open_ladder.mjs", ["--reference-bin",String(active.binId),"--pool", pool, "--sol", String(ask), "--slices", arg("slices", "5"), "--bottom", arg("bottom", "70"),
   "--top", arg("top", "0"), "--strategy", arg("strategy", "spot")]);
 const landed = (opened?.results || []).filter(x => x && x.ok).length;
 out({ ok: !!opened?.ok, mode: "reenter", closed, swap, sent:true, solBack: back, reopenSol: ask, opened, landedSlices: landed,
-  ...(opened?.ok ? {} : { step: "reopen", error: (landed ? `re-opened ${landed} slice(s) only: ` : "re-open failed, the SOL is in the wallet: ") + (opened?.error || "?") }),
+  ...(opened?.ok ? {} : { step: "reopen", error: (landed ? `re-opened ${landed} slice(s) only: ` : "re-open belum terverifikasi: ") + (opened?.error || "?") }),
   ...(!opened?.ok ? {status:"partial",requiresAttention:true} : {}) });
 process.exit(opened?.ok ? 0 : 1);

@@ -506,7 +506,7 @@ const trade = {
       if (isLongTrade) {
         const latest=await syncDesk();
         if (!latest || latest.practice!==this.info?.practice) throw Error("Mode berubah. Refresh terminal.");
-        if (locked()) throw Error("Eksekusi terkunci. Periksa Reconciliation.");
+        if (locked()) throw Error(locked());
         if (!latest.practice) await confirmLive(url.split("/").pop(),body,summary);
       }
       const payload = Object.assign({}, body, { pin: this.pin }, isLongTrade ?
@@ -818,7 +818,7 @@ function swapCostNote(p) {
 const swapPos = p => act(p, "/api/trade/closeswap", {},
   `CLOSE + SWAP ${posName(p)}\nClose, lalu jual token yang keluar ke ${p.quoteSymbol} (batal kalau > max loss di bawah harga pool).${swapCostNote(p)}\n\nLanjut?`,
   s => s.dryRun ? "Close lolos; jual token baru jalan kalau live." : "closed + swapped");
-const reenterPos = p => act(p, "/api/trade/reenter", {},
+const reenterPos = p => act(p, "/api/trade/reenter", chainId()==="solana" ? {ids:idsOf(p)} : {},
   `RE-ENTRY ${posName(p)}\n1) Close (fee ikut)\n2) Jual token yang keluar ke ${p.quoteSymbol} (batal kalau > max loss di bawah harga pool)\n3) Buka lagi dengan bentuk yang sama: ${shapeWord(p)}, ${p.quoteSymbol} saja, tepat di bawah harga sekarang${swapCostNote(p)}\n\nTidak ada token yang dibeli. Lanjut?`,
   s => s.noop ? "Range sudah tepat di bawah harga dengan bentuk yang sama: tidak ada yang diubah." : s.dryRun ? `Close lolos; range baru ${shapeWord(p)}, ${p.quoteSymbol} saja, baru jalan kalau live.` : "re-entry selesai, range sama di harga sekarang");
 const tokLbl = t => (t && (t.symbol || String(t.token || t.mint || "?").slice(0, 8))) || "?";
@@ -1279,7 +1279,7 @@ const desk={items:[],mode:null,paused:false,filter:"all",submitting:false,seq:0}
 function localIcon(url) { return typeof url==="string" && /^\/(?![\\/])/.test(url); }
 function locked() {
   const event=desk.items.find(r=>r.chain===chainId() && !r.ruleOnly);
-  return event ? (event.locked?"Locked · sedang diproses":"Locked · rekonsiliasi") : "";
+  return event ? (event.checking?"Solana · dicek otomatis":event.locked?"Locked · sedang diproses":"Locked · rekonsiliasi") : "";
 }
 function rangeData(p) {
   let lo=toNum(p.rangeMin), hi=toNum(p.rangeMax), px=toNum(p.price??p.priceUsd??p.tokenUsd);
@@ -1361,9 +1361,19 @@ async function syncDesk() {
     const r=await getJson("/api/execution",null,8000);
     if (seq!==desk.seq) return null;
     if (!r.ok || typeof r.practice!=="boolean" || typeof r.paused!=="boolean" || !Array.isArray(r.items)) throw Error("Invalid status");
+    const recovered=r.solanaRecovery;
+    if(chainId()==="solana" && recovered && recovered.operationId!==desk.recovered){
+      desk.recovered=recovered.operationId;
+      if ($("#attentionDrawer").open) $("#attentionDrawer").close();
+      toast(recovered.status==="confirmed" ? "Solana · posisi sudah masuk. Jangan buka ulang." :
+        "Solana · "+recovered.status+" · kunci dibuka otomatis. Tidak ada pengiriman ulang.");
+      if(state.wallet) loadPortfolio(true);
+    }
     const changed=JSON.stringify(desk.items)!==JSON.stringify(r.items);
     Object.assign(desk,{items:r.items,paused:r.paused,mode:r.practice});
     const n=r.items.filter(i=>i.requiresAttention).length;
+    const checking=r.items.filter(i=>i.checking).length;
+    const manual=n-checking;
     const running=r.items.filter(i=>i.locked).length;
     $("#autoState").textContent=r.paused?"Auto · dijeda":"Auto · siap";
     $("#pauseAll").disabled=false;
@@ -1371,7 +1381,7 @@ async function syncDesk() {
     $("#pauseAll").classList.toggle("resume",r.paused);
     $("#attentionBtn").textContent="Attention · "+n;
     $("#notice").classList.toggle("hidden",!n && !running);
-    $("#notice").textContent=[n?n+" perlu rekonsiliasi":"",running?running+" sedang berjalan":""].filter(Boolean).join("  /  ")+"   →   Detail eksekusi";
+    $("#notice").textContent=[manual?manual+" perlu rekonsiliasi":"",checking?checking+" dicek otomatis":"",running?running+" sedang berjalan":""].filter(Boolean).join("  /  ")+"   →   Detail eksekusi";
     $("#practiceBar").classList.toggle("live",!r.practice);
     $("#practiceBar").textContent=r.practice?"PRACTICE MODE":"LIVE REAL MONEY";
     if(changed && state.pf) renderPortfolio();
@@ -1397,11 +1407,13 @@ async function showAttention() {
   panel.innerHTML=data.items.map((r,i)=>`<article>
     <small>${esc(r.chain.toUpperCase())} / ${esc(r.action||"Trade")} · ${esc(r.id||"wallet")}</small>
     <h3 class="${r.locked?"muted":"warn"}">${esc(r.status)}</h3>
+    ${r.checking
+      ? "<p>Status dicek otomatis. Jangan kirim ulang. Kalau data tidak lengkap, verifikasi manual dulu.</p>":""}
     <p>Selesai · ${esc((r.completedStages||[]).filter(Boolean).join(", ")||"—")}</p>
     <p>Tahap terakhir · ${esc(r.stage||"belum terverifikasi")}</p>
     <p>Sisa eksposur · ${esc(r.leftover?JSON.stringify(r.leftover):"cek saldo dan posisi")}</p>
     ${(r.hashes||[]).map(h=>`<code>${esc(h)}</code>`).join("")||"<p>Hash belum tersedia</p>"}
-    ${r.ruleOnly?"<p>Periksa posisi lalu kelola rule Auto secara manual.</p>":r.locked?"<p>Tunggu hasil server.</p>":
+    ${r.ruleOnly?"<p>Periksa posisi lalu kelola rule Auto secara manual.</p>":r.locked?"<p>Tunggu hasil server.</p>":r.checking && Date.now()/1000-r.started<120?"<p>Menunggu konfirmasi Solana…</p>":
       `<button data-review="${i}">Reconcile</button><div hidden>
        <p>Verifikasi manual di explorer dan wallet. Pastikan tidak ada transaksi pending. Membuka kunci tidak mengirim transaksi atau mengaktifkan rule.</p>
        <label><input type="checkbox"> Saya sudah memeriksa riwayat, saldo dan posisi.</label>

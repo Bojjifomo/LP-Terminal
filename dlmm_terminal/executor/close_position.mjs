@@ -8,6 +8,7 @@
 // Sending prints one JSON line at the end: {"ok", "position", "signatures": [...]}.
 // --dry-run builds the transactions and simulates them without signing or sending.
 // Leftover memecoin from the range is NOT swapped to SOL here; sell it yourself (spec: leftovers cost -3.93 SOL).
+import { unsent } from "./recovery.mjs";
 import { sendOnce, proceeds } from "./safety.mjs";
 import { createRequire } from "node:module";
 import { loadSigner } from "./keys.mjs";
@@ -46,6 +47,11 @@ if (!dryRun && !signer) {
   process.exit(2);
 }
 
+let started=false;
+if (!dryRun) process.once("uncaughtException", e=>{
+  console.log(JSON.stringify(started ? {ok:false,requiresAttention:true,status:"confirmation_unknown"} : unsent(e,"close")));
+  process.exit(1);
+});
 const connection = connectionFor(rpc);  // counts requests (rpc stats in the JSON output)
 const dlmm = await DLMM.create(connection, new PublicKey(pool));
 const position = await dlmm.getPosition(new PublicKey(positionAddr));
@@ -61,6 +67,7 @@ const txs = await dlmm.removeLiquidity({
   shouldClaimAndClose: true,
 });
 
+if (!txs.length) throw Error("Missing close transactions");
 if (build) {
   // Built one after another by the wallet; each gets a fresh blockhash and a simulation.
   const out = [];
@@ -87,6 +94,7 @@ for (const [i, tx] of txs.entries()) {
     if (err) process.exitCode = 1;
   } else {
     try {
+      started=true;
       const sig = await sendOnce(connection, tx, [signer], "close_position");
       console.log(`  tx ${i + 1}: ${sig}`);
       sigs.push(sig);
@@ -95,6 +103,10 @@ for (const [i, tx] of txs.entries()) {
       for (const [mint, amount] of Object.entries(delta.tokens))
         received[mint] = String(BigInt(received[mint] || 0) + amount);
     } catch (e) {
+      if (!sigs.length && !e.sent) {
+        console.log(JSON.stringify(unsent(e,"close")));
+        process.exit(1);
+      }
       process.stdout.write(JSON.stringify({ rpc: rpcStats(), ok: false, position: positionAddr, signatures: sigs, sent:true, requiresAttention:true, status:e.status || "confirmation_unknown", error:"Check transaction receipts" }) + "\n");
       process.exit(1);
     }

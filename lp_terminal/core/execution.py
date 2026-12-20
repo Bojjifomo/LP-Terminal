@@ -126,6 +126,8 @@ def guarded(directory, chain, action, params, execute):
             return {**busy, "error": "Duplicate operation"}
         record = dict(chain=chain, action=action, id=str(params.get("id") or "")[:120],
                       operationId=uuid.uuid4().hex, started=time.time(), status="running", recent=recent)
+        if chain == "solana":
+            record.update(fingerprint=fingerprint, explicitKey=bool(key))
         trace = root / "execution-events.jsonl"
         expired = Path(str(trace) + ".expired")
         expired.unlink(missing_ok=True)
@@ -166,7 +168,9 @@ def guarded(directory, chain, action, params, execute):
             result.update(status="partial", requiresAttention=True, sent=True)
             record.update(status="partial",requiresAttention=True)
         if any(not e["confirmed"] and not any(x["confirmed"] and x["hash"] == e["hash"] for x in log) for e in log):
-            result = unknown(log[-1]["stage"], hashes=record["hashes"])
+            result = unknown(log[-1]["stage"], hashes=record["hashes"], leftover=record.get("leftover"))
+            if chain == "solana":
+                result["error"] = "Status transaksi belum pasti. Terminal mengecek otomatis. Jangan kirim ulang."
             record.update(status=result["status"], requiresAttention=True, stage=result["stage"])
         write(state, record)
         if record["requiresAttention"]:

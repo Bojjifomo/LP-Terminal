@@ -773,8 +773,8 @@ def execute_solana(action: str, body: dict, wallet: str, cfg: dict, on_step=None
         tw = d_node.trade_wallet(force=True)
     if not tw.get("ok"):
         if not d_node.key_configured():
-            return {"ok": False, "error": "belum ada SOLANA_PRIVATE_KEY / DLMM_PRIVATE_KEY di LP-Terminal/.env"}
-        return {"ok": False, "error": f"Solana executor/key gagal: {tw.get('error') or 'unknown error'}"}
+            return {"ok": False, "error": "Wallet Solana belum dikonfigurasi", "sent": False, "retryable": True}
+        return {"ok": False, "error": "Wallet Solana tidak dapat dibaca", "sent": False, "retryable": True}
     w = tw["pubkey"]
 
     def _resolve_positions() -> tuple[str, list[str]]:
@@ -809,7 +809,8 @@ def execute_solana(action: str, body: dict, wallet: str, cfg: dict, on_step=None
     if action == "claim":
         pool, pos_ids = _resolve_positions()
         if not pool or not pos_ids:
-            return {"ok": False, "error": "posisi Solana tidak ketemu (refresh portfolio dulu)"}
+            return {"ok": False, "error": "Posisi Solana tidak ditemukan. Refresh portfolio.",
+                    "sent": False, "retryable": True, "stage": "prepare"}
         from .core.execution import batch
         return batch(pos_ids, lambda pid: d_node.run("claim_fee.mjs",
                      ["--pool", pool, "--position", pid], timeout=300))
@@ -825,7 +826,8 @@ def execute_solana(action: str, body: dict, wallet: str, cfg: dict, on_step=None
     if action in ("closeswap", "reenter"):
         pool, pos_ids = _resolve_positions()
         if not pool or not pos_ids:
-            return {"ok": False, "error": "posisi Solana tidak ketemu (refresh portfolio dulu)"}
+            return {"ok": False, "error": "Posisi Solana tidak ditemukan. Refresh portfolio.",
+                    "sent": False, "retryable": True, "stage": "prepare"}
         pos = cfg["position"]
         args = ["--pool", pool, "--positions", ",".join(pos_ids),
                 "--maxloss", str(float(body.get("maxloss") or cfg["trade"]["maxLossPct"]))]
@@ -843,7 +845,8 @@ def execute_solana(action: str, body: dict, wallet: str, cfg: dict, on_step=None
     if action == "flip":
         pool, pos_ids = _resolve_positions()
         if not pool or not pos_ids:
-            return {"ok": False, "error": "posisi Solana tidak ketemu (refresh portfolio dulu)"}
+            return {"ok": False, "error": "Posisi Solana tidak ditemukan. Refresh portfolio.",
+                    "sent": False, "retryable": True, "stage": "prepare"}
         to = str(body.get("to") or "ask").lower()
         if to not in ("ask", "bid"):
             to = "ask"
