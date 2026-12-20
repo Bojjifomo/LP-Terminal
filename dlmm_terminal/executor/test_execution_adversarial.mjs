@@ -145,3 +145,74 @@ test("SDK notification for a reverted transaction cannot advance the ladder",asy
   await assert.rejects(sendOnce(rpc,tx,[{}],"open"),{status:"reverted",sent:true});
   assert.equal(rpc.sent,1);
 });
+
+test("ladder keeps the SDK forwarding window instead of giving up at three retries",async()=>{
+  const {tx,rpc}=mock();
+  let options;
+  rpc.sendRawTransaction=async(_,o)=>{options=o;throw Error("lost acknowledgement")};
+  rpc.getSignatureStatuses=async()=>({value:[options.maxRetries==null?{confirmationStatus:"confirmed",err:null}:null]});
+  assert.ok(await sendOnce(rpc,tx,[{}],"open"));
+  assert.equal(options.skipPreflight,false);
+  assert.equal(options.preflightCommitment,"confirmed");
+  assert.equal(tx.count,1);
+});
+
+test("a dropped packet can land with the exact same serialized signature",async()=>{
+  const {tx,rpc}=mock();
+  let sends=[],checks=0;
+  rpc.sendRawTransaction=async(raw,opts)=>{
+    sends.push([Buffer.from(raw),opts]);
+    throw Error("timeout");
+  };
+  rpc.getBlockHeight=async level=>level==="finalized" && ++checks>1 ? 20 : 5;
+  rpc.getSignatureStatuses=async()=>({value:[sends.length===2?{confirmationStatus:"confirmed",err:null}:null]});
+  rpc.getTransaction=async()=>null;
+  assert.ok(await sendOnce(rpc,tx,[{}],"open"));
+  assert.equal(tx.count,1);
+  assert.equal(sends.length,2);
+  assert.deepEqual(sends[0],sends[1]);
+});
+
+for(const scenario of ["processed","429","near expiry","cancelled","mismatch","non-ladder"]) {
+  test("no extra forward for "+scenario,async()=>{
+    const {tx,rpc}=mock();
+    let reads=0, signal;
+    rpc.sendRawTransaction=async()=>{
+      rpc.sent++;
+      if (scenario==="mismatch") return "other";
+      throw Error("timeout");
+    };
+    rpc.getBlockHeight=async level=>{
+      if (level==="finalized") return 5;
+      if (reads && scenario==="cancelled") {
+        signal({err:null});
+        await new Promise(resolve=>setImmediate(resolve));
+      }
+      return reads && scenario==="near expiry"?10:5;
+    };
+    if (scenario==="cancelled") rpc.onSignature=(_,cb)=>{signal=cb;return 4};
+    rpc.getSignatureStatuses=async()=>{
+      reads++;
+      if (reads>=4) return {value:[{confirmationStatus:"confirmed",err:null}]};
+      if (scenario==="429") throw Error("429");
+      return {value:[scenario==="processed"?{confirmationStatus:"processed",err:null}:null]};
+    };
+    await sendOnce(rpc,tx,[{}],scenario==="non-ladder"?"swap":"open");
+    assert.equal(tx.count,1);
+    assert.equal(rpc.sent,1);
+  });
+}
+
+test("later preflight refusal is not proof that an earlier packet failed",async()=>{
+  const {rpc,tx}=mock();
+  let reads=0;
+  rpc.getBlockHeight=async()=>5;
+  rpc.getSignatureStatuses=async()=>({value:[++reads>=4?{confirmationStatus:"confirmed",err:null}:null]});
+  rpc.sendRawTransaction=async()=>{
+    if (++rpc.sent===1) throw Error("timeout");
+    throw Object.assign(Error("refused"),{rejection:"BlockhashNotFound"});
+  };
+  await sendOnce(rpc,tx,[{}],"open");
+  assert.equal(tx.count,1);
+  assert.equal(rpc.sent,2);
+});

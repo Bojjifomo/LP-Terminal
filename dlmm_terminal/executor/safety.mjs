@@ -71,7 +71,7 @@ function recordFailure(sig,stage,outcome,err) {
 // Keep the original SDK subscription alive alongside recent HTTP reads.
 // Both observers refer to the same signed bytes, including after a lost send reply.
 // A confirmed status ends observation, a failed observer cannot win the race.
-async function observeSigned(connection,sig,expiry,accepted,probe) {
+async function observeSigned(connection,sig,expiry,accepted,probe,relay) {
   const control=new AbortController();
   const signal=control.signal;
   const hasSdk=typeof connection.onSignature==="function";
@@ -104,27 +104,42 @@ async function observeSigned(connection,sig,expiry,accepted,probe) {
     throw Error("Position not verified");
   }
   async function poll() {
-    let i=0;
+    let i=0, missing=0, relays=0, observed=false;
     while (!signal.aborted) {
       await sleep([accepted?350:0,500,1000,1500][i]??2000,undefined,{signal});
       try {
         // History lookup can be disabled or rate-limited even on a healthy trading node.
         const opts=i%5===4 ? {searchTransactionHistory:true} : undefined;
         const status=(await connection.getSignatureStatuses([sig],opts))?.value?.[0];
+        missing=status===null ? missing+1 : 0;
+        if (status!=null) observed=true; // includes a processed or failed packet
         if (["confirmed","finalized"].includes(status?.confirmationStatus) &&
             (status.err===null || status.err)) return {...status,via:"status"};
-      } catch {}
+      } catch { missing=0; }
       if (signal.aborted) break;
       if (connection.getTransaction && ((!accepted && i===0) || i%4===2)) {
         try {
           const tx=await connection.getTransaction(sig,{commitment:"confirmed",maxSupportedTransactionVersion:0});
+          if (tx!=null) observed=true;
           if (tx?.transaction?.signatures?.[0]===sig && tx.meta?.err===null)
             return {err:null,via:"receipt"};
         } catch {}
       }
       if (++i%3===0 && !signal.aborted) {
         try {
-          if (await connection.getBlockHeight("finalized")>expiry.lastValidBlockHeight) break;
+          const limit=expiry.lastValidBlockHeight;
+          const finalized=await connection.getBlockHeight("finalized");
+          if (finalized>limit) break;
+          // Only missing statuses can trigger forwarding. Never issue a new
+          // signature, change RPC, skip preflight or retry an observed packet.
+          if (relay && !observed && missing>=3 && relays<2 && !signal.aborted &&
+              Number.isSafeInteger(finalized) && finalized>=0 && finalized<limit) {
+            const height=await connection.getBlockHeight("confirmed");
+            if (!Number.isSafeInteger(height) || height<finalized || height>=limit || signal.aborted) continue;
+            relays++;
+            missing=0;
+            if (await relay()===false) observed=true;
+          }
         } catch {}
       }
     }
@@ -147,16 +162,23 @@ export async function submit(connection, tx, expiry, stage, finalOpen=false, sli
   if (["open","close_position"].includes(stage) && connection.simulateTransaction) {
     const {VersionedTransaction}=createRequire(import.meta.url)("@solana/web3.js");
     await simulateSigned(connection,raw,bytes=>VersionedTransaction.deserialize(bytes));
+    if (stage==="open") {
+      const height=await connection.getBlockHeight("confirmed");
+      if (!Number.isSafeInteger(height) || height>=expiry.lastValidBlockHeight)
+        throw Error("Blockhash expired before broadcast");
+    }
     beforeFirstSignature();
   }
   const progress=slice ? {slice:slice.number,slices:slice.count,endOfSlice:slice.last} : {};
   trace(sig,stage,false,{lastValidBlockHeight:expiry.lastValidBlockHeight,finalOpen,...progress});
-  let accepted=false;
+  // As with the original SDK path, leave forwarding to the RPC for the
+  // lifetime of the blockhash. Only open uses this delivery policy.
+  const options={skipPreflight:false,preflightCommitment:"confirmed",
+    ...(stage==="open" ? {} : {maxRetries:3})};
+  const forward=()=>trackedSend(()=>connection.sendRawTransaction(raw,options));
+  const delivery={result:"no_ack",forwards:0};
   try {
-    const id=await trackedSend(()=>connection.sendRawTransaction(raw,{
-      skipPreflight:false,preflightCommitment:"confirmed",maxRetries:3
-    }));
-    accepted=id===sig;
+    delivery.result=(await forward())===sig ? "accepted" : "mismatch";
   } catch (error) {
     if (error?.rejection) {
       recordFailure(sig,stage,"rejected",error.rejection);
@@ -164,15 +186,28 @@ export async function submit(connection, tx, expiry, stage, finalOpen=false, sli
       // earlier legs before deciding whether the wallet can be released.
       throw Object.assign(Error("RPC preflight rejected"),{sent:true,signature:sig,status:"rejected"});
     }
+    if (/429|too many requests/i.test(String(error?.message))) delivery.result="rate_limited";
+  }
+  async function relay() {
+    delivery.forwards++;
+    try {
+      const id=await forward();
+      if (id!==sig) return false;
+      delivery.result="accepted";
+    } catch (error) {
+      // A later refusal cannot disprove the original delivery.
+      if (error?.rejection) return false;
+    }
   }
   // Once transport has started, even an unexpected observer failure is sent.
   // Otherwise the outer slice builder could treat it as a pre-send failure.
-  const status=await observeSigned(connection,sig,expiry,accepted,slice?.probe).catch(()=>null);
+  const retry=stage==="open" && delivery.result!=="mismatch" ? relay : null;
+  const status=await observeSigned(connection,sig,expiry,delivery.result==="accepted",slice?.probe,retry).catch(()=>null);
   if (status?.err && status.confirmationStatus==="finalized") {
     recordFailure(sig,stage,"reverted",status.err);
   }
   if (status?.err!==null) throw Object.assign(Error(status?.err?"Transaction reverted":"Confirmation unknown"),
-    {sent:true,signature:sig,requiresAttention:true,status:status?.err?"reverted":"confirmation_unknown"});
+    {sent:true,signature:sig,delivery,requiresAttention:true,status:status?.err?"reverted":"confirmation_unknown"});
   try { trace(sig,stage,true,{...progress,via:status.via}); } catch { throw Object.assign(Error("Trace failure"),{sent:true,signature:sig}); }
   return sig;
 }

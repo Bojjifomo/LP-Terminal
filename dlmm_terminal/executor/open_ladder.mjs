@@ -215,7 +215,7 @@ for (const [i, s] of plan.slices.entries()) {
       r.error = e.sent || created ? "Periksa hasil transaksi" : errText(e);
       if (created || e.sent) {
         Object.assign(r,{ok:false,partial:true,signatures:sigs,signature:e.signature});
-        out({ok:false,sent:true,requiresAttention:true,status:e.status || "partial",stage:"open",results,error:"Status transaksi sedang diperiksa. Jangan buka ulang."});
+        out({ok:false,sent:true,requiresAttention:true,status:e.status || "partial",stage:"open",delivery:e.delivery,results,error:"Status transaksi sedang diperiksa. Jangan buka ulang."});
         process.exit(1);
       }
       if (e.final || attempt===3) break;

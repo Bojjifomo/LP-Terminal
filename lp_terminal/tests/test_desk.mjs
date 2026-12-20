@@ -107,3 +107,20 @@ test("native SOL preview and a stopped 1/3 ladder are never rendered as a runnin
   assert.match(c.ladderStatus({ladder,locked:true}),/1\/3.*berjalan/);
   assert.match(c.ladderStatus({ladder,status:"confirmation_unknown"}),/1\/3.*berhenti.*Jangan kirim ulang/);
 });
+
+test("expired opens identify the delivery outcome and retain the public signature",async()=>{
+  const c=setup();
+  c.toast=()=>{};
+  c.trade={ready:()=>true};
+  const msg=c.$("#zMsg");
+  msg.dataset={operation:"expired-open"};
+  const item={operationId:"expired-open",action:"open",status:"expired",
+    hashes:["a".repeat(88)],delivery:{result:"rate_limited",forwards:1}};
+  c.response={ok:true,items:[],practice:false,paused:false,solanaRecovery:item};
+  await c.syncDesk();
+  assert.match(msg.textContent,/429.*Attention/);
+  assert.equal(c.$("#zOpen").disabled,false);
+  assert.match(c.expiryHistory(item),/a{88}/);
+  assert.doesNotMatch(c.expiryHistory(item),/data-review|button/);
+  assert.equal(c.expiryHistory({...item,hashes:["bad id"]}),"");
+});

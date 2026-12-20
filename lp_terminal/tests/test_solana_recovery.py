@@ -112,6 +112,28 @@ class Recovery(unittest.TestCase):
         self.assertEqual(self.check(),"expired")
         self.assertFalse(self.state()["requiresAttention"])
 
+    def test_expired_open_keeps_only_public_evidence_after_toast(self):
+        def submit():
+            self.trace.write_text(json.dumps(dict(hash=SIG,stage="open",confirmed=False,
+                                                  lastValidBlockHeight=100,slice=1,slices=3)))
+            return execution.unknown("open", delivery={"result":"rate_limited","forwards":1,
+                                                       "raw":"discard"})
+        execution.guarded(self.root,"solana","open",{},submit)
+        self.check()
+        self.height+=10
+        self.assertEqual(self.check(),"expired")
+        stores={"solana":Mock(view=lambda:{"rules":{}})}
+        with patch.object(cockpit.time,"time",return_value=self.state()["resolvedAt"]+180):
+            data=cockpit.status(self.root,stores,False)
+        self.assertIsNone(data["solanaRecovery"])
+        self.assertEqual(data["items"],[])
+        history=data["lastSolanaExpiry"]
+        self.assertEqual(history["hashes"],[SIG])
+        self.assertEqual(history["delivery"],{"result":"rate_limited","forwards":1})
+        self.assertNotIn("discard",str(self.state()))
+        execution.guarded(self.root,"solana","open",{},lambda:{"ok":True})
+        self.assertIsNone(cockpit.status(self.root,stores,False)["lastSolanaExpiry"])
+
     def test_found_receipt_vetoes_expiry(self):
         self.start()
         self.check()

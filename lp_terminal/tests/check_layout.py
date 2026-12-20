@@ -64,6 +64,13 @@ addEventListener("load",()=>setTimeout(async()=>{
    check(document.querySelector("#reviewItems").textContent.includes("partial"),"attention");
    fit("drawer");
    document.querySelector("#attentionDrawer").close();
+   fake.items=[];
+   fake.lastSolanaExpiry={action:"open",status:"expired",hashes:["a".repeat(88)],delivery:{result:"accepted",forwards:2}};
+   await showAttention();
+   check(document.querySelector("#reviewItems").textContent.includes("a".repeat(88)),"expired signature");
+   check(!document.querySelector("#reviewItems [data-review]"),"no manual review on expired");
+   fit("expired");
+   document.querySelector("#attentionDrawer").close();
    fake.practice=false;fake.items=[];
    await syncDesk();
    check(document.querySelector("#practiceBar").textContent==="LIVE REAL MONEY","live");
