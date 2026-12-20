@@ -49,6 +49,12 @@ def resolve(item, log, read):
     values = statuses["value"]
     if not isinstance(values, list) or len(values) != len(sigs):
         return None
+    # One or more confirmed closes followed by a terminal swap. A missing
+    # last signature can explain a partial, never unlock or authorize trading.
+    close_swap = (item.get("action") in ("reenter","closeswap") and len(sends)>1
+                  and sends[-1].get("stage")=="swap"
+                  and all(e.get("stage")=="close_position" and e["hash"] in confirmed
+                          for e in sends[:-1]))
     outcomes = []
     for event, status in zip(sends, values):
         if status is None:
@@ -69,7 +75,8 @@ def resolve(item, log, read):
             # infer failure from one missing result or a local wall-clock timeout.
             expiry = event.get("lastValidBlockHeight")
             if (type(expiry) is not int or expiry <= 0 or event["hash"] in confirmed
-                    or len(sigs) != 1 or not 0 <= time.time()-item["started"] < 1200):
+                    or (len(sigs) != 1 and not (close_swap and event is sends[-1]))
+                    or not 0 <= time.time()-item["started"] < 1200):
                 return None
             height = read("getBlockHeight", [{"commitment": "finalized"}])
             if type(height) is not int or height <= expiry + 32:
@@ -91,6 +98,11 @@ def resolve(item, log, read):
             return None
     progress = execution.ladder_progress(log, [sig for sig, state in zip(sigs, outcomes) if state == "confirmed"])
     extra = {"ladder": progress} if progress else {}
+    if close_swap:
+        # Even a finalized swap doesn't prove the amount received or a reopen.
+        completed = [e["stage"] for e,state in zip(sends,outcomes) if state=="confirmed"]
+        return {"status":"partial", "requiresAttention":True, "stage":"swap",
+                "swapOutcome":outcomes[-1], "completedStages":completed}
     if all(s == "confirmed" for s in outcomes):
         # A submitted slice is not necessarily the whole ladder.
         if (sends[-1]["stage"] != "open" or sends[-1].get("finalOpen") is not True

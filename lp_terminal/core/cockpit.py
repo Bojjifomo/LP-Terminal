@@ -47,7 +47,7 @@ def status(root, stores, practice):
                 item.update(status="confirmation_unknown", requiresAttention=True)
             if not free or item.get("requiresAttention"):
                 row = {k:item.get(k) for k in ("id","operationId","action","stage","completedStages",
-                                                 "hashes","leftover","started","status")}
+                                                 "hashes","leftover","started","status","auto","swapOutcome","delivery")}
                 row.update(chain=chain, locked=not free, requiresAttention=bool(free))
                 if not free:
                     row.update(status="running")

@@ -71,7 +71,9 @@ for (const p of positions) {
   const d = pos.positionData;
   const tok = Number(solIsX ? d.totalYAmount : d.totalXAmount), solAmt = Number(solIsX ? d.totalXAmount : d.totalYAmount);
   view.push({ position: p, lo: d.lowerBinId, hi: d.upperBinId, inRange: d.lowerBinId <= active.binId && active.binId <= d.upperBinId,
-    rawExact:String(rawFloor(solIsX ? d.totalYAmount : d.totalXAmount)), solLamports: solAmt, tokenRaw: tok, holdsToken: tok > 0 });
+    // Closing claims swap fees too, even when all principal is already SOL.
+    rawExact:String(rawFloor(solIsX ? d.totalYAmount : d.totalXAmount) +
+      rawFloor((solIsX ? d.feeY : d.feeX) ?? 0)), solLamports: solAmt, tokenRaw: tok, holdsToken: tok > 0 });
 }
 
 const tokenBalance = async () => {
@@ -143,7 +145,18 @@ if (expected>0n && gained<=0n) fail("Missing confirmed proceeds",{closed,sent:tr
 let swap=null;
 if (gained > 0n) {
   // Jupiter, else straight into this pool; never more than --maxloss % under the pool price.
-  const res = await sellToSol(tokenMint, gained.toString(), { connection, signer, owner, maxLossPct: maxLoss, pool });
+  let res;
+  try {
+    res = await sellToSol(tokenMint, gained.toString(), { connection, signer, owner, maxLossPct: maxLoss, pool });
+  } catch (e) {
+    // A split sale may have settled earlier pieces. Never present the initial
+    // close credit as the current balance or use it to build a second sale.
+    fail("Close selesai. Periksa hasil swap sebelum melanjutkan.", {
+      closed, signatures:[e.signature].filter(Boolean), delivery:e.delivery,
+      leftover:{mint:tokenMint,closeTokenRaw:String(gained),closeLamports:String(
+        closed.reduce((sum,r)=>sum+BigInt(r.lamports),0n))}
+    });
+  }
   if (!res.ok) {
     const remaining=gained-BigInt(res.soldRaw || 0);
     fail("Incomplete conversion",{closed,swap:res,step:"swap",sent:true,status:"partial",

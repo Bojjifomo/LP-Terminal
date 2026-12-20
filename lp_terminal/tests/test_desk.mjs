@@ -124,3 +124,13 @@ test("expired opens identify the delivery outcome and retain the public signatur
   assert.doesNotMatch(c.expiryHistory(item),/data-review|button/);
   assert.equal(c.expiryHistory({...item,hashes:["bad id"]}),"");
 });
+
+test("a closed ladder and a missing swap never imply a reopened position",()=>{
+  const c=setup();
+  const row={chain:"solana",action:"reenter",stage:"swap",completedStages:["close_position"],checking:true};
+  assert.match(c.swapProgress(row),/Jangan kirim ulang/);
+  assert.match(c.swapProgress({...row,swapOutcome:"expired"}),/kedaluwarsa/);
+  assert.match(c.swapProgress({...row,swapOutcome:"confirmed"}),/Belum ada bukti buka ulang/);
+  assert.match(c.swapProgress({...row,action:"closeswap"}),/tidak membuka posisi/);
+  assert.equal(c.swapProgress({...row,stage:"open"}),"");
+});

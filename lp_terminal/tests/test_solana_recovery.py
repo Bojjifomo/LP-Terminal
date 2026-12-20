@@ -221,3 +221,82 @@ class Recovery(unittest.TestCase):
             self.assertFalse(reply["sent"])
             self.assertFalse(self.state()["requiresAttention"])
             self.assertFalse(reply.get("locked"))
+
+    def after_close(self, action="reenter"):
+        def submit():
+            close = dict(hash="b"*88, stage="close_position", confirmed=False)
+            swap = dict(hash=SIG, stage="swap", confirmed=False, lastValidBlockHeight=100)
+            self.trace.write_text("".join(json.dumps(e)+"\n" for e in (close, {**close, "confirmed":True}, swap)))
+            return execution.unknown("swap", leftover={"closeTokenRaw":"10972489164"})
+        execution.guarded(self.root, "solana", action, {"id":"sol-test"}, submit)
+        self.statuses = [OK, None]
+
+    def test_expired_swap_after_group_close_is_partial_never_replayed(self):
+        for action in ("closeswap", "reenter"):
+            with self.subTest(action=action):
+                self.after_close(action)
+                self.check()
+                self.assertEqual(self.state()["status"],"confirmation_unknown")
+                self.height += 9
+                self.assertEqual(self.check(),"partial")
+                item=self.state()
+                self.assertEqual(item["swapOutcome"],"expired")
+                self.assertEqual(item["completedStages"],["close_position"])
+                self.assertEqual(item["leftover"]["closeTokenRaw"],"10972489164")
+                self.assertTrue(item["requiresAttention"])
+                fn=Mock()
+                self.assertTrue(execution.guarded(self.root,"solana",action,{},fn)["locked"])
+                fn.assert_not_called()
+                self.file.unlink()
+
+    def test_late_swap_receipt_cannot_imply_a_reopen(self):
+        self.after_close()
+        self.check()
+        self.receipt={"transaction":{"signatures":[SIG]},"meta":{"err":None}}
+        self.height+=9
+        self.assertEqual(self.check(),"partial")
+        self.assertEqual(self.state()["swapOutcome"],"confirmed")
+        self.assertEqual(self.state()["completedStages"],["close_position","swap"])
+        self.assertTrue(self.state()["requiresAttention"])
+
+    def test_unfinalized_close_never_proves_expired_swap(self):
+        self.after_close()
+        self.statuses=[{"confirmationStatus":"confirmed","err":None},None]
+        self.check()
+        self.height+=10
+        self.assertIsNone(self.check())
+        self.assertNotIn("missingHeight",self.state())
+
+    def test_reverted_swap_does_not_erase_close(self):
+        self.after_close()
+        self.statuses=[OK,FAIL]
+        self.assertEqual(self.check(),"partial")
+        self.assertEqual(self.state()["swapOutcome"],"reverted")
+        self.assertTrue(self.state()["requiresAttention"])
+
+    def test_activity_attention_and_executor_keep_the_same_intent(self):
+        from dlmm_terminal import node
+        from lp_terminal import engines, web
+        cfg={"trade":{"maxLossPct":5}, "position":{"ladderSlices":3, "rangeBottomPct":65}}
+        for action in ("reenter", "closeswap"):
+            with self.subTest(action=action), patch.object(web,"init_runtime"), patch.dict(
+                 web.ADAPTERS, {"solana":Mock(meta={"short":"SOL"})}), \
+                 patch.object(web,"DATA",self.root), patch.object(web,"practice_mode",return_value=False), \
+                 patch.object(web,"load_chain_config",return_value=cfg), patch.object(web,"feed") as feed, \
+                 patch.object(web,"notify"), patch.object(web.preflight,"gate",return_value=None), \
+                 patch.object(web.preflight,"observe"), patch.object(engines,"_sync_solana_env"), \
+                 patch.object(engines,"ensure_solana",return_value=(object(),{})), \
+                 patch.object(engines,"practice_mode",return_value=False), \
+                 patch.object(node,"trade_wallet",return_value={"ok":True,"pubkey":"wallet"}), \
+                 patch.object(node,"run",return_value=execution.unknown("swap")) as run:
+                params=dict(id="sol-test",pool="test",ids=["a","b","c"],symbol="TEST",wallet="wallet")
+                result=web.run_trade_action("solana",action,params)
+                self.assertTrue(result["requiresAttention"])
+                self.assertEqual(run.call_args.args[0],"reenter.mjs")
+                self.assertEqual("--reopen" in run.call_args.args[1],action=="reenter")
+                self.assertEqual(feed.start.call_args.args[1],action)
+                self.assertIn("#"+self.state()["operationId"][:8],feed.start.call_args.args[2])
+                self.assertEqual(self.state()["action"],action)
+                self.assertFalse(self.state()["auto"])
+                self.assertEqual(execution.operation_id.get(),"")
+                self.file.unlink()

@@ -37,8 +37,13 @@ export function remainingBps(out,floor) {
   return Math.min(300,Number((amount-floor)*10000n/amount));
 }
 
+function quoteFresh(started) {
+  const age=Date.now()-started;
+  return Number.isSafeInteger(started) && age>=0 && age<=15000;
+}
+
 export function checkQuote(minimum,fair,loss,started) {
-  if (!(Number.isFinite(fair) && fair>0 && loss>0 && loss<=50 && Date.now()-started<=15000)
+  if (!(Number.isFinite(fair) && fair>0 && loss>0 && loss<=50 && quoteFresh(started))
       || BigInt(minimum)<=0n || BigInt(minimum)<quoteFloor(fair,loss))
     throw Error("Stale quote or minimum below loss limit");
 }
@@ -157,8 +162,9 @@ async function observeSigned(connection,sig,expiry,accepted,probe,relay) {
 export async function submit(connection, tx, expiry, stage, finalOpen=false, slice=null, closed=[]) {
   const raw=tx.serialize();
   const sig=signature(tx.signature || tx.signatures[0]);
-  if (!Number.isSafeInteger(expiry.lastValidBlockHeight) ||
-      await connection.getBlockHeight("confirmed")>expiry.lastValidBlockHeight) throw Error("Expired before send");
+  const currentHeight=await connection.getBlockHeight("confirmed");
+  if (!Number.isSafeInteger(expiry.lastValidBlockHeight) || !Number.isSafeInteger(currentHeight) ||
+      currentHeight<0 || currentHeight>=expiry.lastValidBlockHeight) throw Error("Expired before send");
   const positionAction=["open","close_position","claim_fee","flip"].includes(stage);
   if (positionAction && connection.simulateTransaction) {
     const {VersionedTransaction}=createRequire(import.meta.url)("@solana/web3.js");
@@ -168,6 +174,8 @@ export async function submit(connection, tx, expiry, stage, finalOpen=false, sli
       throw Error("Blockhash expired before broadcast");
     beforeFirstSignature();
   }
+  const quotedSwap=stage==="swap" && expiry.quoteStarted!=null;
+  if (quotedSwap && !quoteFresh(expiry.quoteStarted)) throw Error("Stale quote before submission");
   const progress=slice ? {slice:slice.number,slices:slice.count,endOfSlice:slice.last} : {};
   trace(sig,stage,false,{lastValidBlockHeight:expiry.lastValidBlockHeight,finalOpen,...progress});
   // As with the original SDK path, leave forwarding to the RPC for the
@@ -188,6 +196,9 @@ export async function submit(connection, tx, expiry, stage, finalOpen=false, sli
     if (/429|too many requests/i.test(String(error?.message))) delivery.result="rate_limited";
   }
   async function relay() {
+    // Only forward the original bytes while both quote and blockhash are live.
+    // No fresh quote, different route or new signature after an uncertain send.
+    if (quotedSwap && !quoteFresh(expiry.quoteStarted)) return false;
     delivery.forwards++;
     try {
       const id=await forward();
@@ -200,7 +211,7 @@ export async function submit(connection, tx, expiry, stage, finalOpen=false, sli
   }
   // Once transport has started, even an unexpected observer failure is sent.
   // Otherwise the outer slice builder could treat it as a pre-send failure.
-  const retry=positionAction && delivery.result!=="mismatch" ? relay : null;
+  const retry=(positionAction || quotedSwap) && delivery.result!=="mismatch" ? relay : null;
   const status=await observeSigned(connection,sig,expiry,delivery.result==="accepted",slice?.probe,retry).catch(()=>null);
   if (status?.err && status.confirmationStatus==="finalized") {
     recordFailure(sig,stage,"reverted",status.err);
@@ -211,15 +222,16 @@ export async function submit(connection, tx, expiry, stage, finalOpen=false, sli
   return sig;
 }
 
-export async function sendOnce(connection,tx,signers,stage,finalOpen=false,slice=null,closed=[]) {
+export async function sendOnce(connection,tx,signers,stage,finalOpen=false,slice=null,closed=[],quoteStarted=null) {
   const expiry=await connection.getLatestBlockhash("confirmed");
   tx.recentBlockhash=expiry.blockhash;
   tx.lastValidBlockHeight=expiry.lastValidBlockHeight;
   const keys=typeof signers==="function"?signers(tx):signers;
   tx.feePayer=keys[0].publicKey;
+  if (stage==="swap" && quoteStarted!=null && !quoteFresh(quoteStarted)) throw Error("Stale quote before signing");
   beforeFirstSignature();
   tx.sign(...keys);
-  return submit(connection,tx,expiry,stage,finalOpen,slice,closed);
+  return submit(connection,tx,{...expiry,quoteStarted},stage,finalOpen,slice,closed);
 }
 
 export async function proceeds(connection,sig,owner,closed=[]) {

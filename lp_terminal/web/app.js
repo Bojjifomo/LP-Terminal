@@ -1332,6 +1332,15 @@ function expiryHistory(item) {
     <p>Signature lokal · ${Number.isInteger(item.delivery?.forwards) ? item.delivery.forwards+" penerusan tambahan dengan signature yang sama" : "cek di explorer"}</p>
     <code>${esc(sig)}</code></article>`;
 }
+function swapProgress(r) {
+  if (r.chain!=="solana" || r.stage!=="swap" || !["reenter","closeswap"].includes(r.action)
+      || !r.completedStages?.includes("close_position")) return "";
+  const status=({expired:"Swap kedaluwarsa tanpa bukti berhasil.",reverted:"Swap gagal di chain.",
+    confirmed:"Swap terkonfirmasi. Periksa hasilnya di wallet."})[r.swapOutcome] ||
+    (r.checking?"Swap belum terverifikasi. Jangan kirim ulang.":"Periksa hasil swap di wallet.");
+  const next=r.action==="reenter"?"Belum ada bukti buka ulang dari aksi ini.":"Close + Swap tidak membuka posisi baru.";
+  return "Close terkonfirmasi. "+status+" "+next;
+}
 function ladderStatus(item) {
   const {completed,total}=item.ladder||{};
   const prefix=Number.isInteger(completed) && Number.isInteger(total) ?
@@ -1459,6 +1468,7 @@ async function syncDesk() {
     }
     const changed=JSON.stringify(desk.items)!==JSON.stringify(r.items);
     Object.assign(desk,{items:r.items,paused:r.paused,mode:r.practice});
+    if (changed && $("#attentionDrawer").open) renderAttention(r);
     const n=r.items.filter(i=>i.requiresAttention).length;
     const checking=r.items.filter(i=>i.checking).length;
     const manual=n-checking;
@@ -1499,13 +1509,16 @@ function renderAttention(data) {
   if (!data.items.length && !history) {panel.textContent="Tidak ada eksekusi tertunda.";return;}
   panel.innerHTML=data.items.map((r,i)=>`<article>
     <small>${esc(r.chain.toUpperCase())} / ${esc(r.action||"Trade")} · ${esc(r.id||"wallet")}</small>
+    ${r.chain==="solana" && r.operationId ? `<p>#${esc(r.operationId.slice(0,8))}${typeof r.auto==="boolean" ? r.auto?" · Auto":" · Manual":""}</p>` : ""}
     <h3 class="${r.locked?"muted":"warn"}">${esc(r.status)}</h3>
+    ${swapProgress(r) ? `<p>${esc(swapProgress(r))}</p>` : ""}
     ${r.ladder ? `<p>${esc(ladderStatus(r))}</p>` : ""}
     ${r.checking
       ? "<p>Status dicek otomatis. Jangan kirim ulang. Kalau data tidak lengkap, verifikasi manual dulu.</p>":""}
     <p>Selesai · ${esc((r.completedStages||[]).filter(Boolean).join(", ")||"—")}</p>
     <p>Tahap terakhir · ${esc(r.stage||"belum terverifikasi")}</p>
-    <p>Sisa eksposur · ${esc(r.leftover?JSON.stringify(r.leftover):"cek saldo dan posisi")}</p>
+    ${r.leftover?.closeTokenRaw ? `<p>Hasil close sebelum swap · ${esc(r.leftover.closeTokenRaw)} unit mentah token. Cek saldo terkini.</p>` :
+      `<p>Sisa eksposur · ${esc(r.leftover?JSON.stringify(r.leftover):"cek saldo dan posisi")}</p>`}
     ${(r.hashes||[]).map(h=>`<code>${esc(h)}</code>`).join("")||"<p>Hash belum tersedia</p>"}
     ${r.ruleOnly?"<p>Periksa posisi lalu kelola rule Auto secara manual.</p>":r.locked?"<p>Tunggu hasil server.</p>":r.checking && Date.now()/1000-r.started<120?"<p>Menunggu konfirmasi Solana…</p>":
       `<button data-review="${i}">Reconcile</button><div hidden>
@@ -1571,7 +1584,8 @@ async function confirmLive(action,body,summary="") {
     <label id="ctField" hidden>Counter-thesis<input maxlength="400"></label>
     <label id="vtField" hidden>Catatan volatilitas<input maxlength="400"></label>`;
   sign.disabled=true;
-  sign.textContent="Kirim transaksi · "+chainMeta().name;
+  sign.textContent=action==="reenter" ? "Re-entry · tutup, swap, buka ulang" :
+    action==="closeswap" ? "Close + Swap · tanpa buka ulang" : "Kirim transaksi · "+chainMeta().name;
   $("#checklist").textContent="Memeriksa Risk Roadmap…";
   return new Promise((resolve,reject)=>{
     let confirmed=false, revision=0;
