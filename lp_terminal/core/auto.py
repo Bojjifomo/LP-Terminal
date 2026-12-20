@@ -555,6 +555,9 @@ def _run_once(store: Store, rows: list[dict], partial: bool, now: float, execute
             store.patch(gid, {"status": "armed", "msg": res.get("error") or "belum ketembus on-chain, nunggu", "outSince": None})
             continue
         if res.get("ok") and res.get("noop"):             # nothing to do, nothing sent, nothing counted
+            if d["action"] == "claim":
+                store.patch(gid, {"status": "armed", "msg": res.get("note") or "Belum ada fee untuk diklaim."})
+                continue
             store.patch(gid, {"status": "armed", "msg": "range sudah tepat di samping harga, tidak ada yang diubah", "outSince": None})
             continue
         ok, dry = bool(res.get("ok")), bool(res.get("dryRun"))
@@ -588,6 +591,8 @@ def _run_once(store: Store, rows: list[dict], partial: bool, now: float, execute
             cn = int(rule.get("claimCount") or 0) + (0 if dry else 1)
             sw_txt = " + swap → USDC" if d.get("swapToken") else ""
             msg = f"simulasi claim{sw_txt} lolos (practice)" if dry else f"claimed ${d.get('feesUsd', 0):.2f}{sw_txt} (#{cn})"
+            if not dry and res.get("note"):
+                msg = res["note"] + (" Swap selesai." if res.get("swap") else "")
             store.patch(gid, {"status": "armed", "msg": msg, "fails": 0, "lastClaimAt": now, "claimCount": cn})
         elif dry:
             what = f"flip ke {d.get('to')}" if d["action"] == "flip" else "re-entry"

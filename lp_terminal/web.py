@@ -430,7 +430,7 @@ def run_trade_action(chain_id: str, action: str, params: dict, *, decision=None)
                 res = _dispatch(chain_id, action, params)
         else:
             res = _dispatch(chain_id, action, params)
-        if action == "claim" and params.get("_convert") and res.get("ok") and not res.get("dryRun"):
+        if action == "claim" and params.get("_convert") and res.get("ok") and not res.get("dryRun") and not res.get("noop"):
             token = str(params.get("token") or "")
             raw = (res.get("received") or {}).get(token.lower() if chain_id != "solana" else token)
             if not token or raw is None or not str(raw).isdigit():

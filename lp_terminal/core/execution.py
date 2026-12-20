@@ -113,16 +113,23 @@ def ladder_progress(log, verified=()):
 
 
 def batch(ids, run):
-    results = []
+    results, completed = [], []
     for pid in ids:
         result = run(pid)
         results.append(result)
+        if (result.get("ok") is True and result.get("noop") is True and
+                result.get("sent") is False and not result.get("requiresAttention") and
+                not result.get("received") and not list(hashes(result))):
+            continue
         if result.get("ok") is not True:
-            if (len(results) == 1 and result.get("sent") is False and result.get("retryable") is True
+            if (not completed and result.get("sent") is False and result.get("retryable") is True
                     and not result.get("requiresAttention") and not list(hashes(result))):
                 return {**result, "failedPosition": pid}
-            return {**unknown("batch"), "status": "partial" if len(results)>1 else "confirmation_unknown",
-                    "results": results, "completedStages": ids[:len(results)-1], "failedPosition": pid}
+            return {**unknown("batch"), "status": "partial" if completed else "confirmation_unknown",
+                    "results": results, "completedStages": completed, "failedPosition": pid}
+        completed.append(pid)
+    if results and not completed:
+        return dict(ok=True,noop=True,sent=False,results=results,received={},error=None)
     received = {}
     for r in results:
         for token, amount in r.get("received", {}).items():

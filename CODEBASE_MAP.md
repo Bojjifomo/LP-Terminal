@@ -29,7 +29,8 @@
 | `dlmm_terminal/node.py` | 191 | Bridge to the Node executor (Meteora SDK) and a raw-transaction relay. | `rpc_url`, `ready`, `log_rpc`, `last_json`, `run`, `key_configured`, `trade_wallet`, `ladder_args` |
 | `dlmm_terminal/settings.py` | 163 | Settings you change from the web (⚙): a flat overlay on config.json in data/settings.json. | `get_path`, `set_path`, `load`, `apply`, `clean`, `save`, `reset`, `form` |
 | `dlmm_terminal/web.py` | 787 | DLMM terminal, web version: Meteora DLMM SOL pools with the spec v1 entry check, | `dex_market`, `verdict`, `token_pools`, `pool_rows`, `ping_rows`, `prefs_load`, `prefs_set`, `watchlist` |
-| `dlmm_terminal/executor/claim_fee.mjs` | 69 | Claim accrued swap fees from one Meteora DLMM position WITHOUT removing liquidity or closing it. | `arg` |
+| `dlmm_terminal/executor/claim_fee.mjs` | 97 | Claim accrued swap fees from one Meteora DLMM position WITHOUT removing liquidity or closing it. | `arg` |
+| `dlmm_terminal/executor/test_claim.mjs` | 101 | Offline Meteora SDK fee checks and simulated claim transport. | `claim` |
 | `dlmm_terminal/executor/cleanup.mjs` | 92 | Wallet cleanup: sell leftover tokens to SOL (Jupiter) and close empty token accounts (their rent comes back). | – |
 | `dlmm_terminal/executor/close_position.mjs` | 97 | Close one Meteora DLMM position: remove 100% liquidity, claim fees, close the account. | `arg` |
 | `dlmm_terminal/executor/flip_bidask.mjs` | 152 | Native Meteora DLMM Bid-Ask Flip on Solana (same bin range width as previous position, NO swap). | `child`, `tokenBalance` |
@@ -163,6 +164,7 @@
 | `lp_terminal/executors/solana/cli.mjs` | 90 | Solana DLMM + Jupiter executor CLI for LP Terminal. | `main` |
 | `lp_terminal/tests/__init__.py` | 0 | – | – |
 | `lp_terminal/tests/test_lp_terminal.py` | 500 | Unit and HTTP integration tests for LP Terminal (core + adapters + web API). | `TestCore`, `TestWebServer` |
+| `lp_terminal/tests/test_claim.py` | 100 | Grouped Solana fee claims, skipped slices, partial outcomes and Auto. | `TestClaim` |
 | `lp_terminal/tests/test_risk_roadmap.py` | 123 | Unit & endpoint tests for lp_terminal.core.risk_roadmap and journal/web integrations. | `TestRiskRoadmap` |
 | `lp_terminal/web/app.js` | 2201 | Elysium Terminal web: Uniswap v4 + v3 on Elysium. Entry check, PING, watchlist, ladder zap, portfolio. | `showFatal`, `nice`, `spark`, `getJson`, `safeRow`, `loadPools`, `runSearch`, `loadWatch` |
 | `lp_terminal/web/index.html` | 181 | – | – |
