@@ -112,7 +112,7 @@ def run_playwright(uri, viewports):
     from playwright.sync_api import sync_playwright
     import json
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(headless=True)
+        browser = pw.chromium.launch(headless=True, executable_path=os.getenv("CHROME_BIN"))
         try:
             for w, h in viewports:
                 page = browser.new_page(viewport={"width": w, "height": h})
