@@ -5,7 +5,7 @@ import {mkdtempSync, mkdirSync, copyFileSync, writeFileSync, readFileSync, rmSyn
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {spawnSync} from "node:child_process";
-import {readReceipt, rentFor, reopenBudget, simulateSigned, unsent, rawFloor} from "./recovery.mjs";
+import {readReceipt, rentFor, reopenBudget, simulateSigned, unsent, rawFloor, fundedPosition} from "./recovery.mjs";
 
 test("lagging receipts retry reads only",async()=>{
   let calls=0;
@@ -50,21 +50,35 @@ function run(scenario,script="open_ladder",slices=1){
     writeFileSync(join(dir,"rpc.mjs"),`
       import {appendFileSync} from "node:fs";
       const scene=process.env.TEST_SCENE;
-      let n=0;
+      let n=0,reads=0;
       export const trackedSend=send=>send();
       export const rpcStats=()=>({});
       export const connectionFor=()=>({
         getLatestBlockhash:async()=>({blockhash:"mock",lastValidBlockHeight:100}),
-        getBalance:async()=>scene==="instar"?55204000000:scene==="poor"?0:2000000000,
+        getBalance:async()=>["instar","sdk","recent","delayed","position"].includes(scene)?55480000000:scene==="poor"?0:2000000000,
         getBlockHeight:async()=>50,
         simulateTransaction:async()=>({value:{err:scene==="reject" || (scene==="part"&&n>0)
           ? {InstructionError:[1,{Custom:6002}]} : null}}),
         sendRawTransaction:async()=>{
           appendFileSync(process.env.TEST_SENDS,"x");
-          n++;
+          n++; reads=0;
           throw Error("timeout");
         },
-        getSignatureStatuses:async()=>({value:[{confirmationStatus:"confirmed",err:null}]}),
+        onSignature:(signature,callback,level)=>{
+          if(scene==="sdk" && signature && level==="confirmed") {
+            setTimeout(()=>callback({err:null}),30);
+            return 1;
+          }
+          throw Error("No websocket");
+        },
+        getAccountInfo:async key=>scene==="position" ? {owner:{equals:id=>id==="program"},executable:false,data:key.range} : null,
+        getSignatureStatuses:async(_,opts)=>{
+          if (scene==="position") throw Error("Unavailable");
+          if (scene==="sdk" || (scene==="recent" && opts?.searchTransactionHistory))
+            throw Error("History unavailable");
+          const missing=scene==="delayed" && n===1 && ++reads<4;
+          return {value:[missing?null:{confirmationStatus:"confirmed",err:null}]};
+        },
         getTransaction:async()=>({transaction:{message:{accountKeys:["owner"]}},
           meta:{err:null,preBalances:[100],postBalances:[1000000100]}})
       });
@@ -82,7 +96,8 @@ function run(scenario,script="open_ladder",slices=1){
     `);
     stub("@meteora-ag/dlmm",`
       let i=0;
-      const tx=()=>({instructions:[],compileMessage:()=>({header:{numRequiredSignatures:0},accountKeys:[]}),
+      const tx=key=>({instructions:[],compileMessage:()=>({header:{numRequiredSignatures:key?1:0},
+          accountKeys:key?[{equals:value=>value===key}]:[]}),
         sign(){this.signature=new Uint8Array(64).fill(++i+(process.argv[1].includes("close_position")?10:0))},
         serialize(){return new Uint8Array([1])}});
       const scene=process.env.TEST_SCENE;
@@ -90,7 +105,15 @@ function run(scenario,script="open_ladder",slices=1){
         lbPair:{binStep:100,tokenXMint:{toBase58:()=>"token"},
           tokenYMint:{toBase58:()=>"So11111111111111111111111111111111111111112"}},
         getActiveBin:async()=>({binId:5}),refetchStates:async()=>{},
-        initializePositionAndAddLiquidityByStrategy:async()=>tx(),
+        pubkey:"pair",
+        program:{programId:"program",coder:{accounts:{decode:(_,range)=>({
+          lowerBinId:range.minBinId,upperBinId:range.maxBinId,liquidityShares:[1n],
+          lbPair:{equals:id=>id==="pair"},owner:{equals:id=>id==="owner"}
+        })}}},
+        initializePositionAndAddLiquidityByStrategy:async({positionPubKey:key,strategy})=>{
+          key.range=strategy;
+          return tx(key);
+        },
         async getPositionsByUserAndLbPair(){return {userPositions:scene==="missing"?[]:[await this.getPosition()]};},
         getPosition:async()=>({publicKey:"p",positionData:{owner:"owner",
           lowerBinId:0,upperBinId:7,totalXAmount:scene==="no-route"?"100.25":"0.00004",totalYAmount:1000000000}}),
@@ -98,7 +121,9 @@ function run(scenario,script="open_ladder",slices=1){
       })};
     `);
     writeFileSync(trace,"");
-    const args=["--pool","pool","--sol",scenario==="instar"?"10":"0.5","--slices",String(slices),"--bottom",scenario==="instar"?"60":"20"];
+    const incident=["sdk","recent","delayed","position"].includes(scenario);
+    const args=["--pool","pool","--sol",incident?"12":scenario==="instar"?"10":"0.5",
+      "--slices",String(slices),"--bottom",incident?"65":scenario==="instar"?"60":"20"];
     if(script==="reenter") args.push("--reopen","--positions","p");
     const sends=join(root,"sends");
     writeFileSync(sends,"");
@@ -162,4 +187,39 @@ test("10 SOL 100bp ladder, 3 slices to -60%, one submission per slice",()=>{
   assert.equal(sends,3);
   assert.equal(data.results.reduce((n,r)=>n+Math.round(r.sol*1e9),0),10000000000);
   assert.deepEqual(events.filter(e=>!e.confirmed).map(e=>e.finalOpen),[false,false,true]);
+});
+
+for (const scene of ["sdk","recent","delayed","position"]) test("12 SOL ladder to -65%, lost reply and "+scene+" confirmation",()=>{
+  const {data,sends,events}=run(scene,"open_ladder",3);
+  assert.equal(sends,3);
+  assert.equal(data.ok,true);
+  assert.deepEqual(data.results.map(r=>r.sol),[2,4,6]);
+  assert.deepEqual(events.filter(e=>!e.confirmed).map(e=>e.finalOpen),[false,false,true]);
+  const confirmations=events.filter(e=>e.confirmed);
+  assert.equal(new Set(confirmations.map(e=>e.hash)).size,3);
+  assert.deepEqual(confirmations.map(e=>e.slice),[1,2,3]);
+  assert.ok(confirmations.every(e=>e.via===({recent:"status",delayed:"status"}[scene]||scene)));
+});
+
+test("position evidence requires a funded DLMM account with the exact owner, pair and bins",async()=>{
+  const key=value=>({equals:other=>value===other});
+  const valid={owner:key("owner"),lbPair:key("pool"),lowerBinId:-5,upperBinId:-4,liquidityShares:[0n,7n]};
+  let account={owner:key("program"),executable:false,data:valid};
+  const connection={getAccountInfo:async (address,commitment)=>{
+    assert.equal(address,"fresh");assert.equal(commitment,"confirmed");return account;
+  }};
+  const dlmm={pubkey:"pool",program:{programId:"program",coder:{accounts:{decode:(name,data)=>{
+    assert.equal(name,"positionV2");return data;
+  }}}}};
+  const check=()=>fundedPosition(connection,dlmm,"fresh","owner",{lo:-5,hi:-4,width:2});
+  assert.equal(await check(),true);
+  for(const patch of [{owner:key("other")},{lbPair:key("wrong")},{lowerBinId:-6},
+      {upperBinId:-3},{liquidityShares:[0n,0n,7n]}]) {
+    account.data={...valid,...patch};
+    assert.equal(await check(),false);
+  }
+  account={...account,owner:key("other"),data:valid};
+  assert.equal(await check(),false);
+  account=null;
+  assert.equal(await check(),false);
 });

@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { createRequire } from "node:module";
 import { trackedSend } from "./rpc.mjs";
 import { simulateSigned, readReceipt } from "./recovery.mjs";
@@ -67,7 +68,78 @@ function recordFailure(sig,stage,outcome,err) {
   catch { throw Object.assign(Error("Trace failure"),{sent:true,signature:sig}); }
 }
 
-export async function submit(connection, tx, expiry, stage, finalOpen=false) {
+// Keep the original SDK subscription alive alongside recent HTTP reads.
+// Both observers refer to the same signed bytes, including after a lost send reply.
+// A confirmed status ends observation, a failed observer cannot win the race.
+async function observeSigned(connection,sig,expiry,accepted,probe) {
+  const control=new AbortController();
+  const signal=control.signal;
+  const hasSdk=typeof connection.onSignature==="function";
+  const deadline=setTimeout(()=>control.abort(),45000);
+  const cancelled=new Promise((_,reject)=>{
+    signal.addEventListener("abort",()=>reject(Error("Observation ended")),{once:true});
+  });
+  function sdk() {
+    // Same confirmed subscription used by web3.js sendAndConfirmTransaction.
+    // We own HTTP polling and cancellation, so a failed history query cannot
+    // cancel the subscription or leave an unhandled SDK polling rejection.
+    return new Promise((resolve,reject)=>{
+      let ended=false;
+      const id=connection.onSignature(sig,result=>{
+        ended=true;
+        if (result?.err===null || result?.err) resolve({...result,via:"sdk"});
+        else reject(Error("Missing SDK status"));
+      },"confirmed");
+      signal.addEventListener("abort",()=>{
+        if (!ended) Promise.resolve().then(()=>connection.removeSignatureListener(id)).catch(()=>{});
+        reject(Error("Observation ended"));
+      },{once:true});
+    });
+  }
+  async function verifyPosition() {
+    for (const delay of [1500,3500,8000,12000]) {
+      await sleep(delay,undefined,{signal});
+      try { if (await probe()) return {err:null,via:"position"}; } catch {}
+    }
+    throw Error("Position not verified");
+  }
+  async function poll() {
+    let i=0;
+    while (!signal.aborted) {
+      await sleep([accepted?350:0,500,1000,1500][i]??2000,undefined,{signal});
+      try {
+        // History lookup can be disabled or rate-limited even on a healthy trading node.
+        const opts=i%5===4 ? {searchTransactionHistory:true} : undefined;
+        const status=(await connection.getSignatureStatuses([sig],opts))?.value?.[0];
+        if (["confirmed","finalized"].includes(status?.confirmationStatus) &&
+            (status.err===null || status.err)) return {...status,via:"status"};
+      } catch {}
+      if (signal.aborted) break;
+      if (connection.getTransaction && ((!accepted && i===0) || i%4===2)) {
+        try {
+          const tx=await connection.getTransaction(sig,{commitment:"confirmed",maxSupportedTransactionVersion:0});
+          if (tx?.transaction?.signatures?.[0]===sig && tx.meta?.err===null)
+            return {err:null,via:"receipt"};
+        } catch {}
+      }
+      if (++i%3===0 && !signal.aborted) {
+        try {
+          if (await connection.getBlockHeight("finalized")>expiry.lastValidBlockHeight) break;
+        } catch {}
+      }
+    }
+    throw Error("Status unavailable");
+  }
+  try {
+    const observers=[poll()];
+    if (hasSdk) observers.push(sdk());
+    if (probe) observers.push(verifyPosition());
+    return await Promise.race([Promise.any(observers),cancelled]);
+  } catch { return null; }
+  finally { clearTimeout(deadline); control.abort(); }
+}
+
+export async function submit(connection, tx, expiry, stage, finalOpen=false, slice=null) {
   const raw=tx.serialize();
   const sig=signature(tx.signature || tx.signatures[0]);
   if (!Number.isSafeInteger(expiry.lastValidBlockHeight) ||
@@ -77,52 +149,35 @@ export async function submit(connection, tx, expiry, stage, finalOpen=false) {
     await simulateSigned(connection,raw,bytes=>VersionedTransaction.deserialize(bytes));
     beforeFirstSignature();
   }
-  trace(sig,stage,false,{lastValidBlockHeight:expiry.lastValidBlockHeight,finalOpen});
-  let status, accepted=false;
+  const progress=slice ? {slice:slice.number,slices:slice.count,endOfSlice:slice.last} : {};
+  trace(sig,stage,false,{lastValidBlockHeight:expiry.lastValidBlockHeight,finalOpen,...progress});
+  let accepted=false;
   try {
     const id=await trackedSend(()=>connection.sendRawTransaction(raw,{
       skipPreflight:false,preflightCommitment:"confirmed",maxRetries:3
     }));
     accepted=id===sig;
   } catch (error) {
-    if (error.rejection) {
+    if (error?.rejection) {
       recordFailure(sig,stage,"rejected",error.rejection);
       // Stop the outer loop even on a definitive rejection. Python checks
       // earlier legs before deciding whether the wallet can be released.
       throw Object.assign(Error("RPC preflight rejected"),{sent:true,signature:sig,status:"rejected"});
     }
   }
-  // HTTP-only providers may have no websocket service. Confirm the exact
-  // signed message over the same HTTP transport; never sign a replacement.
-  const delays=accepted ? [300,500,800,1200,1800,...Array(12).fill(2000)] : [0,500,1500];
-  for (const [index,delay] of delays.entries()) {
-    if (delay) await new Promise(resolve=>setTimeout(resolve,delay));
-    try {
-      const item=(await connection.getSignatureStatuses([sig],{searchTransactionHistory:true}))?.value?.[0];
-      if (["confirmed","finalized"].includes(item?.confirmationStatus) && "err" in item) {
-        status=item;
-        break;
-      }
-    } catch {}
-    if (!connection.getTransaction || (accepted && index%4!==3 && index!==delays.length-1)) continue;
-    try {
-      const receipt=await connection.getTransaction(sig,{commitment:"confirmed",maxSupportedTransactionVersion:0});
-      if (receipt?.transaction?.signatures?.[0]===sig && receipt.meta?.err===null) {
-        status=receipt.meta;
-        break;
-      }
-    } catch {}
-  }
+  // Once transport has started, even an unexpected observer failure is sent.
+  // Otherwise the outer slice builder could treat it as a pre-send failure.
+  const status=await observeSigned(connection,sig,expiry,accepted,slice?.probe).catch(()=>null);
   if (status?.err && status.confirmationStatus==="finalized") {
     recordFailure(sig,stage,"reverted",status.err);
   }
   if (status?.err!==null) throw Object.assign(Error(status?.err?"Transaction reverted":"Confirmation unknown"),
     {sent:true,signature:sig,requiresAttention:true,status:status?.err?"reverted":"confirmation_unknown"});
-  try { trace(sig,stage,true); } catch { throw Object.assign(Error("Trace failure"),{sent:true,signature:sig}); }
+  try { trace(sig,stage,true,{...progress,via:status.via}); } catch { throw Object.assign(Error("Trace failure"),{sent:true,signature:sig}); }
   return sig;
 }
 
-export async function sendOnce(connection,tx,signers,stage,finalOpen=false) {
+export async function sendOnce(connection,tx,signers,stage,finalOpen=false,slice=null) {
   const expiry=await connection.getLatestBlockhash("confirmed");
   tx.recentBlockhash=expiry.blockhash;
   tx.lastValidBlockHeight=expiry.lastValidBlockHeight;
@@ -130,7 +185,7 @@ export async function sendOnce(connection,tx,signers,stage,finalOpen=false) {
   tx.feePayer=keys[0].publicKey;
   beforeFirstSignature();
   tx.sign(...keys);
-  return submit(connection,tx,expiry,stage,finalOpen);
+  return submit(connection,tx,expiry,stage,finalOpen,slice);
 }
 
 export async function proceeds(connection,sig,owner) {

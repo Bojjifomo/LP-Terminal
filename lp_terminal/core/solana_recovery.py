@@ -40,13 +40,31 @@ def resolve(item, log, read):
         return None  # already known partial, e.g. close succeeded but reopen never submitted
     if not str(read("getGenesisHash", [])).startswith("5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"):
         return None
-    statuses = read("getSignatureStatuses", [sigs, {"searchTransactionHistory": True}])
+    history = True
+    try:
+        statuses = read("getSignatureStatuses", [sigs, {"searchTransactionHistory": True}])
+    except (OSError, ValueError, KeyError):
+        history = False
+        statuses = read("getSignatureStatuses", [sigs])
     values = statuses["value"]
     if not isinstance(values, list) or len(values) != len(sigs):
         return None
     outcomes = []
     for event, status in zip(sends, values):
         if status is None:
+            # A real matching finalized receipt can also prove an old submission.
+            receipt = read("getTransaction", [event["hash"], {
+                "commitment": "finalized", "maxSupportedTransactionVersion": 0}])
+            if receipt is not None:
+                signatures = (receipt.get("transaction") or {}).get("signatures")
+                meta = receipt.get("meta")
+                if (not isinstance(signatures, list) or not signatures or signatures[0] != event["hash"]
+                        or not isinstance(meta, dict) or "err" not in meta):
+                    return None
+                status = {"confirmationStatus": "finalized", "err": meta["err"]}
+        if status is None:
+            if not history:
+                return None
             # An older trace without expiry evidence must stay locked. Never
             # infer failure from one missing result or a local wall-clock timeout.
             expiry = event.get("lastValidBlockHeight")
@@ -55,9 +73,6 @@ def resolve(item, log, read):
                 return None
             height = read("getBlockHeight", [{"commitment": "finalized"}])
             if type(height) is not int or height <= expiry + 32:
-                return None
-            if read("getTransaction", [event["hash"], {
-                    "commitment": "finalized", "maxSupportedTransactionVersion": 0}]) is not None:
                 return None
             previous = item.get("missingHeight")
             if previous is None:
@@ -74,13 +89,16 @@ def resolve(item, log, read):
                 return None
         else:
             return None
+    progress = execution.ladder_progress(log, [sig for sig, state in zip(sigs, outcomes) if state == "confirmed"])
+    extra = {"ladder": progress} if progress else {}
     if all(s == "confirmed" for s in outcomes):
         # A submitted slice is not necessarily the whole ladder.
-        if sends[-1]["stage"] != "open" or sends[-1].get("finalOpen") is not True:
-            return {"status": "partial", "requiresAttention": True}
-        return {"status": "confirmed", "requiresAttention": False}
+        if (sends[-1]["stage"] != "open" or sends[-1].get("finalOpen") is not True
+                or ("slice" in sends[-1] and (not progress or progress["completed"] != progress["total"]))):
+            return {"status": "partial", "requiresAttention": True, **extra}
+        return {"status": "confirmed", "requiresAttention": False, **extra}
     if "confirmed" in outcomes or confirmed or item.get("completedStages"):
-        return {"status": "partial", "requiresAttention": True}
+        return {"status": "partial", "requiresAttention": True, **extra}
     return {"status": outcomes[0], "requiresAttention": False}
 
 

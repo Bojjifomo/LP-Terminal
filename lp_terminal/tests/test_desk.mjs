@@ -96,3 +96,14 @@ test("Zap progress follows only the matching operation through partial and resol
   assert.match(msg.textContent,/terkonfirmasi/);
   assert.equal(c.$("#zOpen").disabled,false);
 });
+
+test("native SOL preview and a stopped 1/3 ladder are never rendered as a running job",()=>{
+  const c=setup();
+  const p=c.solanaPreview({sol:12,realEnd:65,slices:[2,4,6].map(sol=>({sol,nearPct:0,farPct:65}))});
+  assert.equal(p.total.toPrecision(6),"12.0000");
+  assert.equal(p.slices.map(s=>s.amount.toPrecision(5)).join("/"),"2.0000/4.0000/6.0000");
+  assert.equal(c.solanaPreview({sol:12,slices:[{}]}),null);
+  const ladder={completed:1,total:3};
+  assert.match(c.ladderStatus({ladder,locked:true}),/1\/3.*berjalan/);
+  assert.match(c.ladderStatus({ladder,status:"confirmation_unknown"}),/1\/3.*berhenti.*Jangan kirim ulang/);
+});

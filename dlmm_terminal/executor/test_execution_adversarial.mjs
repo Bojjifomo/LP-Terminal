@@ -4,7 +4,7 @@ import {submit,sendOnce,chunks,checkPrice,checkQuote,childResult,proceeds} from 
 function mock(err,seen) {
   const tx={serialize:()=>new Uint8Array([1]),signature:new Uint8Array(64).fill(1),sign(){this.count++},count:0};
   const rpc={getLatestBlockhash:async()=>({blockhash:"fake",lastValidBlockHeight:10}),
-    getBlockHeight:async()=>5,sendRawTransaction:async()=>{rpc.sent++;throw Error(err)},sent:0,
+    getBlockHeight:async level=>level==="finalized"?11:5,sendRawTransaction:async()=>{rpc.sent++;throw Error(err)},sent:0,
     getSignatureStatuses:async()=>({value:[seen]})};
   return {rpc,tx};
 }
@@ -121,4 +121,27 @@ test("HTTP-only confirmation does not require websocket subscriptions",async()=>
     if(original===undefined) delete process.env.LP_EXEC_TRACE;
     else process.env.LP_EXEC_TRACE=original;
   }
+});
+
+test("a stalled status read cannot block independent atomic position evidence",async()=>{
+  const {rpc,tx}=mock("timeout");
+  rpc.getSignatureStatuses=()=>new Promise(()=>{});
+  let removed=false;
+  rpc.onSignature=()=>12;
+  rpc.removeSignatureListener=async id=>{removed=id===12;};
+  const slice={number:1,count:3,last:true,probe:async()=>true};
+  const sig=await sendOnce(rpc,tx,[{}],"open",false,slice);
+  assert.equal(rpc.sent,1);
+  assert.equal(tx.count,1);
+  assert.ok(sig && removed);
+});
+test("SDK notification for a reverted transaction cannot advance the ladder",async()=>{
+  const {rpc,tx}=mock("timeout");
+  rpc.onSignature=(sig,cb,level)=>{
+    assert.equal(level,"confirmed");
+    queueMicrotask(()=>cb({err:{InstructionError:[0,"Rejected"]}}));
+    return 1;
+  };
+  await assert.rejects(sendOnce(rpc,tx,[{}],"open"),{status:"reverted",sent:true});
+  assert.equal(rpc.sent,1);
 });

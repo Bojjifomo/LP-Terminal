@@ -65,3 +65,14 @@ export function rawFloor(value) {
   const n=BigInt(match[1]+fraction);
   return shift<0 ? n/10n**BigInt(-shift) : n*10n**BigInt(shift);
 }
+
+// Only for a newly generated position that must sign a single atomic
+// initialize-and-fund transaction. An empty or extended position proves nothing.
+export async function fundedPosition(connection,dlmm,position,owner,range) {
+  const info=await connection.getAccountInfo(position,"confirmed");
+  if (!info?.owner?.equals(dlmm.program.programId) || info.executable!==false) return false;
+  const data=dlmm.program.coder.accounts.decode("positionV2",info.data);
+  return data.owner.equals(owner) && data.lbPair.equals(dlmm.pubkey) &&
+    data.lowerBinId===range.lo && data.upperBinId===range.hi &&
+    data.liquidityShares.slice(0,range.width).some(value=>BigInt(value.toString())>0n);
+}

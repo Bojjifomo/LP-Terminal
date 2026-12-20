@@ -108,6 +108,12 @@ export function countingFetch(url, fetchImpl=fetch) {
       stats.byHost[host] = (stats.byHost[host] || 0) + 1;
       stats.byMethod[m] = (stats.byMethod[m] || 0) + 1;
     }
+    // A stalled HTTP response must not consume the entire confirmation window.
+    // Give transport retries one shared deadline. Never cancel a caller's signal.
+    if (methods.length===1 && ["sendTransaction","getSignatureStatuses","getTransaction","getAccountInfo","getBlockHeight"].includes(methods[0])) {
+      const timeout=AbortSignal.timeout(methods[0]==="sendTransaction" ? 8000 : 5000);
+      init={...init,signal:init.signal ? AbortSignal.any([timeout,init.signal]) : timeout};
+    }
     const context=submission.getStore();
     if (!context || methods.length!==1 || methods[0]!=="sendTransaction")
       return resilientFetch(input,init,{fetchImpl});

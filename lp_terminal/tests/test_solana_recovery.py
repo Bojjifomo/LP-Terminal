@@ -144,6 +144,47 @@ class Recovery(unittest.TestCase):
         self.assertIsNone(recovery.check(self.root,race))
         self.assertEqual(self.state()["status"],"reviewed")
 
+    def test_verified_final_receipt_without_archive_status(self):
+        self.start()
+        self.receipt={"transaction":{"signatures":[SIG]},"meta":{"err":None}}
+        self.assertEqual(self.check(),"confirmed")
+
+    def test_wrong_signature_receipt_cannot_release(self):
+        self.start()
+        self.receipt={"transaction":{"signatures":["b"*88]},"meta":{"err":None}}
+        self.assertIsNone(self.check())
+        self.assertTrue(self.state()["requiresAttention"])
+
+    def test_missing_history_support_is_not_expiry(self):
+        self.start()
+        def recent(method,params):
+            if method=="getSignatureStatuses":
+                if len(params)==2:
+                    raise ValueError("archive disabled")
+                self.assertEqual(params,[[SIG]])
+                return {"value":self.statuses}
+            return self.read(method,params)
+        self.assertIsNone(recovery.check(self.root,recent))
+        self.assertNotIn("missingHeight",self.state())
+        self.statuses=[OK]
+        self.assertEqual(recovery.check(self.root,recent),"confirmed")
+
+    def test_slice_progress_counts_final_chunks_only(self):
+        leg=dict(stage="open",slice=1,slices=3,confirmed=False,endOfSlice=False,hash="a")
+        log=[leg,{**leg,"confirmed":True},{**leg,"hash":"b","endOfSlice":True}]
+        self.assertEqual(execution.ladder_progress(log),{"completed":0,"total":3})
+        self.assertEqual(execution.ladder_progress(log,["b"]),{"completed":1,"total":3})
+
+    def test_late_confirmation_marks_one_of_three_and_keeps_review(self):
+        self.start(False)
+        leg=execution.events(self.trace)[0]
+        leg.update(slice=1,slices=3,endOfSlice=True)
+        self.trace.write_text(json.dumps(leg)+"\n")
+        self.statuses=[OK]
+        self.assertEqual(self.check(),"partial")
+        self.assertEqual(self.state()["ladder"],{"completed":1,"total":3})
+        self.assertTrue(self.state()["requiresAttention"])
+
     def test_offline_never_contacts_rpc(self):
         with patch.object(recovery.urllib.request,"urlopen") as sender:
             with self.assertRaises(ValueError):

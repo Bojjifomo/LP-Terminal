@@ -13,14 +13,14 @@
 //
 // env: SOLANA_RPC_URL (required except --plan), DLMM_PRIVATE_KEY or DLMM_KEYPAIR (default mode only).
 // Output is one JSON object on stdout.
-import { unsent, rentFor } from "./recovery.mjs";
+import { unsent, rentFor, fundedPosition } from "./recovery.mjs";
 import { sendOnce, checkPrice } from "./safety.mjs";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 const DLMMmod = require("@meteora-ag/dlmm");
-const { Connection, Keypair, PublicKey, sendAndConfirmTransaction, ComputeBudgetProgram } = require("@solana/web3.js");
+const { Keypair, PublicKey, ComputeBudgetProgram } = require("@solana/web3.js");
 const BN = require("bn.js");
 const DLMM = DLMMmod.default ?? DLMMmod;
 const { StrategyType } = DLMMmod;
@@ -96,7 +96,12 @@ const summary = {
   bins: plan.bins, raised: plan.raised, wide: plan.wide, realTop: plan.realTop, realEnd: plan.realEnd,
   slices: plan.slices.map(s => ({ lo: s.lo, hi: s.hi, width: s.width, sol: Number(s.lamports) / 1e9, nearPct: s.nearPct, farPct: s.farPct })),
 };
-if (mode === "plan") { out({ ok: true, mode, plan: summary }); process.exit(0); }
+if (mode === "plan") {
+  // The unified Zap preview uses total/amount. Keep the native SOL fields too.
+  out({ok:true,mode,plan:{...summary,total:sol,quoteSymbol:"SOL",
+    slices:summary.slices.map(row=>({...row,amount:row.sol}))}});
+  process.exit(0);
+}
 
 const balance = await connection.getBalance(owner);
 const need = Number(lamports + rentFor(plan.slices) + 20000000n);
@@ -183,14 +188,24 @@ for (const [i, s] of plan.slices.entries()) {
       txs = await buildSlice(s, posKp);
       r.position = posKp.publicKey.toBase58(); r.txs = txs.length;
       for (let j = 0; j < txs.length; j++) {
-        await dlmm.refetchStates();
+        // getActiveBin reads the pair again. A second full state reload is
+        // only needed after a preceding transaction in an extended slice.
+        if (j>0) await dlmm.refetchStates();
         const current = await dlmm.getActiveBin();
         checkPrice(reference,current.binId,lb.binStep,slippagePct);
         if (!sliceOk(s,current.binId)) throw Error("Bin crossed");
         txs[j].feePayer = owner;
         started=true;
-        const last=i===plan.slices.length-1 && j===txs.length-1;
-        sigs.push(await sendOnce(connection,txs[j],t=>needsPos(t,posKp)?[signer,posKp]:[signer],"open",last));
+        const endOfSlice=j===txs.length-1;
+        const last=i===plan.slices.length-1 && endOfSlice;
+        const progress={number:i+1,count:plan.slices.length,last:endOfSlice};
+        const keys=t=>{
+          if (!needsPos(t,posKp)) return [signer];
+          if (txs.length===1 && s.width<=70)
+            progress.probe=()=>fundedPosition(connection,dlmm,posKp.publicKey,owner,s);
+          return [signer,posKp];
+        };
+        sigs.push(await sendOnce(connection,txs[j],keys,"open",last,progress));
         created = true;
       }
       r.signature = sigs[sigs.length - 1]; r.signatures = sigs; r.ok = true; r.attempts = attempt;

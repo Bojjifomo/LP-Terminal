@@ -225,11 +225,11 @@
 ### Stage 4 Solana recovery
 
 - `dlmm_terminal/executor/recovery.mjs` — classify unsent attempts, simulate signed bytes, retry receipt reads and calculate the reopen budget.
-- `lp_terminal/core/solana_recovery.py` — read-only background status checks on recorded Solana open, reenter and closeswap signatures. Never signs or rearms rules. Partial execution, missing evidence and unverified old signatures stay on hold.
+- `lp_terminal/core/solana_recovery.py` — read-only background status checks on recorded Solana open, reenter and closeswap signatures. Never signs or rearms rules. Partial execution, missing evidence and unverified old signatures stay on hold. Finalized receipts must match the recorded signature. The monitor never continues a stopped ladder.
 - `dlmm_terminal/executor/test_recovery.mjs`, `lp_terminal/tests/test_solana_recovery.py` and `lp_terminal/tests/test_desk.mjs` — offline SDK, RPC, interlock and UI state tests.
 
 ### Multi-chain execution recovery
 
 - `lp_terminal/core/execution.py` releases a failed operation automatically only for a known unsent result or one matching, definitive negative outcome with no completed leg. Conflicting evidence keeps the wallet locked.
-- `dlmm_terminal/executor/rpc.mjs` and `safety.mjs` track first-attempt preflight rejections and poll HTTP status by signature. A second transport attempt invalidates preflight refusal evidence. `swap.mjs` tightens the minimum when pool costs consume part of the loss budget.
+- `dlmm_terminal/executor/rpc.mjs` and `safety.mjs` track first-attempt preflight rejections and observe the original signature via the Solana SDK subscription and recent HTTP status in parallel. A fresh, atomic DLMM creation can also be verified by the matching funded position account. Extended slices require confirmation for each chunk. A second transport attempt invalidates preflight refusal evidence. `swap.mjs` tightens the minimum when pool costs consume part of the loss budget.
 - `lp_terminal/executors/evm/safety.mjs` recovers matching hashes and receipts after transport errors. BNB uses integer ladder allocations and waits for ERC-20 balances to reflect receipt proceeds.
