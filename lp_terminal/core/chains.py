@@ -108,7 +108,7 @@ CHAINS: dict[str, dict] = {
             "reentry": True,
             "kyber": False,
             "jupiter": True,
-            "lptape": False,
+            "lptape": True,
             "depth": False,
         },
         "contracts": {
@@ -142,7 +142,7 @@ CHAINS: dict[str, dict] = {
             "flip": True,
             "reentry": True,
             "kyber": True,
-            "lptape": False,
+            "lptape": True,
             "depth": False,
         },
         "contracts": {

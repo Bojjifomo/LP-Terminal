@@ -29,7 +29,7 @@ from .core import execution, cockpit, preflight, solana_recovery
 from .adapters.evm.adapter import EvmAdapter
 from .adapters.solana.adapter import SolanaAdapter
 from .cli import DATA, REPO_ROOT, load_chain_config, load_env, practice_mode
-from .core import auto, chains, feed, filters, journal, narrative, notify, settings, tight
+from .core import auto, chains, feed, filters, journal, lptape, narrative, notify, settings, tight
 
 STATIC = Path(__file__).resolve().parent / "web"
 TP_CHOICES = (3, 5, 10, 20)
@@ -801,17 +801,22 @@ class Handler(BaseHTTPRequestHandler):
                 w = (q.get("wallet") or ADAPTERS[ch].wallet_from_env() or "").strip()
                 return self._json(engines.depth_for(ch, w, q.get("id") or "", get_portfolio))
             if u.path == "/api/lptape":
-                if ch == "elysium":
-                    eng = engines.ensure_elysium()
-                    if eng is not None:
-                        pid = (q.get("pool") or "").lower()
-                        row = eng._snapshot_row(pid)
-                        if row:
-                            import elysium_terminal.lptape as e_tape
-                            if eng.STATE.get("tape") is None:
-                                eng.STATE["tape"] = e_tape.Tape(DATA / "elysium")
-                            return self._json(eng.STATE["tape"].pool(row, eng.STATE["ix"], hours=float(q.get("hours") or 6)))
-                return self._json({"ok": True, "events": [], "hours": float(q.get("hours") or 6)})
+                pid = (q.get("pool") or "").strip()
+                hrs = float(q.get("hours") or 6)
+                me = (q.get("wallet") or ADAPTERS[ch].wallet_from_env() or "").strip() or None
+                pool_row = None
+                try:
+                    pbook = get_pools(ch)
+                    for r in (pbook.get("rows") or []):
+                        if str(r.get("pool") or "").lower() == pid.lower():
+                            pool_row = r
+                            break
+                except Exception:
+                    pool_row = None
+                return self._json(lptape.get_lp_tape(DATA, ch, pid, hours=hrs, pool_row=pool_row, me=me, engines_mod=engines))
+            if u.path == "/api/wallets":
+                lim = int(q.get("limit") or 30)
+                return self._json(lptape.get_smart_wallets(DATA, ch, limit=lim))
             if u.path == "/api/activity":
                 return self._json(feed.recent(q.get("scope") or "all"))
             if u.path == "/api/review":
@@ -924,6 +929,30 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(cur)
             if u.path == "/api/watchlist":
                 return self._json({"ok": True, "rows": toggle_watchlist(ch, str(body.get("pool") or ""), str(body.get("symbol") or ""))})
+            if u.path == "/api/wallets/scan":
+                hrs = float(body.get("hours") or 6)
+                max_p = int(body.get("maxPools") or 5)
+                me = (ADAPTERS[ch].wallet_from_env() or "").strip() or None
+                one_pool = str(body.get("pool") or "").strip()
+                pbook = get_pools(ch)
+                prows = pbook.get("rows") or []
+                if one_pool:
+                    match = next((r for r in prows if str(r.get("pool") or "").lower() == one_pool.lower()), None)
+                    targets = [match or {"pool": one_pool, "symbol": str(body.get("symbol") or one_pool[:6])}]
+                else:
+                    targets = prows
+                return self._json(lptape.scan_wallet_finder(DATA, ch, targets, hours=hrs, max_pools=max_p, me=me))
+            if u.path == "/api/wallets/label":
+                return self._json(
+                    lptape.label_local_wallet(
+                        DATA,
+                        ch,
+                        str(body.get("wallet") or ""),
+                        label=str(body.get("label") or "") if "label" in body else None,
+                        starred=bool(body["starred"]) if "starred" in body else None,
+                        notes=str(body.get("notes") or ""),
+                    )
+                )
             if u.path == "/api/decide":
                 rec = {**(body if isinstance(body, dict) else {}), "ts": time.time(), "chain": ch}
                 dp = DATA / ch / "decisions.jsonl"
