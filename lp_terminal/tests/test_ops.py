@@ -157,7 +157,6 @@ class Operations(unittest.TestCase):
             "completedStages":["close"],"hash":tx,"leftover":{"amount":"75","token":"0x"+"d"*40},
             "error":"private details","debug":"private details"}
         self.trade()
-        self.trade()
         self.messages.assert_called_once()
         msg=self.messages.call_args.args[0]
         for part in ("partial","Chain: bnb","Position: p-1","Completed: close","uncertain: swap",tx,"75 raw"):

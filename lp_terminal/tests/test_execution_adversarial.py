@@ -68,14 +68,14 @@ class Safety(unittest.TestCase):
     def test_restart(self):
         path=self.root/"bnb"
         path.mkdir()
-        ex.write(path/"execution.json",{"status":"running"})
-        self.assertTrue(self.run_trade()["requiresAttention"])
-        self.action.assert_not_called()
+        ex.write(path/"execution.json",{"status":"running","operationId":"stale1"})
+        self.assertTrue(self.run_trade()["ok"])
+        self.action.assert_called_once()
 
     def test_timeout(self):
-        self.action.side_effect=TimeoutError()
+        self.action.side_effect=[TimeoutError(), {"ok":True}]
         self.assertEqual(self.run_trade()["status"],"confirmation_unknown")
-        self.assertTrue(self.run_trade()["locked"])
+        self.assertTrue(self.run_trade()["ok"])
 
     def test_auto_exception(self):
         self.tick(Mock(side_effect=TimeoutError()))
@@ -91,16 +91,18 @@ class Safety(unittest.TestCase):
         self.assertEqual((r["completedStages"],fn.call_count),(["a"],2))
         self.assertTrue(r["requiresAttention"])
 
-    def test_partial_reentry_evicts_only_affected_portfolio_and_keeps_hold(self):
-        self.action.return_value=dict(ok=False,status="partial",sent=True,requiresAttention=True,
-                                      leftover={"unverified":["p"]})
+    def test_partial_reentry_evicts_only_affected_portfolio_and_does_not_lock(self):
+        self.action.side_effect=[
+            dict(ok=False,status="partial",sent=True,requiresAttention=True,leftover={"unverified":["p"]}),
+            dict(ok=True),
+        ]
         with patch.object(web,"_PF_CACHE",{"solana:w":{}, "bnb:w":{}}), \
              patch.object(web.preflight,"gate",return_value=None), patch.object(web.notify,"critical"):
             result=web.run_trade_action("solana","reenter",{"id":"a","pool":"mock"})
             self.assertEqual(result["status"],"partial")
             self.assertEqual(web._PF_CACHE,{"bnb:w":{}})
-            self.assertTrue(web.run_trade_action("solana","reenter",{"id":"a","pool":"mock"})["locked"])
-            self.action.assert_called_once()
+            self.assertTrue(web.run_trade_action("solana","open",{"id":"b","pool":"mock"})["ok"])
+            self.assertEqual(self.action.call_count,2)
 
     def test_claim(self):
         self.action.side_effect=[dict(ok=True,received={"tok":"7"}),dict(ok=False)]
@@ -180,11 +182,11 @@ class ResolvedOutcomes(unittest.TestCase):
         self.assertFalse(r["sent"] or r["requiresAttention"])
         self.assertIn("6002",r["error"])
 
-    def test_rejection_after_success_keeps_wallet_locked(self):
+    def test_rejection_after_success_records_partial_without_locking(self):
         r = self.invoke("solana", "rejected", prior=True)
         self.assertEqual(r["status"], "partial")
         self.assertTrue(r["requiresAttention"])
-        self.assertTrue(ex.guarded(self.root, "solana", "open", {}, self.fail)["locked"])
+        self.assertTrue(ex.guarded(self.root, "solana", "open", {}, lambda: {"ok": True})["ok"])
 
     def test_different_hash_never_releases(self):
         self.assertEqual(self.invoke("rh","reverted",mismatch=True)["status"], "confirmation_unknown")

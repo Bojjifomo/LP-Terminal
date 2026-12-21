@@ -63,11 +63,11 @@ test("chain lock and attention filter distinguish other chains and rule-only hol
   assert.equal(c.matchesPosition(sample,{}),true);
   assert.equal(c.matchesPosition({...sample,id:"q"},{}),false);
 });
-test("Solana pending confirmation is distinguished from manual review",async()=>{
+test("Solana pending confirmation does not lock new transactions",async()=>{
   const c=setup();
   c.response={ok:true,items:[{chain:"solana",requiresAttention:true,checking:true}],practice:false,paused:false};
   await c.syncDesk();
-  assert.match(c.locked(),/dicek otomatis/);
+  assert.equal(c.locked(),"");
   assert.doesNotMatch(c.$("#notice").textContent,/perlu rekonsiliasi/);
   const notices=[];
   c.toast=msg=>notices.push(msg);
@@ -79,7 +79,7 @@ test("Solana pending confirmation is distinguished from manual review",async()=>
   assert.equal(notices.length,1);
   assert.match(notices[0],/Jangan buka ulang/);
 });
-test("Zap progress follows only the matching operation through partial and resolution",async()=>{
+test("Zap progress follows only the matching operation through partial without locking #zOpen",async()=>{
   const c=setup();
   c.toast=()=>{};
   c.trade={ready:()=>true};
@@ -89,7 +89,7 @@ test("Zap progress follows only the matching operation through partial and resol
     practice:false,paused:false,solanaRecovery:{operationId:"other",status:"confirmed"}};
   await c.syncDesk();
   assert.match(msg.textContent,/Sebagian/);
-  assert.equal(c.$("#zOpen").disabled,true);
+  assert.equal(c.$("#zOpen").disabled,false);
   c.response.items=[];
   c.response.solanaRecovery.operationId="pending";
   await c.syncDesk();
