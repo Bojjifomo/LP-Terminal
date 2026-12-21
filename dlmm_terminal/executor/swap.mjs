@@ -118,6 +118,13 @@ function logSale(row) {
   } catch {}
 }
 
+const DEFAULT_SWAP_PRIORITY_LAMPORTS = 150_000;
+export function swapPriorityLamports() {
+  const n = Number(process.env.SOLANA_SWAP_PRIORITY_LAMPORTS);
+  if (Number.isFinite(n) && n >= 50_000 && n <= 5_000_000) return Math.round(n);
+  return DEFAULT_SWAP_PRIORITY_LAMPORTS;
+}
+
 export async function sellToSol(mint, rawAmount, opts) {
   const res = await sellToSolInner(mint, rawAmount, opts);
   if (!opts.dry) logSale({ mint, raw: String(rawAmount), ok: res.ok, via: res.via, sol: res.sol, signature: res.signature, error: res.error, pieces: res.pieces, soldRaw: res.soldRaw, tried: res.tried });
@@ -138,20 +145,30 @@ async function sellToSolInner(mint, rawAmount, opts) {
     } catch { throw Object.assign(Error("Check swap proceeds"),{sent:true,signature:sig}); }
   };
 
-  // the pool price the sale is judged against: the first pool that quotes
+  // the pool price the sale is judged against: computed BEFORE Jupiter quote so the quote stays fresh
+  const fairCache = new Map();
   const fairOf = async amount => {
-    for (const p of pools) { try { return (await dlmmQuote(connection, p, mint, amount)).fairLamports; } catch {} }
+    const key = String(amount);
+    if (fairCache.has(key)) return fairCache.get(key);
+    for (const p of pools) {
+      try {
+        const val = (await dlmmQuote(connection, p, mint, amount)).fairLamports;
+        fairCache.set(key, val);
+        return val;
+      } catch {}
+    }
+    fairCache.set(key, null);
     return null;
   };
 
-  // --- one Jupiter attempt: quote -> guard -> build -> simulate -> send
-  async function jup(amount, extra, label, bps=300) {
+  // --- one Jupiter attempt: pre-quote fair price -> quote -> guard -> build -> simulate -> send
+  async function jup(amount, extra, label, bps=300, preFair=undefined) {
+    const fair = preFair !== undefined ? preFair : await fairOf(amount);
     const started=Date.now();
     const qs = `inputMint=${mint}&outputMint=${WSOL}&amount=${amount}&slippageBps=${bps}${extra.excludeDexes ? "&excludeDexes=" + encodeURIComponent(extra.excludeDexes) : ""}${extra.onlyDirectRoutes ? "&onlyDirectRoutes=true" : ""}`;
     const q = await getJson(`${jupBase()}/quote?${qs}`, { headers: jupHeaders() });
     if (!q.outAmount) throw new Error("no route" + (q.error ? ` (${q.error})` : ""));
     const labels = [...new Set((q.routePlan || []).map(r => (r.swapInfo || {}).label).filter(Boolean))];
-    const fair = await fairOf(amount);
     const u = fair ? under(Number(q.outAmount), fair) : Number(q.priceImpactPct || 0) * 100;
     if (u > maxLossPct) { const e = new Error(`pays ${u.toFixed(1)}% under the ${fair ? "pool price" : "market (price impact)"} (max ${maxLossPct}%) via ${labels.join("+")}`); e.guard = true; e.labels = labels; throw e; }
     if (!dry || opts.guardPreview) {
@@ -159,7 +176,7 @@ async function sellToSolInner(mint, rawAmount, opts) {
       // Requote once with a tighter bound. Never edit Jupiter's response.
       if (bps===300 && BigInt(q.otherAmountThreshold)<floor) {
         const tighter=remainingBps(q.outAmount,floor);
-        if (tighter<bps) return jup(amount,extra,label,tighter);
+        if (tighter<bps) return jup(amount,extra,label,tighter,fair);
       }
       checkQuote(q.otherAmountThreshold,fair,maxLossPct,started);
       if (BigInt(q.inAmount)!==amount || q.inputMint!==mint || q.outputMint!==WSOL) throw Error("Unexpected quote");
@@ -168,7 +185,7 @@ async function sellToSolInner(mint, rawAmount, opts) {
     if (dry && !verify) return { ...out, dryRun: true };
     const sw = await getJson(`${jupBase()}/swap`, { method: "POST", headers: jupHeaders({ "content-type": "application/json" }),
       body: JSON.stringify({ quoteResponse: q, userPublicKey: owner.toBase58(), wrapAndUnwrapSol: true, dynamicComputeUnitLimit: true,
-        prioritizationFeeLamports: { priorityLevelWithMaxLamports: { maxLamports: 2_000_000, priorityLevel: "high" } } }) }, 2);
+        prioritizationFeeLamports: swapPriorityLamports() }) }, 2);
     if (!sw.swapTransaction) { const e = new Error("swap build failed: " + clip(JSON.stringify(sw), 200)); e.labels = labels; throw e; }
     const tx = VersionedTransaction.deserialize(Buffer.from(sw.swapTransaction, "base64"));
     const sim = await connection.simulateTransaction(tx, { sigVerify: false, replaceRecentBlockhash: true, commitment: "confirmed" });
@@ -178,7 +195,13 @@ async function sellToSolInner(mint, rawAmount, opts) {
     if (BigInt(q.inAmount)!==amount || q.inputMint!==mint || q.outputMint!==WSOL) throw Error("Unexpected quote");
     beforeFirstSignature();
     tx.sign([signer]);
-    const sig=await submit(connection,tx,{blockhash:tx.message.recentBlockhash,lastValidBlockHeight:sw.lastValidBlockHeight,quoteStarted:started},"swap");
+    let sig;
+    try {
+      sig=await submit(connection,tx,{blockhash:tx.message.recentBlockhash,lastValidBlockHeight:sw.lastValidBlockHeight,quoteStarted:started},"swap");
+    } catch (e) {
+      e.labels = labels;
+      throw e;
+    }
     return settled(out,sig,amount);
   }
 
@@ -197,7 +220,7 @@ async function sellToSolInner(mint, rawAmount, opts) {
     if (dry && !verify) return { ...out, dryRun: true };
     const tx = await dlmm.swap({ inToken: new PublicKey(mint), outToken: new PublicKey(WSOL), inAmount: new BN(String(amount)),
       minOutAmount: minimum, lbPair: dlmm.pubkey, user: owner, binArraysPubkey: q.binArraysPubkey });
-    tx.instructions.unshift(ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 50_000 }));
+    tx.instructions.unshift(ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 100_000 }));
     tx.feePayer = owner;
     tx.recentBlockhash = (await connection.getLatestBlockhash("confirmed")).blockhash;
     const sim = await connection.simulateTransaction(tx);
@@ -210,14 +233,18 @@ async function sellToSolInner(mint, rawAmount, opts) {
   // --- all the ways to sell `amount`, in order; the first that works wins
   async function sellAll(amount, tag) {
     const errs = [];
-    const note = (name, e) => { if(e.sent) throw e; errs.push(`${tag}${name}: ${clip(e.message || e)}`); };
+    // Only retry another route if the prior attempt never landed (rejected) or definitively reverted on-chain.
+    // Uncertain outcomes (confirmation_unknown) still throw immediately to prevent double-selling.
+    const isDefiniteFail = e => e?.status === "rejected" || e?.status === "reverted";
+    const note = (name, e) => { if (e?.sent && !isDefiniteFail(e)) throw e; errs.push(`${tag}${name}: ${clip(e.message || e)}`); };
+    const fair = await fairOf(amount);
     let labels = [];
     let noMarket = false;
-    try { return await jup(amount, {}, ""); }
+    try { return await jup(amount, {}, "", 300, fair); }
     catch (e) { labels = e.labels || []; note("Jupiter", e); noMarket = /not tradable|No routes found|no route/i.test(String(e.message)); }
     if (noMarket) { /* Jupiter has no market for it: the other Jupiter variants would say the same */ }
-    else if (labels.length) { try { return await jup(amount, { excludeDexes: labels.join(",") }, `(tanpa ${labels.join("+")})`); } catch (e) { note(`Jupiter tanpa ${labels.join("+")}`, e); } }
-    if (!noMarket) { try { return await jup(amount, { onlyDirectRoutes: true }, "(rute langsung)"); } catch (e) { note("Jupiter rute langsung", e); } }
+    else if (labels.length) { try { return await jup(amount, { excludeDexes: labels.join(",") }, `(tanpa ${labels.join("+")})`, 300, fair); } catch (e) { note(`Jupiter tanpa ${labels.join("+")}`, e); } }
+    if (!noMarket) { try { return await jup(amount, { onlyDirectRoutes: true }, "(rute langsung)", 300, fair); } catch (e) { note("Jupiter rute langsung", e); } }
     for (const p of pools) { try { return await dlmmSale(amount, p); } catch (e) { note(`pool DLMM ${p.slice(0, 6)}…`, e); } }
     tried.push(...errs);
     return null;
