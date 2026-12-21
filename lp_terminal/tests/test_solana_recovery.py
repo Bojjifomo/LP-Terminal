@@ -244,9 +244,9 @@ class Recovery(unittest.TestCase):
                 self.assertEqual(item["completedStages"],["close_position"])
                 self.assertEqual(item["leftover"]["closeTokenRaw"],"10972489164")
                 self.assertTrue(item["requiresAttention"])
-                fn=Mock()
-                self.assertTrue(execution.guarded(self.root,"solana",action,{},fn)["locked"])
-                fn.assert_not_called()
+                fn=Mock(return_value={"ok":True})
+                self.assertTrue(execution.guarded(self.root,"solana","open",{},fn)["ok"])
+                fn.assert_called_once()
                 self.file.unlink()
 
     def test_late_swap_receipt_cannot_imply_a_reopen(self):

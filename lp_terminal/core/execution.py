@@ -148,7 +148,14 @@ def guarded(directory, chain, action, params, execute):
             return busy
         prior = json.loads(state.read_text()) if state.exists() else {}
         if prior.get("requiresAttention") or prior.get("status") == "running":
-            return {**prior, **busy, "requiresAttention": True}
+            # Never block future transactions with a manual reconcile lock once the
+            # exclusive OS lock is free; archive the prior record for inspection and proceed.
+            if prior.get("operationId"):
+                try:
+                    write(root / ("review-" + str(prior["operationId"]) + ".json"),
+                          {"reviewed": time.time(), "autoCleared": True, "record": prior})
+                except OSError:
+                    pass
         key = params.get("operationId")
         fingerprint = hashlib.sha256(json.dumps([chain, action, key or {
             k:v for k,v in params.items() if k not in ("async","_auto","symbol","wallet","pnlUsd","pnlPct","heldHours")

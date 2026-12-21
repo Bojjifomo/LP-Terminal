@@ -1350,8 +1350,8 @@ function ladderStatus(item) {
   return prefix+"Eksekusi berhenti. Status transaksi belum pasti. Cek Attention. Jangan kirim ulang.";
 }
 function locked() {
-  const event=desk.items.find(r=>r.chain===chainId() && !r.ruleOnly);
-  return event ? (event.checking?"Solana · dicek otomatis":event.locked?"Locked · sedang diproses":"Locked · rekonsiliasi") : "";
+  const event=desk.items.find(r=>r.chain===chainId() && r.locked);
+  return event ? "Locked · sedang diproses" : "";
 }
 function rangeData(p) {
   let lo=toNum(p.rangeMin), hi=toNum(p.rangeMax), px=toNum(p.price??p.priceUsd??p.tokenUsd);
@@ -1463,8 +1463,8 @@ async function syncDesk() {
         msg.textContent="Status berubah. Cek Activity dan portfolio sebelum membuka lagi.";
         delete msg.dataset.operation;
       }
-      button.disabled=!!msg.dataset.operation || !trade.ready() ||
-        r.items.some(i=>i.chain==="solana" && !i.ruleOnly);
+      button.disabled=!trade.ready() ||
+        r.items.some(i=>i.chain==="solana" && i.locked);
     }
     const changed=JSON.stringify(desk.items)!==JSON.stringify(r.items);
     Object.assign(desk,{items:r.items,paused:r.paused,mode:r.practice});
@@ -1479,7 +1479,7 @@ async function syncDesk() {
     $("#pauseAll").classList.toggle("resume",r.paused);
     $("#attentionBtn").textContent="Attention · "+n;
     $("#notice").classList.toggle("hidden",!n && !running);
-    $("#notice").textContent=[manual?manual+" perlu rekonsiliasi":"",checking?checking+" dicek otomatis":"",running?running+" sedang berjalan":""].filter(Boolean).join("  /  ")+"   →   Detail eksekusi";
+    $("#notice").textContent=[manual?manual+" catatan eksekusi":"",checking?checking+" dicek otomatis":"",running?running+" sedang berjalan":""].filter(Boolean).join("  /  ")+"   →   Detail eksekusi";
     $("#practiceBar").classList.toggle("live",!r.practice);
     $("#practiceBar").textContent=r.practice?"PRACTICE MODE":"LIVE REAL MONEY";
     if(changed && state.pf) renderPortfolio();
@@ -1514,23 +1514,17 @@ function renderAttention(data) {
     ${swapProgress(r) ? `<p>${esc(swapProgress(r))}</p>` : ""}
     ${r.ladder ? `<p>${esc(ladderStatus(r))}</p>` : ""}
     ${r.checking
-      ? "<p>Status dicek otomatis. Jangan kirim ulang. Kalau data tidak lengkap, verifikasi manual dulu.</p>":""}
+      ? "<p>Status dicek otomatis. Transaksi baru tetap bisa dijalankan kapan saja.</p>":""}
     <p>Selesai · ${esc((r.completedStages||[]).filter(Boolean).join(", ")||"—")}</p>
     <p>Tahap terakhir · ${esc(r.stage||"belum terverifikasi")}</p>
     ${r.leftover?.closeTokenRaw ? `<p>Hasil close sebelum swap · ${esc(r.leftover.closeTokenRaw)} unit mentah token. Cek saldo terkini.</p>` :
       `<p>Sisa eksposur · ${esc(r.leftover?JSON.stringify(r.leftover):"cek saldo dan posisi")}</p>`}
     ${(r.hashes||[]).map(h=>`<code>${esc(h)}</code>`).join("")||"<p>Hash belum tersedia</p>"}
-    ${r.ruleOnly?"<p>Periksa posisi lalu kelola rule Auto secara manual.</p>":r.locked?"<p>Tunggu hasil server.</p>":r.checking && Date.now()/1000-r.started<120?"<p>Menunggu konfirmasi Solana…</p>":
-      `<button data-review="${i}">Reconcile</button><div hidden>
-       <p>Verifikasi manual di explorer dan wallet. Pastikan tidak ada transaksi pending. Membuka kunci tidak mengirim transaksi atau mengaktifkan rule.</p>
-       <label><input type="checkbox"> Saya sudah memeriksa riwayat, saldo dan posisi.</label>
-       <button disabled data-resolve="${i}">Catat verifikasi & buka kunci</button></div>`}
+    ${r.ruleOnly?"<p>Periksa posisi lalu kelola rule Auto secara manual.</p>":r.locked?"<p>Tunggu hasil server.</p>":
+      `<button data-resolve="${i}">Bersihkan catatan</button>`}
   </article>`).join("")+history;
-  panel.querySelectorAll("[data-review]").forEach(b=>b.onclick=()=>{
-    b.hidden=true;
-    const area=b.nextElementSibling, save=area.querySelector("button"), r=data.items[+b.dataset.review];
-    area.hidden=false;
-    area.querySelector("input").onchange=e=>save.disabled=!e.target.checked;
+  panel.querySelectorAll("[data-resolve]").forEach(save=>{
+    const r=data.items[+save.dataset.resolve];
     save.onclick=async()=>{
       save.disabled=true;
       try {
