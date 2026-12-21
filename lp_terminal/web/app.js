@@ -442,12 +442,14 @@ function renderDetail(r, keepChart) {
       <div id="narrBox"><span class="muted">…</span></div>
       <div class="muted">Claude Code di Mac ini (langganan Claude, bukan API key), cuma web search. Konteks, bukan sinyal: bisa salah.</div></div>
     <div class="dsec"><div class="dsech"><b>LP tape</b> <span class="muted">siapa nambah / narik likuiditas</span><span class="spacer"></span>
+      <button class="btn mini" id="tapeWalletsBtn" title="Smart Wallet Finder untuk chain ini">🏆 Smart LPs</button>
       <button class="btn mini" id="tapeBtn">${store.get("tapeAuto", false) ? "↻" : "▸ tampilkan"}</button></div><div id="tapeBox"></div></div>`;
   if (old) $("#detail .chart").replaceWith(old);
   else loadSeries(r.pool);
   loadNarrative(r);
   $("#narrBtn").onclick = () => runNarrative(r, false);
   $("#narrForce").onclick = () => runNarrative(r, true);
+  if ($("#tapeWalletsBtn")) $("#tapeWalletsBtn").onclick = () => openWallets(r.pool);
   $("#tapeBtn").onclick = () => { store.set("tapeAuto", true); $("#tapeBtn").textContent = "↻"; loadTape(r); };
   if (store.get("tapeAuto", false) && !keepChart) loadTape(r);
 }
@@ -2087,6 +2089,27 @@ async function runNarrative(r, force) {
   } catch (e) { if ($("#narrBox")) $("#narrBox").innerHTML = `<span class="neg">✗ ${esc(e.message)}</span>`; }
   finally { if ($("#narrBtn")) { $("#narrBtn").disabled = false; $("#narrBtn").textContent = "🔎 Riset narasi"; } }
 }
+function addrUrl(addr) {
+  const seg = window.__lpChain === "solana" ? "account" : "address";
+  return `${EXPLORER}/${seg}/${addr || ""}`;
+}
+function smartBadge(sm) {
+  if (!sm) return "";
+  const parts = [];
+  if (sm.starred) parts.push("★");
+  if (sm.label) parts.push(esc(sm.label));
+  else if (sm.grade && sm.grade !== "–") parts.push(`${esc(sm.grade)}${sm.score != null ? " " + Math.round(sm.score) : ""}`);
+  if (!parts.length) return "";
+  const tip = [
+    sm.score != null ? `Skor ${sm.score}` : "",
+    sm.winRate != null ? `WR ${sm.winRate}%` : "",
+    sm.pnlUsd != null ? `PnL ${mU(sm.pnlUsd)}` : "",
+    sm.addUsd != null ? `Add ${mU(sm.addUsd)}` : "",
+    sm.nPos != null ? `${sm.nPos} pos/ev` : "",
+  ].filter(Boolean).join(" · ");
+  const cls = sm.starred || (sm.score != null && sm.score >= 65) ? "pos" : "muted";
+  return ` <span class="badge ${cls}" title="${esc(tip)}">${parts.join(" ")}</span>`;
+}
 async function loadTape(r) {
   const el = $("#tapeBox");
   if (!el) return;
@@ -2095,15 +2118,116 @@ async function loadTape(r) {
     const d = await getJson(`/api/lptape?pool=${encodeURIComponent(r.pool)}&hours=6`, null, 120000);
     if (state.sel !== r.pool || !$("#tapeBox")) return;
     if (d.error) { $("#tapeBox").innerHTML = `<span class="neg">${esc(d.error)}</span>`; return; }
+    const rows = Array.isArray(d.rows) ? d.rows : [];
     const rng = x => x.full ? "full range" : x.loPct == null ? "" : `${x.loPct >= 0 ? "+" : ""}${x.loPct.toFixed(1)}% → ${x.hiPct >= 0 ? "+" : ""}${x.hiPct.toFixed(1)}%`;
-    const ago = t => { const m = (Date.now() / 1000 - t) / 60; return m < 60 ? Math.round(m) + "m" : (m / 60).toFixed(1) + "j"; };
-    $("#tapeBox").innerHTML = `<div class="muted">${d.hours} jam terakhir · masuk <b class="pos">${mU(d.addUsd)}</b> · keluar <b class="neg">${mU(d.removeUsd)}</b> · ${d.wallets} wallet</div>
-      ${d.rows.length ? `<div class="tapewrap"><table class="tape">${d.rows.map(x => `<tr class="${x.me ? "me" : ""}"><td class="${x.kind === "add" ? "pos" : "neg"}">${x.kind === "add" ? "+ masuk" : "− keluar"}</td>
-        <td><a href="${EXPLORER}/address/${x.wallet || ""}" target="_blank" rel="noopener">${x.me ? "lu" : short(x.wallet || "?")}</a></td>
+    const ago = t => { const m = Math.max(0, (Date.now() / 1000 - t) / 60); return m < 60 ? Math.round(m) + "m" : (m / 60).toFixed(1) + "j"; };
+    const srcTag = d.source ? ` · <b>${esc(d.source)}</b>` : "";
+    const smTag = d.smartCount ? ` · <b class="pos">🏆 ${d.smartCount} smart LP</b>` : "";
+    $("#tapeBox").innerHTML = `<div class="muted">${d.hours ?? 6} jam terakhir · masuk <b class="pos">${mU(d.addUsd)}</b> · keluar <b class="neg">${mU(d.removeUsd)}</b> · ${d.wallets ?? 0} wallet${smTag}${srcTag}</div>
+      ${rows.length ? `<div class="tapewrap"><table class="tape">${rows.map(x => `<tr class="${x.me ? "me" : ""}"><td class="${x.kind === "add" ? "pos" : "neg"}">${x.kind === "add" ? "+ masuk" : "− keluar"}</td>
+        <td><a href="${addrUrl(x.wallet)}" target="_blank" rel="noopener">${x.me ? "lu" : short(x.wallet || "?")}</a>${smartBadge(x.smart)}</td>
         <td class="r">${x.approx ? "≈" : ""}${mU(x.usd)}</td><td class="muted">${rng(x)}</td><td class="muted r"><a href="${EXPLORER}/tx/${x.tx}" target="_blank" rel="noopener" title="${x.tx}">${x.at ? ago(x.at) : "tx"} ↗</a></td></tr>`).join("")}</table></div>`
-        : `<div class="muted">Nggak ada yang nambah / narik likuiditas.</div>`}
-      <div class="muted">${esc(d.note)} Range: persen dari harga token sekarang.</div>`;
+        : `<div class="muted">Nggak ada yang nambah / narik likuiditas di window ini.</div>`}
+      <div class="muted">${esc(d.note || "")}</div>`;
   } catch (e) { if ($("#tapeBox")) $("#tapeBox").innerHTML = `<span class="neg">LP tape gagal: ${esc(e.message)}</span>`; }
+}
+
+// ---------- 🏆 Smart Wallet Finder (routed RH/Elysium · built-in Solana/BNB) ----------
+async function openWallets(prefillPool = "") {
+  const ch = window.__lpChain || "elysium";
+  $("#modalCard").classList.add("wide");
+  $("#modalCard").innerHTML = `<h3>🏆 Smart Wallet Finder · ${esc(ch.toUpperCase())}</h3><div class="muted">Memuat daftar wallet…</div>`;
+  $("#modal").classList.remove("hidden");
+  const paint = d => {
+    const rows = Array.isArray(d.rows) ? d.rows : [];
+    const extBtn = d.routed && d.externalPort
+      ? `<a class="btn go" href="http://${esc(location.hostname)}:${d.externalPort}" target="_blank" rel="noopener">Buka ${esc(d.source || "Wallet Finder")} (:${d.externalPort}) ↗</a>`
+      : "";
+    const scanBar = d.builtin ? `
+      <div class="acts" style="flex-wrap:wrap;gap:6px;margin:8px 0">
+        <input id="wfPoolInput" value="${esc(prefillPool || "")}" placeholder="Opsional: alamat pool spesifik (kosong = top 5 pool aktif)" style="flex:1;min-width:180px">
+        <button class="btn go" id="wfScanBtn">🔍 Scan ${prefillPool ? "Pool" : "Top 5 Pools"}</button>
+        <span class="muted" id="wfScanMsg"></span>
+      </div>` : "";
+    const tableHead = d.routed
+      ? `<tr><th>WALLET</th><th class="r">SKOR</th><th class="r">POS</th><th class="r">WIN%</th><th class="r">FEE</th><th class="r">PNL</th></tr>`
+      : `<tr><th></th><th>WALLET</th><th class="r">SKOR</th><th class="r">POOLS</th><th class="r">MASUK</th><th class="r">KELUAR</th><th>TOP POOLS</th></tr>`;
+    const tableBody = rows.map(w => d.routed
+      ? `<tr>
+          <td><a href="${addrUrl(w.wallet)}" target="_blank" rel="noopener">${w.starred ? "★ " : ""}${short(w.wallet)}</a>${w.label ? ` <span class="badge pos">${esc(w.label)}</span>` : ""}</td>
+          <td class="r"><b>${esc(w.grade || "–")}</b> ${w.score != null ? w.score : "–"}</td>
+          <td class="r">${w.nPos ?? 0}${w.nOpen ? ` <small class="muted">(${w.nOpen} open)</small>` : ""}</td>
+          <td class="r">${w.winRate != null ? w.winRate + "%" : "–"}</td>
+          <td class="r">${mU(w.feeUsd)}</td>
+          <td class="r ${w.pnlUsd > 0 ? "pos" : w.pnlUsd < 0 ? "neg" : ""}">${mU(w.pnlUsd)}</td>
+        </tr>`
+      : `<tr>
+          <td><button class="btn mini" data-wfstar="${esc(w.wallet)}" data-starred="${w.starred ? "1" : "0"}" title="Star / beri label wallet ini">${w.starred ? "★" : "☆"}</button></td>
+          <td><a href="${addrUrl(w.wallet)}" target="_blank" rel="noopener">${short(w.wallet)}</a>${w.label ? ` <span class="badge pos">${esc(w.label)}</span>` : ""}</td>
+          <td class="r"><b>${esc(w.grade || "–")}</b> ${w.score != null ? w.score : "–"}</td>
+          <td class="r">${w.poolsCount ?? 0} <small class="muted">(${w.eventsCount ?? 0} ev)</small></td>
+          <td class="r pos">${mU(w.addUsd)}</td>
+          <td class="r neg">${mU(w.removeUsd)}</td>
+          <td class="muted">${esc((w.topPools || []).join(", ") || "–")}</td>
+        </tr>`
+    ).join("");
+    $("#modalCard").innerHTML = `
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <h3 style="margin:0">🏆 Smart Wallet Finder · ${esc(ch.toUpperCase())}</h3>
+        <span class="muted">${esc(d.source || "")}${d.dbAgeMin != null ? ` · update ${d.dbAgeMin}m lalu` : ""}</span>
+        <span class="spacer"></span>
+        ${extBtn}
+        <button class="btn" id="wfClose">Tutup</button>
+      </div>
+      <div class="note" style="margin:6px 0">${esc(d.note || "")}</div>
+      ${scanBar}
+      ${rows.length ? `<div class="tapewrap" style="max-height:58vh"><table class="tape"><thead>${tableHead}</thead><tbody>${tableBody}</tbody></table></div>`
+        : `<div class="empty">${d.error ? esc(d.error) : "Belum ada wallet terindeks untuk chain ini."}</div>`}`;
+    $("#wfClose").onclick = closeModal;
+    if ($("#wfScanBtn")) {
+      $("#wfScanBtn").onclick = async () => {
+        const btn = $("#wfScanBtn"), msg = $("#wfScanMsg");
+        const poolVal = ($("#wfPoolInput")?.value || "").trim();
+        btn.disabled = true; btn.textContent = "⏳ Scanning…";
+        if (msg) msg.textContent = "Baca LP moves on-chain dari RPC…";
+        try {
+          const res = await getJson("/api/wallets/scan", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ pool: poolVal, hours: 6, maxPools: 5 }),
+          }, 180000);
+          paint(res);
+        } catch (e) {
+          btn.disabled = false; btn.textContent = "🔍 Scan Ulang";
+          if (msg) msg.textContent = "Gagal: " + (e.message || e);
+        }
+      };
+    }
+    $("#modalCard").querySelectorAll("[data-wfstar]").forEach(b => {
+      b.onclick = async () => {
+        const wallet = b.dataset.wfstar;
+        const nextStar = b.dataset.starred !== "1";
+        const lbl = nextStar ? prompt(`Label untuk wallet ${short(wallet)} (opsional):`, "") : "";
+        if (nextStar && lbl === null) return;
+        b.disabled = true;
+        try {
+          await getJson("/api/wallets/label", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ wallet, starred: nextStar, label: lbl || "" }),
+          });
+          const refreshed = await getJson("/api/wallets?limit=40");
+          paint(refreshed);
+        } catch (e) { b.disabled = false; alert("Gagal simpan label: " + (e.message || e)); }
+      };
+    });
+  };
+  try {
+    const d = await getJson("/api/wallets?limit=40");
+    paint(d);
+  } catch (e) {
+    $("#modalCard").innerHTML = `<h3>🏆 Smart Wallet Finder</h3><div class="neg">Gagal memuat: ${esc(e.message || e)}</div><div class="acts"><button class="btn" onclick="closeModal()">Tutup</button></div>`;
+  }
 }
 
 // ---------- settings ----------
@@ -2497,6 +2621,8 @@ $("#reviewBtn").onclick = () => openReview();
 $("#reviewBtn2").onclick = () => openReview();
 if ($("#riskBtn")) $("#riskBtn").onclick = () => openRiskRoadmap();
 if ($("#riskBtn2")) $("#riskBtn2").onclick = () => openRiskRoadmap();
+if ($("#walletsBtn")) $("#walletsBtn").onclick = () => openWallets();
+if ($("#walletsBtn2")) $("#walletsBtn2").onclick = () => openWallets();
 $("#loadWallet").onclick = () => loadPortfolio(true);
 $("#wallet").addEventListener("keydown", e => { if (e.key === "Enter") loadPortfolio(true); });
 document.querySelectorAll("#bottomnav button").forEach(b => b.onclick = () => {
