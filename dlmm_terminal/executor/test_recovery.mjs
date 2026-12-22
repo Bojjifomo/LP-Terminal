@@ -135,7 +135,7 @@ function run(scenario,script="open_ladder",slices=1){
         claimSwapFee:async()=>[tx()],
         lbPair:{binStep:100,tokenXMint:{toBase58:()=>"token"},
           tokenYMint:{toBase58:()=>"So11111111111111111111111111111111111111112"}},
-        getActiveBin:async()=>({binId:5}),refetchStates:async()=>{},
+        getActiveBin:async()=>({binId:5,...(scene==="group-token-dust"?{price:"100"}:{})}),refetchStates:async()=>{},
         pubkey:"pair",
         program:{programId:"program",coder:{accounts:{decode:(_,range)=>({
           lowerBinId:range.minBinId,upperBinId:range.maxBinId,liquidityShares:[1n],
@@ -343,6 +343,14 @@ test("reentry swaps the actual fee credit and funds three new slices from receip
   const {data,sends}=run("group-token-ok","reenter",3);
   assert.equal(data.ok,true);
   assert.equal(data.solBack,12.1);
+  assert.equal(data.landedSlices,3);
+  assert.equal(sends,4);
+});
+test("reentry skips tiny dust token fees (<0.015 SOL) and reopens all slices cleanly",()=>{
+  const {data,sends}=run("group-token-dust","reenter",3);
+  assert.equal(data.ok,true);
+  assert.equal(data.swap?.skipped,true);
+  assert.equal(data.swap?.reason,"dust");
   assert.equal(data.landedSlices,3);
   assert.equal(sends,4);
 });

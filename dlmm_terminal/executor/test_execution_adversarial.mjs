@@ -279,6 +279,7 @@ for (const scenario of ["lost swap packet","quote aged","already observed"]) {
     assert.equal(raw.length,scenario==="lost swap packet"?2:1);
     if(raw.length===2) assert.deepEqual(raw[0],raw[1]);
     assert.equal(raw[0][1].skipPreflight,false);
+    assert.equal(raw[0][1].maxRetries,undefined);
   });
 }
 test("quote expired while fetching blockhash leaves swap unsigned",async()=>{
