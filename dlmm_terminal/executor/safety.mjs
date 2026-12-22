@@ -178,10 +178,9 @@ export async function submit(connection, tx, expiry, stage, finalOpen=false, sli
   if (quotedSwap && !quoteFresh(expiry.quoteStarted)) throw Error("Stale quote before submission");
   const progress=slice ? {slice:slice.number,slices:slice.count,endOfSlice:slice.last} : {};
   trace(sig,stage,false,{lastValidBlockHeight:expiry.lastValidBlockHeight,finalOpen,...progress});
-  // As with the original SDK path, leave forwarding to the RPC for the
-  // lifetime of the blockhash for position actions. Swaps are quote-bound.
-  const options={skipPreflight:false,preflightCommitment:"confirmed",
-    ...(positionAction ? {} : {maxRetries:3})};
+  // Leave forwarding to the RPC for the lifetime of the blockhash for both position actions
+  // and swaps; capping swaps at maxRetries: 3 drops them after ~1s on congested slots.
+  const options={skipPreflight:false,preflightCommitment:"confirmed"};
   const forward=()=>trackedSend(()=>connection.sendRawTransaction(raw,options));
   const delivery={result:"no_ack",forwards:0};
   try {

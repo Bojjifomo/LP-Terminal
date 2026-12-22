@@ -193,11 +193,22 @@ async function sellToSolInner(mint, rawAmount, opts) {
     if (dry) return { ...out, dryRun: true, simulated: true };
     checkQuote(q.otherAmountThreshold,fair,maxLossPct,started);
     if (BigInt(q.inAmount)!==amount || q.inputMint!==mint || q.outputMint!==WSOL) throw Error("Unexpected quote");
+    let blockhash = tx.message.recentBlockhash;
+    let lastValidBlockHeight = sw.lastValidBlockHeight;
+    try {
+      const fresh = await connection.getLatestBlockhash("confirmed");
+      if (fresh?.blockhash && Number.isSafeInteger(fresh?.lastValidBlockHeight)) {
+        tx.message.recentBlockhash = fresh.blockhash;
+        blockhash = fresh.blockhash;
+        lastValidBlockHeight = fresh.lastValidBlockHeight;
+      }
+    } catch {}
+    checkQuote(q.otherAmountThreshold,fair,maxLossPct,started);
     beforeFirstSignature();
     tx.sign([signer]);
     let sig;
     try {
-      sig=await submit(connection,tx,{blockhash:tx.message.recentBlockhash,lastValidBlockHeight:sw.lastValidBlockHeight,quoteStarted:started},"swap");
+      sig=await submit(connection,tx,{blockhash,lastValidBlockHeight,quoteStarted:started},"swap");
     } catch (e) {
       e.labels = labels;
       throw e;

@@ -83,6 +83,22 @@ const tokenBalance = async () => {
 
 // SOL per whole token at the pool's active bin (pricePerToken is Y per X)
 const poolPriceSol = () => { const p = Number(active.pricePerToken); return solIsX ? 1 / p : p; };
+const MIN_REENTER_SWAP_LAMPORTS = (() => {
+  const n = Number(process.env.SOLANA_REENTER_MIN_SWAP_LAMPORTS);
+  return Number.isFinite(n) && n >= 0 && n <= 500_000_000 ? n : 15_000_000; // default 0.015 SOL (~$2)
+})();
+const estTokenLamports = raw => {
+  const p = Number(active?.price);
+  if (!(Number.isFinite(p) && p > 0)) return null;
+  const v = Number(raw);
+  if (!(Number.isFinite(v) && v >= 0)) return null;
+  return solIsX ? v / p : v * p;
+};
+const isDustReenterToken = raw => {
+  if (!reopen || MIN_REENTER_SWAP_LAMPORTS <= 0) return false;
+  const lam = estTokenLamports(raw);
+  return lam !== null && lam < MIN_REENTER_SWAP_LAMPORTS;
+};
 
 if (dry) {
   const held = view.reduce((a, v) => a + v.tokenRaw, 0);
@@ -106,7 +122,7 @@ if (reopen) {
     fail("Invalid ladder");
   target=planLadder({activeId:active.binId,binStep:lb.binStep,solIsX,lamports:1000000000n,slices,top,range,exact:true});
   if (!target.slices.length) fail("Invalid ladder");
-  if (expected>0n) {
+  if (expected>0n && !isDustReenterToken(expected)) {
     const quote=await sellToSol(tokenMint,String(expected),{connection,owner,maxLossPct:maxLoss,pool,dry:true,guardPreview:true});
     if (!quote.ok) fail("No sale route",{error:"Rute swap belum tersedia dalam batas rugi. Posisi belum ditutup."});
   }
@@ -141,9 +157,11 @@ else for (const p of positions) {
 }
 phase="swap";
 const gained = closed.reduce((a,r)=>a+BigInt(r.received?.[tokenMint] || 0),0n);
-if (expected>0n && gained<=0n) fail("Missing confirmed proceeds",{closed,sent:true,status:"partial"});
+if (expected>0n && gained<=0n && !isDustReenterToken(expected)) fail("Missing confirmed proceeds",{closed,sent:true,status:"partial"});
 let swap=null;
-if (gained > 0n) {
+if (gained > 0n && isDustReenterToken(gained)) {
+  swap = { ok: true, skipped: true, reason: "dust", tokenRaw: String(gained), estSol: Number((estTokenLamports(gained) || 0) / 1e9), netLamports: "0" };
+} else if (gained > 0n) {
   // Jupiter, else straight into this pool; never more than --maxloss % under the pool price.
   let res;
   try {
