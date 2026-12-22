@@ -29,7 +29,7 @@ from .core import execution, cockpit, preflight, solana_recovery
 from .adapters.evm.adapter import EvmAdapter
 from .adapters.solana.adapter import SolanaAdapter
 from .cli import DATA, REPO_ROOT, load_chain_config, load_env, practice_mode
-from .core import auto, chains, feed, filters, journal, lptape, narrative, notify, settings, tight
+from .core import auto, chains, edge_lab, feed, filters, journal, lptape, narrative, notify, paper_arena, payoff, settings, ta_range, tight
 
 STATIC = Path(__file__).resolve().parent / "web"
 TP_CHOICES = (3, 5, 10, 20)
@@ -392,6 +392,260 @@ def get_overview(force: bool = False) -> dict:
 _pause_lock = threading.Lock()
 
 
+# ---------------------------------------------------------------- paper arena ----
+# Read-only next to the trade path: everything here works from caches, runs on its own threads and
+# swallows its own errors, so a paper problem can never change a real trade's result.
+_ARENA_LOCK = threading.Lock()
+_ARENA: dict[str, object] = {}
+CLOSE_ACTIONS = ("close", "closeswap", "reenter", "flip")
+
+
+def get_arena() -> paper_arena.Arena:
+    with _ARENA_LOCK:
+        slot = _ARENA
+        if slot.get("dir") != DATA:
+            slot.update(dir=DATA, arena=paper_arena.Arena(DATA), paths=paper_arena.PathRecorder(DATA))
+        return slot["arena"]
+
+
+def get_paths() -> paper_arena.PathRecorder:
+    get_arena()
+    return _ARENA["paths"]
+
+
+def _cached_pool_row(cid: str, pool: str) -> tuple[dict | None, float | None]:
+    """(pool row, native coin price) from memory only."""
+    with _CACHE_LOCK:
+        data = _POOL_CACHE.get(cid) or {}
+    want = str(pool or "").lower()
+    row = next((r for r in data.get("rows") or [] if str(r.get("pool") or "").lower() == want), None) if want else None
+    return row, paper_arena.num(data.get("bnbUsd") or data.get("solUsd") or data.get("ethUsd") or data.get("hypeUsd"))
+
+
+def _paper_facts(cid: str, pool: str, hint: dict | None = None) -> dict | None:
+    """Pool facts for paper math. The server's own row wins; a search result the cache does not hold
+    may be described by the browser (`hint`), since nothing here can move money."""
+    row, native = _cached_pool_row(cid, pool)
+    if row is None and isinstance(hint, dict) and str(hint.get("pool") or "").lower() == str(pool).lower():
+        row = hint
+    return paper_arena.pool_facts(cid, row, native) if row and row.get("pool") else None
+
+
+def _position_row(cid: str, params: dict) -> tuple[dict | None, dict | None, str]:
+    """(position, portfolio snapshot, wallet) for a close, from the portfolio cache only."""
+    wallet = str(params.get("wallet") or ADAPTERS[cid].wallet_from_env() or "").strip().lower()
+    with _CACHE_LOCK:
+        keys = [f"{cid}:{wallet}"] if wallet else [k for k in _PF_CACHE if k.startswith(cid + ":")]
+        found = [(k, _PF_CACHE[k]) for k in keys if k in _PF_CACHE]
+    if len(found) != 1:
+        return None, None, wallet
+    key, pf = found[0]
+    gid, ids = str(params.get("id") or ""), {str(x) for x in params.get("ids") or []}
+    rows = pf.get("rows") or []
+    row = next((r for r in rows if gid and str(r.get("id")) == gid), None)
+    if row is None and ids:
+        row = next((r for r in rows if ids <= {str(p.get("tokenId")) for p in r.get("positions") or []}), None)
+    return row, pf, key.split(":", 1)[1]
+
+
+def _close_snapshot(cid: str, params: dict) -> dict:
+    """What the position was worth in the last portfolio read BEFORE this close.
+
+    A mark, not the settled result: it leaves out the close's own gas, swap loss and any price move
+    since the read. `pnlBasis` says so on every row and `markAgeSec` says how old the read was.
+    """
+    try:
+        row, pf, wallet = _position_row(cid, params)
+        if row is None:
+            return {}
+        n = paper_arena.num
+        out = {k: n(row.get(k)) for k in ("depositUsd", "pnlUsd", "pnlPct", "heldHours", "feesUsd")}
+        if out["pnlUsd"] is None and out["pnlPct"] is None:
+            return {}
+        out.update(pnlBasis="pre_close_mtm", token=row.get("token"), lpFeePct=n(row.get("lpFeePct")),
+                   markAgeSec=round(max(0.0, time.time() - n(pf.get("t"), 0.0))) if pf.get("t") else None)
+        path = get_paths().path(cid, wallet, str(row.get("id")))
+        if path:
+            out["pricePath"] = path
+        return {k: v for k, v in out.items() if v is not None}
+    except Exception:
+        return {}
+
+
+def _trade_setup(cid: str, action: str, params: dict) -> dict:
+    """The range you opened, in the arena's words (distances below spot)."""
+    n = paper_arena.num
+    if action == "tight-open":
+        return {"kind": "tight", "widthPct": n(params.get("widthPct"), 2.0)}
+    pos = load_chain_config(cid)["position"]
+    top = n(params.get("top"), n(pos["rangeTopPct"], 0.0))
+    return {"kind": "ladder", "slices": int(n(params.get("slices"), 0) or pos["ladderSlices"]),
+            # BNB reads `top` as a signed percent from spot, the other chains as a distance below it.
+            "top": max(0.0, -top if cid == "bnb" else top), "bottom": abs(n(params.get("bottom"), 0) or pos["rangeBottomPct"])}
+
+
+def _arena_before_trade(cid: str, action: str, params: dict) -> list[str]:
+    """Position ids of a close, looked up while the portfolio cache still knows the position."""
+    try:
+        if action not in CLOSE_ACTIONS:
+            return []
+        ids = [str(x) for x in params.get("ids") or []]
+        if not ids:
+            row, _, _ = _position_row(cid, params)
+            ids = [str(p.get("tokenId")) for p in (row or {}).get("positions") or []]
+        return ids
+    except Exception:
+        return []
+
+
+def _arena_after_trade(cid: str, action: str, params: dict, result: dict, ids: list[str]) -> None:
+    """Start or lock the shadow race for a finished action, on another thread, with copies."""
+    try:
+        if action not in ("open", "tight-open", *CLOSE_ACTIONS) or not isinstance(result, dict) or not result.get("ok"):
+            return
+        params = {k: params.get(k) for k in ("pool", "usd", "sol", "slices", "top", "bottom", "widthPct")}
+        result = {k: result.get(k) for k in ("ok", "noop", "dryRun", "requiresAttention", "status", "positions")}
+
+        def _run():
+            try:
+                arena, pool = get_arena(), str(params.get("pool") or "")
+                needs_row = arena.feed.enabled and arena.settings["autoShadow"] and action in ("open", "tight-open", "reenter")
+                facts = liq = setup = None
+                if needs_row:
+                    hint = None
+                    if _cached_pool_row(cid, pool)[0] is None and cid in ("solana", "bnb"):
+                        search = engines.solana_search if cid == "solana" else engines.bnb_search
+                        hint = next((r for r in search(pool, [], load_chain_config(cid)) if str(r.get("pool")).lower() == pool.lower()), None)
+                    facts = _paper_facts(cid, pool, hint)
+                    liq = paper_arena.active_liquidity(cid, _cached_pool_row(cid, pool)[0] or {}, engines)
+                    setup = _trade_setup(cid, action, params)
+                usd = paper_arena.num(params.get("usd"))
+                if usd is None and params.get("sol") and facts and facts.get("quoteUsd"):
+                    usd = paper_arena.num(params["sol"], 0) * facts["quoteUsd"]
+                arena.on_trade(cid, action, params, result, facts, setup, usd, ids, liq)
+            except Exception as exc:
+                print(f"[arena] {type(exc).__name__} after {action}", file=sys.stderr, flush=True)
+
+        threading.Thread(target=_run, daemon=True, name=f"arena-{cid}-{action}").start()
+    except Exception:
+        pass
+
+
+def _arena_loop() -> None:
+    """Candle reads and paper marks. Its own thread: web requests only ever read what it stored."""
+    while True:
+        try:
+            arena = get_arena()
+            arena.tick()
+            arena.wake.wait(60)
+            arena.wake.clear()
+        except Exception as exc:
+            print(f"[arena] tick failed: {type(exc).__name__}", file=sys.stderr, flush=True)
+            time.sleep(60)
+
+
+def _path_loop() -> None:
+    """Sample new real positions from the portfolio snapshots that are already in memory."""
+    while True:
+        time.sleep(60)
+        try:
+            with _CACHE_LOCK:
+                snaps = list(_PF_CACHE.items())
+            for key, pf in snaps:
+                cid, wallet = key.split(":", 1)
+                if wallet:
+                    get_paths().observe(cid, wallet, pf)
+        except Exception as exc:
+            print(f"[paths] {type(exc).__name__}", file=sys.stderr, flush=True)
+
+
+def _ta_for(cid: str, pool: str, hint: dict | None) -> tuple[dict, dict | None, dict | None]:
+    """(status reply, analysis, facts). Never waits for the candle API."""
+    facts = _paper_facts(cid, pool, hint)
+    if facts is None:
+        return {"ok": False, "status": "error", "error": "Pool belum ada di cache. Refresh daftar pool dulu."}, None, None
+    got = get_arena().feed.get(cid, facts["pool"], facts["token"], "15m")
+    head = {"status": got["status"], "retryIn": got["retryIn"], "stale": got["stale"], "candleAt": got["t"]}
+    if not got["candles"]:
+        msg = {"offline": "Mode offline: candle nggak diambil.", "rate_limited": "API candle lagi membatasi request.",
+               "empty": "Pool ini belum punya candle.", "error": "Candle gagal diambil."}.get(got["status"])
+        return {"ok": got["status"] == "loading", **head, **({"error": msg} if msg else {})}, None, facts
+    ta = ta_range.analyze(got["candles"], time.time())
+    if not ta["ok"]:
+        return {"ok": False, **head, "status": "error", "error": ta["error"]}, None, facts
+    if not facts["quoteUsd"] and facts["priceUsd"]:
+        facts["quoteUsd"] = facts["priceUsd"] / ta["spot"]
+    day = [c for c in ta_range.aggregate(got["candles"], 3600) if c["t"] >= time.time() - 25 * 3600]
+    vols = sorted([c["v"] for c in day] + [0.0] * max(0, 24 - len(day)))
+    ta["volUsdHour"] = vols[len(vols) // 2] * (facts["quoteUsd"] or 0)     # median hour: one spike cannot set it
+    return {"ok": True, **head}, ta, facts
+
+
+def ta_view(cid: str, pool: str, hint: dict | None, usd: float) -> dict:
+    head, ta, facts = _ta_for(cid, pool, hint)
+    if ta is None:
+        return head
+    ladders = paper_arena.strategies_for(ta, facts, usd, None)
+    try:
+        apply = {"ok": True, **ta_range.ladder_params(cid, ta["bottomPct"], ta["topPct"], 3)}
+    except ValueError as exc:
+        apply = {"ok": False, "error": str(exc)}
+    return {**head, "chain": cid, "ta": ta, "strategies": ladders, "apply": apply}
+
+
+def payoff_view(cid: str, body: dict) -> dict:
+    n = paper_arena.num
+    usd, hours, count = n(body.get("usd"), 500.0), n(body.get("hours"), 24.0), int(n(body.get("slices"), 1))
+    if not 1 <= usd <= 10_000_000 or not 1 <= count <= 5:
+        raise ValueError("modal atau jumlah slice di luar batas")
+    head, ta, facts = _ta_for(cid, str(body.get("pool") or ""), body.get("row"))
+    if ta is None:
+        return head
+    grid, width = ta_range.grid_ratio(facts["tickSpacing"], facts["binStep"], facts["feePct"]), n(body.get("widthPct"))
+    if width is not None and not 0.2 <= width <= 95:
+        raise ValueError("lebar range harus 0.2% sampai 95%")
+    if body.get("shape") == "bid":
+        slices = ta_range.ladder_slices(0, width or -ta["bottomPct"], count, usd, grid=grid, bin_step=facts["binStep"])
+    else:
+        k = (width or -ta["bottomPct"]) / -ta["bottomPct"]
+        scaled = {**ta, "atrPct": ta["atrPct"] * k, "bottomPct": ta["bottomPct"] * k, "topPct": ta["topPct"] * k}
+        slices = ta_range.build_ladders(scaled, usd, grid=grid, bin_step=facts["binStep"])[count - 1]["slices"]
+    core = ta_range.build_ladders(ta, usd, grid=grid, bin_step=facts["binStep"])[0]["slices"][0]
+    arena = get_arena()
+    gas = payoff.gas_table(cid, facts["nativeUsd"], arena.settings["gas"].get(cid))
+    sim = payoff.simulate(slices, hours=hours, vol_usd_hour=ta["volUsdHour"], sigma_hour=ta["sigmaHour"], fee_pct=facts["feePct"],
+                          protocol_cut=facts["protocolCut"], tvl_usd=facts["tvlUsd"], gas=gas,
+                          pool_liq=payoff.pool_density(facts["tvlUsd"], core), stop_loss_pct=n(body.get("stopLossPct")))
+    lo, hi = ta_range.envelope(slices)
+    try:
+        apply = {"ok": True, **ta_range.ladder_params(cid, lo, hi, count)}
+    except ValueError as exc:
+        apply = {"ok": False, "error": str(exc)}
+    return {**head, "ta": ta, "slices": slices, "loPct": lo, "hiPct": hi, "openable": ta_range.openable(slices),
+            "sim": sim, "gas": gas, "apply": apply}
+
+
+def arena_post(cid: str, path: str, body: dict) -> dict:
+    arena = get_arena()
+    if path == "/api/paper-arena/settings":
+        return {"ok": True, "settings": arena.set_settings(body)}
+    if path == "/api/paper-arena/close":
+        return arena.close(str(body.get("id") or ""))
+    if path == "/api/paper-arena/launch":
+        pool = str(body.get("pool") or "")
+        facts = _paper_facts(cid, pool, body.get("row"))
+        if facts is None:
+            raise ValueError("Pool belum ada di cache. Refresh daftar pool dulu.")
+        raw = body.get("setup")
+        setup = None
+        if isinstance(raw, dict):
+            n = paper_arena.num
+            setup = {"kind": "ladder", "slices": int(n(raw.get("slices"), 5)), "top": abs(n(raw.get("top"), 0.0)), "bottom": abs(n(raw.get("bottom"), 60.0))}
+        liq = paper_arena.active_liquidity(cid, _cached_pool_row(cid, pool)[0] or {}, engines)
+        return {"ok": True, **arena.launch(facts, body.get("usd"), setup=setup, onchain_liq=liq)}
+    raise ValueError("unknown arena action")
+
+
 def set_auto_pause(value):
     with _pause_lock:
         before = cockpit.paused(DATA)
@@ -406,8 +660,11 @@ def run_trade_action(chain_id: str, action: str, params: dict, *, decision=None)
     init_runtime()
     if chain_id not in chains.CHAINS:
         return {"ok": False, "error": "Invalid chain"}
+    arena_ids = _arena_before_trade(chain_id, action, params)
     if practice_mode():
-        return _dispatch(chain_id, action, params)
+        res = _dispatch(chain_id, action, params)
+        _arena_after_trade(chain_id, action, params, res, arena_ids)
+        return res
     def execute():
         if params.get("_auto") and cockpit.paused(DATA):
             return dict(ok=False, sent=False, retryable=True, notReady=True, error="Auto paused")
@@ -454,6 +711,7 @@ def run_trade_action(chain_id: str, action: str, params: dict, *, decision=None)
                 if key.startswith(chain_id + ":"):
                     del _PF_CACHE[key]
         notify.critical(chain_id, result.get("id") or params.get("id"), result)
+    _arena_after_trade(chain_id, action, params, result, arena_ids)
     return result
 
 
@@ -473,6 +731,7 @@ def _dispatch(chain_id, action, params):
     title = f"[{ad.meta['short']}] {action} {str(sym)[:16]}".strip()
     if cid == "solana" and execution.operation_id.get():
         title += " · #" + execution.operation_id.get()[:8]
+    snap = _close_snapshot(cid, params) if action in ("close", "closeswap") else {}
     aid = feed.start(cid, action, title, symbol=str(sym) or None, auto_=bool(params.get("_auto")), practice=prac)
     _on_step = lambda m, hash_=None, ok=None: feed.step(aid, m, hash_=hash_, ok=ok)  # noqa: E731
     try:
@@ -499,12 +758,18 @@ def _dispatch(chain_id, action, params):
                 for k in [k for k in _PF_CACHE if k.startswith(f"{cid}:")]:
                     _PF_CACHE.pop(k, None)
             if action in ("close", "closeswap"):
-                journal.record(DATA, {
-                    "ts": time.time(), "chain": cid, "symbol": params.get("symbol"),
-                    "pool": params.get("pool"), "how": action, "auto": bool(params.get("_auto")),
-                    "depositUsd": params.get("depositUsd"), "pnlUsd": params.get("pnlUsd"),
-                    "pnlPct": params.get("pnlPct"), "heldHours": params.get("heldHours"),
-                })
+                # The close is already confirmed: a full disk or a bad row must not report it as unknown.
+                try:
+                    sent = {k: params.get(k) for k in ("depositUsd", "pnlUsd", "pnlPct", "heldHours")}
+                    if sent["pnlUsd"] is not None or sent["pnlPct"] is not None:
+                        snap = {}                    # the caller supplied its own figures
+                    journal.record(DATA, {
+                        "ts": time.time(), "chain": cid, "symbol": params.get("symbol"),
+                        "pool": params.get("pool"), "how": action, "auto": bool(params.get("_auto")),
+                        **sent, **snap,
+                    })
+                except Exception as exc:
+                    print(f"[journal] {type(exc).__name__}: row not written", file=sys.stderr, flush=True)
         return res
     except Exception as exc:
         if not prac:
@@ -822,7 +1087,25 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/review":
                 days = float(q.get("days") or 0) or None
                 scope = q.get("scope") or ch
-                return self._json(journal.review(journal.load(DATA, scope), days))
+                rows = [{k: v for k, v in r.items() if k != "pricePath"} for r in journal.load(DATA, scope)]
+                return self._json(journal.review(rows, days))
+            if u.path == "/api/ta-range":
+                usd = paper_arena.num(q.get("usd"), 500.0)
+                return self._json(ta_view(ch, q.get("pool") or "", q, min(1e7, max(1.0, usd))))
+            if u.path == "/api/smart-ranges":
+                pid = (q.get("pool") or "").strip()
+                tape = lptape.get_lp_tape(DATA, ch, pid, hours=6, pool_row=_cached_pool_row(ch, pid)[0], engines_mod=engines)
+                return self._json({"ok": bool(tape.get("ok")), "chain": ch, "error": tape.get("error"), **payoff.smart_ranges(tape)})
+            if u.path == "/api/paper-arena":
+                return self._json(paper_arena.sample_view() if q.get("sample") == "1" else get_arena().view())
+            if u.path == "/api/paper-arena/race":
+                return self._json(get_arena().detail(q.get("id") or ""))
+            if u.path == "/api/edge-lab":
+                src = q.get("source") or "real"
+                if src not in ("real", "paper") or (q.get("strategy") or "you") not in paper_arena.ORDER:
+                    return self._json({"ok": False, "error": "source atau strategi nggak dikenal"}, 400)
+                return self._json(edge_lab.sample_view(src) if q.get("sample") == "1"
+                                  else edge_lab.view(DATA, src, q.get("strategy") or "you"))
             if u.path == "/api/journal.csv":
                 csv_bytes = journal.to_csv(journal.load(DATA, q.get("scope") or ch)).encode()
                 self.send_response(200)
@@ -919,6 +1202,11 @@ class Handler(BaseHTTPRequestHandler):
                 if body.get("chain")!=ch:
                     return self._json({"ok":False,"error":"Chain mismatch"},400)
                 return self._json(cockpit.reconcile(DATA, ch, body))
+            if u.path == "/api/payoff" or u.path.startswith("/api/paper-arena/"):
+                origin = self.headers.get("Origin")
+                if origin and urllib.parse.urlsplit(origin).netloc != self.headers.get("Host"):
+                    return self._json({"ok": False, "error": "forbidden"}, 403)
+                return self._json(payoff_view(ch, body) if u.path == "/api/payoff" else arena_post(ch, u.path, body))
             if u.path == "/api/activity/clear":
                 return self._json({"ok": True, "cleared": feed.clear(), **feed.recent()})
             if u.path == "/api/prefs":
@@ -1069,6 +1357,8 @@ def serve(host: str = "0.0.0.0", port: int = 8899) -> None:
     engines.start_background_boot()
     threading.Thread(target=solana_recovery.monitor, args=(DATA, invalidate_solana),
                      daemon=True, name="solana-finality").start()
+    threading.Thread(target=_arena_loop, daemon=True, name="paper-arena").start()
+    threading.Thread(target=_path_loop, daemon=True, name="position-paths").start()
     for cid in chains.CHAIN_ORDER:
         threading.Thread(target=_chain_auto_loop, args=(cid,), daemon=True, name=f"auto-{cid}").start()
         threading.Thread(target=_chain_pool_loop, args=(cid,), daemon=True, name=f"warm-{cid}").start()

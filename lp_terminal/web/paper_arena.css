@@ -1,0 +1,116 @@
+/* Arena, Edge Lab and Payoff Simulator. Colors and type come from theme.css; only the five
+   series hues are new (checked for color-blind separation on --panel, in this order). */
+:root { --s-you: var(--text); --s-s1: #338ced; --s-s2: #e76624; --s-s3: #00a888; --s-s4: #d28e05; --s-s5: #e24d8b; }
+
+.pa { padding: 12px 14px 32px; display: grid; gap: 14px; max-width: 1240px; }
+.pa > *, .pa-two > * { min-width: 0; }
+.pa h2 { font-size: 15px; font-weight: 600; margin: 0; }
+.pa h3, .ps h3 { font-size: 13px; font-weight: 600; margin: 0; }
+.pa-sec { display: grid; gap: 10px; min-width: 0; }
+.pa-sec + .pa-sec { border-top: 1px solid var(--line); padding-top: 14px; }
+.pa-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pa-head > .spacer { flex: 1; }
+.pa-two > .pa-sec + .pa-sec { border-top: 0; padding-top: 0; }
+.pa-two > .pa-sec { align-content: start; }
+.pa-answer { font-size: 17px; font-weight: 600; line-height: 1.35; margin: 0; max-width: 62ch; }
+.pa-note { color: var(--muted); font-size: 12px; margin: 0; max-width: 78ch; }
+.pa-num, .pa td.n, .ps-num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+/* Which world am I in: dashed is paper, solid is real money */
+.pa-src { font-size: 11px; font-weight: 700; letter-spacing: .06em; padding: 3px 8px; border-radius: 5px; white-space: nowrap; }
+.pa-src.paper { border: 1px dashed var(--blue); color: var(--blue); }
+.pa-src.real { border: 1px solid var(--green); color: var(--green); }
+.pa-src.sample { border: 1px dashed var(--yellow); color: var(--yellow); }
+.pa-tag { font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line-strong); color: var(--muted); white-space: nowrap; }
+.pa-tag.po { border-style: dashed; }
+.pa-key { display: inline-block; width: 12px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 7px; background: var(--c); }
+
+.pa-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.pa-table th, .pa-table td { padding: 8px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.pa-table th { position: static; background: none; cursor: default; font-size: 11.5px; letter-spacing: 0; }
+.pa-table th:first-child, .pa-table td:first-child { text-align: left; }
+.pa-table td small { color: var(--muted); font-size: 11.5px; }
+.pa-table td:first-child { font-family: var(--sans); }
+.pa-table tr.you td { background: var(--surface-2); }
+
+.pa-state { border: 1px solid var(--line); border-radius: 8px; padding: 18px; color: var(--muted); display: grid; gap: 10px; justify-items: start; }
+.pa-state.err { border-color: var(--red); color: var(--text); }
+.pa-state p { margin: 0; max-width: 64ch; }
+.pa-skel { height: 34px; width: 100%; border-radius: 6px; background: var(--surface-3); opacity: .6; }
+
+.pa-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+.pa-form label, .ps label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+.pa-form label.chk { display: flex; align-items: center; gap: 7px; min-height: 32px; color: var(--text); }
+.pa-form input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); }
+.pa-form input:not([type=checkbox]), .pa-form select, .ps input[type=number], .pa select { background: var(--bg); border: 1px solid var(--line-strong); border-radius: 6px; color: var(--text); padding: 6px 8px; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.pa-form input.sm { width: 84px; }
+.pa-form select { max-width: 260px; }
+.pa :is(button, input, select, summary):focus-visible, .ps :is(button, input):focus-visible, .pa-plot:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.pa-races { display: grid; gap: 6px; }
+.pa-race { display: grid; grid-template-columns: minmax(120px, 1.3fr) 1fr 1fr 1fr auto; gap: 10px; align-items: center; width: 100%; text-align: left; background: var(--surface-1); border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; color: var(--text); font: inherit; cursor: pointer; }
+.pa-race:hover { background: var(--rowh); }
+.pa-race[aria-pressed=true] { border-color: var(--accent); }
+.pa-race.wait { cursor: default; grid-template-columns: minmax(120px, 1fr) 2fr auto; }
+.pa-race small { display: block; color: var(--muted); font-size: 11.5px; }
+
+.pa-two { display: grid; grid-template-columns: 1.4fr 1fr; gap: 18px; }
+.pa-plot { width: 100%; display: block; touch-action: pan-y; }
+.pa-plot text { font-family: var(--mono); font-size: 11px; fill: var(--muted); font-variant-numeric: tabular-nums; }
+.pa-plot text.lab { fill: var(--text); font-family: var(--sans); }
+.pa-plot .grid { stroke: var(--line); stroke-width: 1; }
+.pa-plot .zero { stroke: var(--line-strong); stroke-width: 1; }
+.pa-plot .ln { fill: none; stroke-width: 2; stroke-linejoin: round; }
+.pa-plot .ln.dim { opacity: .18; }
+.pa-legend { display: flex; flex-wrap: wrap; gap: 4px 6px; }
+.pa-legend button { background: none; border: 1px solid transparent; border-radius: 6px; padding: 4px 8px; color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
+.pa-legend button:hover { border-color: var(--line-strong); }
+.pa-legend button[aria-pressed=true] { border-color: var(--text); }
+.pa-legend b { font-family: var(--mono); font-variant-numeric: tabular-nums; font-weight: 500; }
+
+/* Payoff simulator, inside the pool detail */
+.ps { display: grid; gap: 10px; }
+.ps-ctl { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px; }
+.ps-ctl label > span { display: flex; justify-content: space-between; gap: 6px; }
+.ps-ctl output { color: var(--text); font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.ps input[type=range] { width: 100%; accent-color: var(--accent); }
+.ps-ev { display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--line); border-radius: 8px; }
+.ps-ev > div { padding: 8px 10px; min-width: 0; }
+.ps-ev > div + div { border-left: 1px solid var(--line); }
+.ps-ev small { display: block; color: var(--muted); font-size: 11.5px; }
+.ps-ev b { font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 14px; }
+.ps-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ps-read { min-height: 18px; font-size: 12px; color: var(--muted); font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+@media (max-width: 1100px) { .pa-two { grid-template-columns: 1fr; } }
+@media (max-width: 760px) {
+  .pa { padding: 12px 12px 28px; }
+  .pa-answer { font-size: 16px; }
+  .pa-head { row-gap: 10px; }
+  .pa .seg { flex: 1 1 100%; display: flex; }
+  .pa .seg button { flex: 1; }
+  .pa-legend button { min-width: 44px; }
+  .pa-form label { flex: 1 1 40%; }
+  .pa-form label.wide, .pa-form label.chk, .pa-form .btn { flex: 1 1 100%; max-width: none; }
+  .pa-form label.chk { min-height: 44px; }
+  .pa-form input.sm, .pa-form select { width: 100%; max-width: none; }
+  /* Tables become labelled blocks instead of scrolling sideways */
+  .pa-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .pa-table, .pa-table tbody { display: block; }
+  .pa-table tr { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 16px; padding: 10px; border-bottom: 1px solid var(--line); }
+  .pa-table tr.you { background: var(--surface-2); }
+  .pa-table td { border: 0; padding: 3px 0; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; min-width: 0; white-space: normal; }
+  .pa-table td:first-child { grid-column: 1 / -1; font-size: 14px; }
+  .pa-table td[data-l]::before { content: attr(data-l); color: var(--muted); font-family: var(--sans); font-size: 12px; text-align: left; }
+  .pa-race { grid-template-columns: 1fr 1fr; }
+  .pa-race > .pa-tag { justify-self: start; }
+  .pa-race.wait { grid-template-columns: 1fr; }
+  .ps-ev { grid-template-columns: 1fr 1fr; }
+  .ps-ev > div:nth-child(3) { border-left: 0; }
+  .ps-ev > div:nth-child(n+3) { border-top: 1px solid var(--line); }
+  .ps-ctl { grid-template-columns: 1fr; }
+  .ps input[type=range] { min-height: 44px; }
+  .ps-row .btn { flex: 1 1 100%; }
+  .bottomnav button { min-width: 0 !important; }
+}
+@media (prefers-reduced-motion: reduce) { .pa *, .ps * { transition: none !important; } }
