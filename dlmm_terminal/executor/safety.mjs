@@ -279,6 +279,13 @@ export async function closeTogether(connection,dlmm,signer,positions,checkFresh)
   if (built.some(parts=>parts.length!==1)) return null;
   const tx=packCloses(web3,built.flat(),owner,dlmm.program.programId);
   if (!tx) return null;
+  const prio = (() => {
+    const n = Number(process.env.SOLANA_PRIORITY_FEE);
+    return Number.isFinite(n) && n >= 10_000 && n <= 2_000_000 ? Math.round(n) : 150_000;
+  })();
+  if (web3.ComputeBudgetProgram?.setComputeUnitPrice && Array.isArray(tx.instructions)) {
+    tx.instructions.unshift(web3.ComputeBudgetProgram.setComputeUnitPrice({ microLamports: prio }));
+  }
   await checkFresh();
   const sig=await sendOnce(connection,tx,[signer],"close_position",false,null,ids);
   try {

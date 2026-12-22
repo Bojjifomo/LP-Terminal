@@ -171,6 +171,11 @@ function run(scenario,script="open_ladder",slices=1){
     const args=["--pool","pool","--sol",incident?"12":scenario==="instar"?"10":"0.5",
       "--slices",String(slices),"--bottom",incident?"65":scenario==="instar"?"60":"20"];
     if(scenario.startsWith("group")) args.splice(2,2); // reentry uses only confirmed net returns
+    if(scenario==="group-match-old") {
+      const bi=args.indexOf("--bottom");
+      if(bi>=0) args.splice(bi,2);
+      args.push("--match-old");
+    }
     if(script==="reenter") {
       if (scenario!=="group-exit") args.push("--reopen");
       args.push("--positions",scenario.startsWith("group")?"p,q,r":"p");
@@ -351,6 +356,14 @@ test("reentry skips tiny dust token fees (<0.015 SOL) and reopens all slices cle
   assert.equal(data.ok,true);
   assert.equal(data.swap?.skipped,true);
   assert.equal(data.swap?.reason,"dust");
+  assert.equal(data.landedSlices,3);
+  assert.equal(sends,4);
+});
+test("reentry without --bottom matches exact old position bin span instead of hardcoded 70%",()=>{
+  const {data,sends}=run("group-match-old","reenter",3);
+  assert.equal(data.ok,true);
+  assert.equal(data.matchedBins,8);
+  assert.equal(data.opened?.plan?.bins,8);
   assert.equal(data.landedSlices,3);
   assert.equal(sends,4);
 });

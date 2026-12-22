@@ -17,9 +17,13 @@ import { connectionFor, rpcStats } from "./rpc.mjs";
 // The SDK's ESM build has a broken directory import; its CommonJS build loads fine.
 const require = createRequire(import.meta.url);
 const DLMMmod = require("@meteora-ag/dlmm");
-const { Connection, Keypair, PublicKey, sendAndConfirmTransaction } = require("@solana/web3.js");
+const { Connection, Keypair, PublicKey, ComputeBudgetProgram } = require("@solana/web3.js");
 const BN = require("bn.js");
 const DLMM = DLMMmod.default ?? DLMMmod;
+const PRIORITY_FEE = (() => {
+  const n = Number(process.env.SOLANA_PRIORITY_FEE);
+  return Number.isFinite(n) && n >= 10_000 && n <= 2_000_000 ? Math.round(n) : 150_000;
+})();
 
 function arg(name) {
   const i = process.argv.indexOf(`--${name}`);
@@ -94,6 +98,10 @@ for (const [i, tx] of txs.entries()) {
     if (err) process.exitCode = 1;
   } else {
     try {
+      if (ComputeBudgetProgram?.setComputeUnitPrice && Array.isArray(tx.instructions) &&
+          !tx.instructions.some(ix => ix.programId?.equals?.(ComputeBudgetProgram.programId) && ix.data?.[0] === 3)) {
+        tx.instructions.unshift(ComputeBudgetProgram.setComputeUnitPrice({ microLamports: PRIORITY_FEE }));
+      }
       started=true;
       const sig = await sendOnce(connection, tx, [signer], "close_position");
       console.log(`  tx ${i + 1}: ${sig}`);
