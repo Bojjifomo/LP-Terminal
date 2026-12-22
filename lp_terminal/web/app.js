@@ -446,6 +446,7 @@ function renderDetail(r, keepChart) {
       <button class="btn mini" id="tapeBtn">${store.get("tapeAuto", false) ? "↻" : "▸ tampilkan"}</button></div><div id="tapeBox"></div></div>`;
   if (old) $("#detail .chart").replaceWith(old);
   else loadSeries(r.pool);
+  window.PayoffSim?.mount(r);
   loadNarrative(r);
   $("#narrBtn").onclick = () => runNarrative(r, false);
   $("#narrForce").onclick = () => runNarrative(r, true);
@@ -2480,17 +2481,18 @@ function setView(v) {
   $("#viewPools").classList.toggle("hidden", v !== "pools");
   $("#viewPortfolio").classList.toggle("hidden", v !== "portfolio");
   $("#viewTight").classList.toggle("hidden", v !== "tight");
+  $("#viewArena")?.classList.toggle("hidden", v !== "arena");
   document.body.classList.toggle("pf", v === "portfolio");
-  document.body.classList.toggle("tight", v === "tight");
+  document.body.classList.toggle("tight", v === "tight" || v === "arena");
   store.set("view", v);
   paintBottom();
   if (v === "portfolio" && !state.pf && $("#wallet").value.trim()) loadPortfolio();
   if (v === "tight") loadTight();
+  window.PaperArena?.show(v === "arena");
 }
 function paintBottom() {
   document.querySelectorAll("#bottomnav button").forEach(b => b.classList.toggle("on",
-    b.dataset.view === "tight" ? state.view === "tight"
-      : b.dataset.view === "portfolio" ? state.view === "portfolio"
+    b.dataset.view !== "pools" ? state.view === b.dataset.view
       : state.view === "pools" && state.mode === b.dataset.m));
 }
 function paintBell() {
@@ -2627,7 +2629,7 @@ $("#loadWallet").onclick = () => loadPortfolio(true);
 $("#wallet").addEventListener("keydown", e => { if (e.key === "Enter") loadPortfolio(true); });
 document.querySelectorAll("#bottomnav button").forEach(b => b.onclick = () => {
   document.body.classList.remove("sheet");
-  if (b.dataset.view === "portfolio") return setView("portfolio");
+  if (b.dataset.view !== "pools") return setView(b.dataset.view);
   setView("pools");
   setMode(b.dataset.m);
 });
