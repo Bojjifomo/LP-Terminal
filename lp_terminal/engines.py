@@ -862,9 +862,19 @@ def execute_solana(action: str, body: dict, wallet: str, cfg: dict, on_step=None
         args = ["--pool", pool, "--positions", ",".join(pos_ids),
                 "--maxloss", str(float(body.get("maxloss") or cfg["trade"]["maxLossPct"]))]
         if action == "reenter":
-            args += ["--reopen", "--slices", str(int(body.get("slices") or len(pos_ids) or pos["ladderSlices"])),
-                     "--bottom", str(abs(float(body.get("bottom") or pos["rangeBottomPct"]))),
-                     "--top", str(float(body.get("top") or 0)), "--strategy", str(body.get("strategy") or "spot")]
+            args += ["--reopen", "--strategy", str(body.get("strategy") or pos.get("strategy") or "spot")]
+            if body.get("bottom") is not None:
+                args += [
+                    "--slices", str(int(body.get("slices") or len(pos_ids) or pos["ladderSlices"])),
+                    "--bottom", str(abs(float(body["bottom"]))),
+                    "--top", str(float(body.get("top") or 0)),
+                ]
+            else:
+                args += ["--match-old"]
+                if body.get("slices"):
+                    args += ["--slices", str(int(body["slices"]))]
+                if body.get("top") is not None:
+                    args += ["--top", str(float(body["top"]))]
         if on_step:
             on_step(f"Menjalankan reenter.mjs ({action} · {len(pos_ids)} posisi)…")
         res = d_node.run("reenter.mjs", args, timeout=1500, on_step=on_step)

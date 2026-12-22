@@ -114,13 +114,30 @@ if (dry) {
 
 if (!(maxLoss>0 && maxLoss<=50) || new Set(positions).size!==positions.length) fail("Invalid close parameters");
 const expected = view.reduce((a,v)=>a+BigInt(v.rawExact),0n);
+const matchOld = flag("match-old") || !arg("bottom");
+const oldMinLo = Math.min(...view.map(v => v.lo));
+const oldMaxHi = Math.max(...view.map(v => v.hi));
+const oldTotalBins = Number.isFinite(oldMinLo) && Number.isFinite(oldMaxHi) && oldMaxHi >= oldMinLo
+  ? Math.max(2, oldMaxHi - oldMinLo + 1) : 60;
+const dropForBins = (bins, step) => (1 - Math.pow(1 + step / 10000, -bins)) * 100;
+const topOffsetBins = (arg("top") == null && matchOld && oldTotalBins >= 3) ? 1 : 0;
+const reopenTop = arg("top") != null
+  ? Number(arg("top", "0"))
+  : (topOffsetBins ? Number(dropForBins(topOffsetBins, lb.binStep).toFixed(4)) : 0);
+const reopenRange = matchOld
+  ? Math.min(99, Math.max(reopenTop + 0.5, Number(dropForBins(topOffsetBins + oldTotalBins - 1, lb.binStep).toFixed(2))))
+  : Number(arg("bottom", "70"));
+const reqSlices = arg("slices") ? Number(arg("slices")) : view.length;
+const reopenSlices = matchOld ? Math.max(1, Math.min(20, Math.max(reqSlices, Math.ceil(oldTotalBins / 70)))) : reqSlices;
+const reopenStrategy = arg("strategy", "spot").toLowerCase();
+
 let target;
 if (reopen) {
-  const slices=Number(arg("slices","5")), top=Number(arg("top","0")), range=Number(arg("bottom","70"));
+  const slices = reopenSlices, top = reopenTop, range = reopenRange;
   if (!(Number.isInteger(slices) && slices>=1 && slices<=20 && top>=0 && range>top && range<100)
-      || !["spot","bidask","curve"].includes(arg("strategy","spot").toLowerCase()))
+      || !["spot","bidask","curve"].includes(reopenStrategy))
     fail("Invalid ladder");
-  target=planLadder({activeId:active.binId,binStep:lb.binStep,solIsX,lamports:1000000000n,slices,top,range,exact:true});
+  target=planLadder({activeId:active.binId,binStep:lb.binStep,solIsX,lamports:1000000000n,slices,top,range,exact:false});
   if (!target.slices.length) fail("Invalid ladder");
   if (expected>0n && !isDustReenterToken(expected)) {
     const quote=await sellToSol(tokenMint,String(expected),{connection,owner,maxLossPct:maxLoss,pool,dry:true,guardPreview:true});
@@ -195,11 +212,20 @@ const ask=arg("sol")?Number(arg("sol")):Number(available/1000000n)/1000;
 if (!(ask>=0.01 && Number.isSafeInteger(Math.round(ask*1e9)) && BigInt(Math.round(ask*1e9))<=available))
   fail("SOL hasil close tidak cukup untuk deposit, rent dan biaya",{closed,swap,sent:true,status:"partial"});
 await dlmm.refetchStates();
-checkPrice(active.binId,(await dlmm.getActiveBin()).binId,lb.binStep,3);
-const opened = child("open_ladder.mjs", ["--reference-bin",String(active.binId),"--pool", pool, "--sol", String(ask), "--slices", arg("slices", "5"), "--bottom", arg("bottom", "70"),
-  "--top", arg("top", "0"), "--strategy", arg("strategy", "spot")]);
+const freshAfterClose = await dlmm.getActiveBin();
+checkPrice(active.binId, freshAfterClose.binId, lb.binStep, 3);
+const opened = child("open_ladder.mjs", [
+  "--reference-bin", String(freshAfterClose.binId),
+  "--pool", pool,
+  "--sol", String(ask),
+  "--slices", String(reopenSlices),
+  "--bottom", String(reopenRange),
+  "--top", String(reopenTop),
+  "--strategy", reopenStrategy,
+  "--split",
+]);
 const landed = (opened?.results || []).filter(x => x && x.ok).length;
-out({ ok: !!opened?.ok, mode: "reenter", closed, swap, sent:true, solBack: back, reopenSol: ask, opened, landedSlices: landed,
+out({ ok: !!opened?.ok, mode: "reenter", matchedBins: matchOld ? oldTotalBins : undefined, closed, swap, sent:true, solBack: back, reopenSol: ask, opened, landedSlices: landed,
   ...(opened?.ok ? {} : { step: "reopen", error: (landed ? `re-opened ${landed} slice(s) only: ` : "re-open belum terverifikasi: ") + (opened?.error || "?") }),
   ...(!opened?.ok ? {status:"partial",requiresAttention:true} : {}) });
 process.exit(opened?.ok ? 0 : 1);

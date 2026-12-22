@@ -126,11 +126,15 @@ async function buildSlice(s, posKp) {
     const create = await dlmm.createExtendedEmptyPosition(s.lo, s.hi, posKp.publicKey, owner);
     txs = [create, ...(await dlmm.addLiquidityByStrategyChunkable(params))];
   }
-  // A little priority so it lands on a busy minute.
+  // Priority fee so slices land in 1-2 slots instead of queuing.
+  const prio = (() => {
+    const n = Number(process.env.SOLANA_PRIORITY_FEE);
+    return Number.isFinite(n) && n >= 10_000 && n <= 2_000_000 ? Math.round(n) : 150_000;
+  })();
   if (!txs.length) throw Error("No transactions");
   for (const tx of txs) {
     if (!tx.instructions.some(ix=>ix.programId.equals(ComputeBudgetProgram.programId) && ix.data[0]===3))
-      tx.instructions.unshift(ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 50_000 }));
+      tx.instructions.unshift(ComputeBudgetProgram.setComputeUnitPrice({ microLamports: prio }));
   }
   return txs;
 }
