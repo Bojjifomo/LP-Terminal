@@ -52,7 +52,7 @@ def canned() -> dict:
 
 def canned_wallets() -> dict:
     """Shapes come from the real functions, so the page and the server can't drift apart."""
-    pos = [{"w": f"w{i % 25}", "pnl": 3.0 - (i % 7) * 1.1, "dep": 200.0, "hold": 1 + i % 900, "depth": 5 + i % 90, "n": 5, "quote": 1.0 if i % 5 else 0.5, "age": i % 90, "poolFee": 1.5, "major": 0} for i in range(2500)]
+    pos = [{"w": f"w{i % 25}", "pnl": 3.0 - (i % 7) * 0.8 + (i % 90) / 60, "dep": 200.0, "hold": 1 + i % 900, "depth": 5 + i % 90, "n": 5, "quote": 1.0 if i % 5 else 0.5, "age": i % 90, "poolFee": 1.5, "major": 0} for i in range(2500)]
     prof = wallets.profile([(120.0, 4000.0, 60.0, 9)] * 12 + [(-30.0, 900.0, 5.0, 3)], pos[:60])
     status = {"known": 1196, "access": 616, "fromChain": 3, "tracked": 496, "analysed": 320, "directoryMade": "2026-12-24T11:41:54Z", "directoryAt": NOW, "problem": None, "offline": False, "t": NOW}
     row = {"wallet": WALLET, "access": True, "fav": False, "source": "dir", "program": False, "closed": 1280, "last": NOW - 900, "open": 2, "profile": prof}
@@ -164,6 +164,7 @@ def main(shots: Path | None):
             ok(posted == [("/api/pro/wallets/fav", {"wallet": WALLET, "on": True})], f"favourite {posted}")
             page.click("[data-wv=wStats]")
             page.wait_for_selector("text=Konsisten lawan rugi")
+            ok("Risikonya" in page.inner_text("#dpMain"), "best buckets show their downside")
             look("wallets-stats")
             page.click("[data-wv=wLive]")
             page.wait_for_selector("[data-copy]")
