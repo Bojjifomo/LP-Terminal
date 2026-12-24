@@ -25,7 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import __version__, engines
-from .core import execution, cockpit, preflight, solana_recovery
+from .core import execution, cockpit, preflight, problems, solana_recovery
 from .adapters.evm.adapter import EvmAdapter
 from .adapters.solana.adapter import SolanaAdapter
 from .cli import DATA, REPO_ROOT, load_chain_config, load_env, practice_mode
@@ -725,7 +725,13 @@ def _run_trade_action(chain_id: str, action: str, params: dict, decision) -> dic
     except Exception as exc:
         backlog.exception(exc)
         # An unreadable trace or failed final write cannot prove non-submission.
+        problems.record(f"trade {action}", exc, chain=chain_id)
         result = execution.unknown(action)
+    if not result.get("ok"):
+        # Refused, locked, expired and unknown outcomes all end here, also when no step was ever logged.
+        problems.record(f"trade {action} result", result.get("error") or result.get("status") or "failed", chain=chain_id,
+                        status=result.get("status"), stage=result.get("stage"), reason=result.get("reason"),
+                        operation=result.get("operationId"), auto="yes" if params.get("_auto") else "no")
     if result.get("requiresAttention") or result.get("status") in ("partial", "confirmation_unknown"):
         # A partial close can invalidate the portfolio even when the action
         # returned an error. Keep the execution interlock intact.
@@ -803,6 +809,7 @@ def _dispatch(chain_id, action, params):
         backlog.exception(exc)
         if not prac:
             preflight.observe(cid, exc)
+        problems.record(f"trade {action}", exc, chain=cid)
         err = execution.unknown(action)
         feed.finish(aid, "failed", err)
         return err
@@ -936,6 +943,7 @@ def _chain_auto_loop(chain_id: str) -> None:
                 feed.task_end(tkey)
         except Exception as exc:
             backlog.error("auto exit", chain_id, exc)
+            problems.record("auto rules", exc, chain=chain_id)
             print(f"[auto:{chain_id}] cycle failed", file=sys.stderr, flush=True)
 
 
@@ -1121,7 +1129,7 @@ class Handler(BaseHTTPRequestHandler):
                 lim = int(q.get("limit") or 30)
                 return self._json(lptape.get_smart_wallets(DATA, ch, limit=lim))
             if u.path == "/api/activity":
-                return self._json(feed.recent(q.get("scope") or "all"))
+                return self._json({**feed.recent(q.get("scope") or "all"), "problems": problems.recent()})
             if u.path == "/api/review":
                 days = float(q.get("days") or 0) or None
                 scope = q.get("scope") or ch
@@ -1194,6 +1202,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": False, "error": str(exc)}, 400)
         except Exception as exc:
             backlog.error(f"GET {u.path}", ch, exc)
+            problems.record(f"{self.command} {u.path}", exc, chain=ch)
             traceback.print_exc()
             return self._json({"ok": False, "error": str(exc)[:300]}, 502)
 
@@ -1379,6 +1388,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": False, "error": str(exc)}, 400)
         except Exception as exc:
             backlog.error(f"POST {u.path}", ch, exc)
+            problems.record(f"{self.command} {u.path}", exc, chain=ch)
             traceback.print_exc()
             return self._json({"ok": False, "error": str(exc)[:300]}, 502)
         return self._send(404, b"not found", "text/plain")
@@ -1397,6 +1407,7 @@ def _chain_pool_loop(chain_id: str) -> None:
             wait_s = max(60, int(float(cfg["web"].get("refreshMin", 2)) * 60))
         except Exception as exc:
             backlog.error("refresh otomatis", chain_id, exc)
+            problems.record("background refresh", exc, chain=chain_id)
             print(f"[warm:{chain_id}] {exc}", file=sys.stderr, flush=True)
             wait_s = 120
         time.sleep(wait_s)
