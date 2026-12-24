@@ -17,6 +17,7 @@
 <link rel="stylesheet" href="theme.css?v=16">
 <link rel="stylesheet" href="paper_arena.css?v=1">
 <link rel="stylesheet" href="backlog.css?v=1">
+<link rel="stylesheet" href="dlmm_pro.css?v=1">
 </head>
 <body>
 <header class="top">
@@ -32,6 +33,7 @@
     <button class="tab on" data-view="pools">Pilih pool</button>
     <button class="tab" data-view="tight" id="tabTight">Tight</button>
     <button class="tab" data-view="arena">Arena</button>
+    <button class="tab" data-view="pro">DLMM Pro</button>
     <button class="tab" data-view="portfolio">Portfolio <span id="posCount" class="pill hidden">0</span></button>
   </nav>
   <div class="stat" id="stNet">posisi <b>--</b></div>
@@ -171,6 +173,8 @@
 
   <section class="left hidden" id="viewArena" aria-label="Arena dan Edge Lab"></section>
 
+  <section class="left hidden" id="viewPro" aria-label="DLMM Pro"></section>
+
   <aside class="right" id="detail">
     <div class="empty">Klik pool buat detail, chart, dan plan zap.</div>
   </aside>
@@ -183,6 +187,7 @@
   <button data-view="pools" data-m="watch">★<span>Watch</span></button>
   <button data-view="tight">🎯<span>Tight</span></button>
   <button data-view="arena">⚔<span>Arena</span></button>
+  <button data-view="pro">◆<span>Pro</span></button>
   <button data-view="portfolio">💼<span>Portfolio</span></button>
 </nav>
 <div class="actpanel hidden" id="actPanel"></div>
@@ -212,6 +217,7 @@
 <script src="payoff_sim.js?v=1"></script>
 <script src="paper_arena.js?v=2"></script>
 <script src="edge_lab.js?v=1"></script>
-<script src="app.js?v=36"></script>
+<script src="dlmm_pro.js?v=1"></script>
+<script src="app.js?v=37"></script>
 </body>
 </html>

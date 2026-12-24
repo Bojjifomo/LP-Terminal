@@ -244,6 +244,22 @@
 
 Ink's `top` is a distance BELOW spot, like Elysium and RH. `chains.CHAIN_ORDER` stays the original four; loop over `chains.ALL_CHAINS` for every chain.
 
+## `dlmm_pro`
+
+Watch-only DLMM Pro section inside Solana. Not a chain: it is not in `chains.ALL_CHAINS` and never uses `SOLANA_WALLET`.
+
+| File | Lines | Purpose | Primary Exports / Symbols |
+| :--- | ---: | :--- | :--- |
+| `dlmm_pro/engine.py` | 430 | Pools, verdict, portfolio, candles, regular DLMM twin, open simulation. Never reads a private key | `pools`, `detail`, `portfolio`, `Candles`, `simulate` |
+| `dlmm_pro/api.py` | 168 | Every `/api/pro/*` route, paper races and their loop. State in `data/dlmm_pro/` | `handle`, `launch`, `view`, `loop` |
+| `dlmm_pro/config.json` | 13 | Gates, flags and paper presets | – |
+| `dlmm_pro/executor/simulate.mjs` | 99 | Simulates open + deposit from a public address. Cannot sign or send | `tickRange`, `units`, `explain` |
+| `lp_terminal/web/dlmm_pro.js` | 185 | The section's UI (Pool, Portfolio, Arena) | `window.DlmmPro` |
+| `lp_terminal/web/dlmm_pro.css` | 21 | Section styles, and hides the tab outside Solana | – |
+| `lp_terminal/tests/test_dlmm_pro.py` | 265 | Pool facts, wallet slot, candles, races, simulator isolation | – |
+| `lp_terminal/tests/test_dlmm_pro.mjs` | 37 | Simulator tick maths and error wording | – |
+| `lp_terminal/tests/check_pro_layout.py` | 183 | Browser check at 390x844 and 1280x800 | `main` |
+
 ### Execution safety (offline tests use LP_OFFLINE=1 and LP_PRACTICE_MODE=true)
 - `lp_terminal/core/execution.py` — chain interlock, private operation state, subprocess validation.
 - `lp_terminal/executors/trace.mjs` — append-only public transaction identifiers for the current action.

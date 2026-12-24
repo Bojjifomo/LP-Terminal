@@ -392,9 +392,10 @@ class Arena:
         atomic_write(self.file, {"v": 1, "settings": self.settings, "races": self.races, "pending": self.pending})
 
     # -- launching
-    def launch(self, facts: dict, usd: float, *, setup=None, source="standalone", link=None, onchain_liq=None) -> dict:
+    def launch(self, facts: dict, usd: float, *, setup=None, source="standalone", link=None, onchain_liq=None, rules=None) -> dict:
         """Queue a race at the current time. It starts as soon as its candles are cached, from the
-        price at this moment, so a slow API delays the start but cannot change the entry."""
+        price at this moment, so a slow API delays the start but cannot change the entry.
+        `rules` replaces stopLossPct / maxHoldHours for this race only."""
         usd = num(usd)
         if usd is None or not 1 <= usd <= 10_000_000:
             raise ValueError("modal harus antara $1 dan $10,000,000")
@@ -407,7 +408,7 @@ class Arena:
             if len(self.races) + len(self.pending) >= MAX_OPEN:
                 raise ValueError(f"Maksimal {MAX_OPEN} race berjalan. Tutup beberapa dulu.")
             p = {"id": uuid.uuid4().hex[:12], "facts": facts, "capitalUsd": usd, "setup": setup, "source": source,
-                 "link": link or {}, "t0": self.clock(), "onchainLiq": onchain_liq, "note": "Nunggu candle…"}
+                 "link": link or {}, "t0": self.clock(), "onchainLiq": onchain_liq, "note": "Nunggu candle…", **({"rules": rules} if rules else {})}
             self.pending.append(p)
             self._save()
         self.wake.set()
@@ -420,7 +421,7 @@ class Arena:
         if got["candles"]:
             try:
                 race = start_race(f, got["candles"], p["capitalUsd"], p["t0"], setup=p["setup"], source=p["source"],
-                                  link=p["link"], settings=self.settings, onchain_liq=p.get("onchainLiq"))
+                                  link=p["link"], settings={**self.settings, **(p.get("rules") or {})}, onchain_liq=p.get("onchainLiq"))
                 race["id"] = p["id"]
             except ValueError as exc:
                 err = str(exc)

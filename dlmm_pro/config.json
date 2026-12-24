@@ -1,0 +1,13 @@
+{
+  "universe": { "minLpFeePct": 0.01, "maxLpFeePct": 10 },
+  "gates": { "minTvlUsd": 5000, "minFeePctDay": 2, "minPoolAgeMinutes": 60 },
+  "flags": { "minTvlUsd": 15000, "youngPoolHours": 24, "cloneSymbol": false },
+  "listMinTvlUsd": 500,
+  "fadingBelow": 0.35,
+  "presets": [
+    { "name": "Pola wallet konsisten", "usd": 200, "top": 0, "bottom": 45, "slices": 5, "holdMinutes": 60, "stopLossPct": 10,
+      "note": "Dari 494 wallet DLMM Pro (24 Des 2026): SOL di bawah harga, keluar cepat. Stop loss 10% itu tebakan awal, belum terbukti." },
+    { "name": "Range lebar", "usd": 200, "top": 0, "bottom": 60, "slices": 5, "holdMinutes": 10080, "stopLossPct": null,
+      "note": "Range 60% dan ditahan sampai 7 hari, tanpa stop loss." }
+  ]
+}
