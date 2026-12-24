@@ -15,7 +15,7 @@ import math
 
 FEE_HAIRCUT = 0.8            # part of the modelled fee share that is counted
 MIN_IMPACT_PCT = 0.4         # same floor the Close + Swap confirmation already shows
-DEFAULT_PROTOCOL_CUT = {"elysium": 0.10, "rh": 0.10, "solana": 0.10, "bnb": 0.33}
+DEFAULT_PROTOCOL_CUT = {"elysium": 0.10, "rh": 0.10, "solana": 0.10, "bnb": 0.33, "ink": 0.05}
 
 # ASSUMED network costs. The repo has no measured gas history, so these are editable defaults,
 # never presented as measurements. Units x gwei x native price; Solana is native per transaction.
@@ -23,6 +23,7 @@ GAS_ASSUMED = {
     "elysium": {"gwei": 1.0, "nativeUsd": 40.0},
     "rh": {"gwei": 0.1, "nativeUsd": 3000.0},
     "bnb": {"gwei": 0.1, "nativeUsd": 600.0},
+    "ink": {"gwei": 0.01, "nativeUsd": 1500.0},
     "solana": {"nativePerTx": 0.00006, "nativeUsd": 150.0},
 }
 GAS_UNITS = {"openBase": 150_000, "openSlice": 320_000, "closeBase": 100_000, "closeSlice": 220_000, "swap": 220_000}

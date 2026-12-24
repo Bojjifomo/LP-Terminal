@@ -218,6 +218,9 @@ def ladder_plan(chain_id: str, body: dict, cfg: dict) -> dict:
             return {"ok": False, "error": "engine bnb offline"}
         return _run_bnb_node(["--action", "plan", "--pool", pool, "--usd", str(usd),
                               "--slices", str(slices), "--top", str(top), "--bottom", str(abs(bottom))], timeout=60)
+    if chain_id == "ink":
+        from ink_terminal import engine as ink
+        return ink.plan({"pool": pool, "usd": usd, "slices": slices, "top": top, "bottom": bottom}, cfg)
     return {"ok": False, "error": f"ladder plan belum tersedia di {chain_id}"}
 
 
@@ -1658,12 +1661,12 @@ def series_for(chain_id: str, pool: str) -> dict:
         eng = ensure_rh()
         if eng and eng.STATE.get("ix") and hasattr(eng.STATE["ix"], "series"):
             return {"pool": pid.lower(), "points": eng.STATE["ix"].series(pid.lower())}
-    elif chain_id in ("bnb", "solana") and pid and not _offline():
+    elif chain_id in ("bnb", "solana", "ink") and pid and not _offline():
         ckey = f"{chain_id}:{pid}"
         hit = _SERIES_CACHE.get(ckey)
         if hit and time.time() - hit["t"] < 120:
             return hit["data"]
-        net = "bsc" if chain_id == "bnb" else "solana"
+        net = {"bnb": "bsc"}.get(chain_id, chain_id)
         try:
             from .adapters.base import http_json
             url = f"https://api.geckoterminal.com/api/v2/networks/{net}/pools/{pid}/ohlcv/minute?aggregate=5&limit=72"
@@ -1693,13 +1696,13 @@ def _fetch_single_pool_apy(chain_id: str, pool: str, lp_fee_pct: float | None) -
     from .adapters.base import http_json
     out = None
     try:
-        if chain_id == "bnb":
-            j = http_json(f"https://api.geckoterminal.com/api/v2/networks/bsc/pools/{pool.lower()}", timeout=8)
+        if chain_id in ("bnb", "ink"):
+            j = http_json(f"https://api.geckoterminal.com/api/v2/networks/{'bsc' if chain_id == 'bnb' else 'ink'}/pools/{pool.lower()}", timeout=8)
             a = ((j or {}).get("data") or {}).get("attributes") or {}
             tvl = float(a.get("reserve_in_usd") or 0)
             vol = a.get("volume_usd") or {}
             v1, v24 = float(vol.get("h1") or 0), float(vol.get("h24") or 0)
-            fee = float(lp_fee_pct or 0.25)
+            fee = float(lp_fee_pct or (0.25 if chain_id == "bnb" else 0))     # Ink has real 0% pools
             if tvl > 0:
                 out = {
                     "d1h": (v1 * (fee / 100.0) / tvl) * 100.0 * 24.0,

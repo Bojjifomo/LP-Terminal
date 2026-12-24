@@ -1,8 +1,8 @@
 # ◈ LP Terminal
 
-**1 Repo · 1 Aplikasi · 3 Chain**: **Elysium** (Uniswap v4/v3 + KyberSwap), **Robinhood Chain** (Uniswap v4), dan **Solana** (Meteora DLMM + Jupiter).
+**1 Repo · 1 Aplikasi · 5 Chain**: **Elysium** (Uniswap v4/v3 + KyberSwap), **Robinhood Chain** (Uniswap v4), **Solana** (Meteora DLMM + Jupiter), **BNB Chain** (PancakeSwap/Uniswap v3+v4), dan **Ink** (Uniswap v4/v3, Aerodrome/Velodrome Slipstream + KyberSwap).
 
-Dirancang terpisah dari terminal lama (port default `8899`, data terisolasi di `data/<chain>/`, key terpisah di `.env`), sehingga update fitur baru (auto rules, UI/UX, filter, review, swap) otomatis langsung tersedia di ketiga chain sekaligus.
+Dirancang terpisah dari terminal lama (port default `8899`, data terisolasi di `data/<chain>/`, key terpisah di `.env`), sehingga update fitur baru (auto rules, UI/UX, filter, review, swap) otomatis langsung tersedia di semua chain sekaligus.
 
 ## Arsitektur
 
@@ -41,7 +41,7 @@ lp_terminal/
 3. Buka `http://localhost:8899` (atau lewat Tailscale dari HP: `http://<nama-mac>:8899`).
 
 ## Shortcut Keyboard
-- `1` / `2` / `3` / `4` — Switch chain (`ALL` / `Elysium` / `RH` / `Solana`)
+- `1` / `2` / `3` / `4` / `5` — Switch chain (`Elysium` / `RH` / `Solana` / `BNB` / `Ink`)
 - `/` — Fokus kotak pencarian pool
 - `Esc` — Tutup modal
 
@@ -49,3 +49,17 @@ lp_terminal/
 ```bash
 python3 -m unittest discover -s lp_terminal/tests -v
 ```
+
+## Ink
+
+Isi `INK_WALLET` dan `INK_PRIVATE_KEY` di `.env`, lalu restart. `INK_RPC_URL` boleh kosong (pakai RPC publik).
+
+- Pool dibayar pakai USDT0, USDC, USDG, WETH, atau ETH. Sisain ETH sedikit buat gas (0.0003 ETH nggak pernah dipakai buat LP).
+- Fee pool dibaca dari chain, jadi pool 0% tetap tampil 0%. Pool v4 yang hook-nya ikut campur waktu LP masuk atau keluar diblokir.
+- Reward gauge (AERO/VELO) belum didukung: posisi dapat fee swap biasa, dan NFT yang lagi di-stake di gauge nggak kebaca.
+
+## Backlog: kalau ada error
+
+Klik **Backlog** di bar atas, tulis apa yang salah kalau perlu, lalu **Salin laporan** dan kirim ke Claude. Laporannya berisi aksi hari itu, waktu tiap langkah, output executor, hash transaksi, dan penyebab error yang di layar cuma muncul sebagai "Execution outcome unknown".
+
+Catatan disimpan di `data/backlog-YYYY-MM-DD.json` dan dihapus otomatis jam 00:00 (atau saat server dinyalakan lagi). Private key, API key, dan PIN disembunyikan. Alamat wallet dan jumlah transaksi tetap ada.

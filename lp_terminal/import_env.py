@@ -108,6 +108,9 @@ def build_merged(ely: dict[str, str], rh: dict[str, str], dlmm: dict[str, str], 
         "TELEGRAM_BOT_TOKEN": tg_token,
         "TELEGRAM_CHAT_ID": tg_chat,
     }
+    # Everything else already in .env (BNB, Ink, limits set by hand) has no old terminal to come from: keep it.
+    for k, v in ex.items():
+        merged.setdefault(k, v)
     return merged
 
 

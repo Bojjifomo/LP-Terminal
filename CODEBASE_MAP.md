@@ -1,7 +1,7 @@
 # CODEBASE_MAP — `Bojjifomo/LP-Terminal`
 
 > Generated via `/office-map` on 2026-12-15 01:46 UTC · **176 files** (65,957 lines).  
-> Unified 4-Chain LP Execution Terminal (Elysium · Robinhood Chain · Solana DLMM · BNB Chain, port 8899).  
+> Unified 5-Chain LP Execution Terminal (Elysium · Robinhood Chain · Solana DLMM · BNB Chain · Ink, port 8899).  
 > **Minimal-Context Rule**: Read this map first and open ONLY the 1–5 target files needed.
 
 ## `(root)`
@@ -26,7 +26,7 @@
 | `dlmm_terminal/exits.py` | 119 | Exit rules for an open SOL-only DLMM position (spec section 4). | `Tick`, `State`, `evaluate` |
 | `dlmm_terminal/filters.py` | 190 | Entry filter: features -> gates -> flags -> decision (spec sections 1, 5). | `sol_side`, `token_of`, `to_token_in_sol`, `fee_apr`, `features`, `max_position_sol`, `planned_size_sol`, `gates` |
 | `dlmm_terminal/install_signal.sh` | 127 | bin/sh | – |
-| `dlmm_terminal/node.py` | 191 | Bridge to the Node executor (Meteora SDK) and a raw-transaction relay. | `rpc_url`, `ready`, `log_rpc`, `last_json`, `run`, `key_configured`, `trade_wallet`, `ladder_args` |
+| `dlmm_terminal/node.py` | 199 | Bridge to the Node executor (Meteora SDK) and a raw-transaction relay. | `rpc_url`, `ready`, `log_rpc`, `last_json`, `run`, `key_configured`, `trade_wallet`, `ladder_args` |
 | `dlmm_terminal/settings.py` | 163 | Settings you change from the web (⚙): a flat overlay on config.json in data/settings.json. | `get_path`, `set_path`, `load`, `apply`, `clean`, `save`, `reset`, `form` |
 | `dlmm_terminal/web.py` | 787 | DLMM terminal, web version: Meteora DLMM SOL pools with the spec v1 entry check, | `dex_market`, `verdict`, `token_pools`, `pool_rows`, `ping_rows`, `prefs_load`, `prefs_set`, `watchlist` |
 | `dlmm_terminal/executor/claim_fee.mjs` | 97 | Claim accrued swap fees from one Meteora DLMM position WITHOUT removing liquidity or closing it. | `arg` |
@@ -88,7 +88,7 @@
 | `elysium_terminal/lptape.py` | 175 | LP tape (from LP Web): who added or pulled liquidity in a pool lately, how much, and where. | `amounts`, `decode`, `Tape` |
 | `elysium_terminal/market.py` | 86 | DexScreener on chain id `elysium`: TVL, mcap, icons. Free, no key. | `pairs`, `search` |
 | `elysium_terminal/narrative.py` | 200 | 🔎 Narasi: research what a token's story is, who is talking about it, and its red flags, before you open a posi | `token_info`, `prompt`, `ProviderError`, `find_claude`, `ask_claude_code`, `cached`, `research` |
-| `elysium_terminal/node.py` | 144 | Bridge to the Node executor (ethers), which holds the key and signs. | `ready`, `last_json`, `run`, `key_configured`, `trade_wallet`, `ladder_args` |
+| `elysium_terminal/node.py` | 155 | Bridge to the Node executor (ethers), which holds the key and signs. | `ready`, `last_json`, `run`, `key_configured`, `trade_wallet`, `ladder_args` |
 | `elysium_terminal/pools.py` | 427 | Pool table: chain index + DexScreener + token metadata, one row per pool, plus PING. | `quote_mode`, `quote_ok`, `mark_clones`, `Book` |
 | `elysium_terminal/portfolio.py` | 459 | A wallet's v3 and v4 LP positions on Elysium, one row per thing you opened, from chain. | `amounts`, `single_sided_quote`, `ladder_deposit_usd`, `v4_position_ids`, `read_v4`, `unclaimed_v4`, `v3_token_ids`, `read_v3` |
 | `elysium_terminal/settings.py` | 187 | Settings you change from the web (⚙): a flat overlay on config.json in data/settings.json. | `get_path`, `set_path`, `load`, `apply`, `clean`, `save`, `reset`, `form` |
@@ -131,9 +131,9 @@
 | `lp_terminal/cli.py` | 88 | CLI entrypoint for LP Terminal (`python3 -m lp_terminal web`). | `load_env`, `practice_mode`, `load_chain_config`, `main` |
 | `lp_terminal/engines.py` | 1740 | Real on-chain engine bridges for Elysium, Robinhood Chain, and Solana DLMM. | `ensure_elysium`, `ensure_rh`, `record_rh_flip`, `normalize_rh_portfolio`, `ladder_plan`, `execute_elysium`, `execute_rh`, `ensure_solana` |
 | `lp_terminal/import_env.py` | 182 | Import existing .env files from elysium_terminal, rh_terminal, and dlmm_terminal into LP-Terminal. | `parse_env`, `find_sources`, `build_merged`, `import_all`, `main` |
-| `lp_terminal/web.py` | 1374 | Unified Multi-Chain Web Server for LP Terminal (Elysium · Robinhood Chain · Solana DLMM). | `init_runtime`, `get_watchlist`, `toggle_watchlist`, `is_allowed_address`, `get_pools`, `get_portfolio`, `get_overview`, `run_trade_action` |
+| `lp_terminal/web.py` | 1448 | Unified Multi-Chain Web Server for LP Terminal (Elysium · Robinhood Chain · Solana DLMM). | `init_runtime`, `get_watchlist`, `toggle_watchlist`, `is_allowed_address`, `get_pools`, `get_portfolio`, `get_overview`, `run_trade_action` |
 | `lp_terminal/adapters/__init__.py` | 1 | Chain adapters for LP Terminal (EVM: Elysium + RH; Solana: Meteora DLMM). | – |
-| `lp_terminal/adapters/base.py` | 217 | Common helpers and abstract interface for every chain adapter. | `ssl_context`, `http_json`, `rank_ping`, `ping_payload`, `mark_clones`, `run_node`, `BaseAdapter` |
+| `lp_terminal/adapters/base.py` | 228 | Common helpers and abstract interface for every chain adapter. | `ssl_context`, `http_json`, `rank_ping`, `ping_payload`, `mark_clones`, `run_node`, `BaseAdapter` |
 | `lp_terminal/adapters/evm/__init__.py` | 1 | EVM adapter package (shared by Elysium & Robinhood Chain). | – |
 | `lp_terminal/adapters/evm/adapter.py` | 356 | Shared EVM Adapter for Elysium (99901) and Robinhood Chain (4663). | `EvmAdapter` |
 | `lp_terminal/adapters/evm/keccak.py` | 61 | Keccak-256 (the Ethereum hash) in pure Python (copied from rh_wallet_finder). | `keccak256`, `selector`, `topic` |
@@ -143,6 +143,7 @@
 | `lp_terminal/adapters/solana/jupiter.py` | 32 | Jupiter swap quotes for Solana tokens -> USDC. | `quote` |
 | `lp_terminal/core/__init__.py` | 1 | Shared chain-agnostic core modules for LP Terminal. | – |
 | `lp_terminal/core/auto.py` | 587 | Auto rules per position: take profit, stop loss, and what to do when the price leaves the range. | `clean_global`, `clean_rule`, `is_empty`, `next_to_price`, `decide_claim`, `decide`, `Store`, `run_once` |
+| `lp_terminal/core/backlog.py` | 466 | Today's record of every action, executor output, timing and error, scrubbed of secrets and deleted at midnight. Never raises into a trade. | `scrub`, `begin`, `step`, `exception`, `watch`, `end`, `tap`, `error`, `report` |
 | `lp_terminal/core/chains.py` | 181 | Chain registry for LP Terminal: Elysium (EVM), Robinhood Chain (EVM), and Solana (Meteora DLMM). | `get_chain` |
 | `lp_terminal/core/edge_lab.py` | 128 | LOTO expectancy and held-out stop/max-hold replay. Real journal and paper races load separately. | `real_trades`, `paper_trades`, `replay`, `analyse`, `view`, `sample_view` |
 | `lp_terminal/core/feed.py` | 133 | Live multi-chain activity feed (persisted to data/activity_log.jsonl). | `init`, `task_start`, `task_update`, `task_end`, `start`, `step`, `finish`, `clear` |
@@ -152,6 +153,7 @@
 | `lp_terminal/core/notify.py` | 23 | Multi-chain Telegram notification helper (optional, uses TELEGRAM_BOT_TOKEN & TELEGRAM_CHAT_ID). | `send` |
 | `lp_terminal/core/paper_arena.py` | 672 | Shadow paper races (your setup vs five TA ladders), leaderboard, and capped price paths of real positions. No keys, no RPC writes. | `atomic_write`, `read_json`, `load_history`, `thin`, `num`, `pool_facts`, `active_liquidity`, `strategies_for` |
 | `lp_terminal/core/payoff.py` | 277 | Exact V3/DLMM value and IL, diluted fees, per-slice gas and swap costs, payoff simulation. | `is_dlmm`, `liquidity`, `holdings`, `sum_inv`, `value`, `hodl`, `token_usd`, `swap_cost` |
+| `lp_terminal/core/problems.py` | 74 | Today's failure causes in memory, served as `problems` in `/api/activity` for AGY Office. The in-app backlog is `backlog.py`. | `scrub`, `record`, `recent`, `clear` |
 | `lp_terminal/core/risk_roadmap.py` | 217 | Top 1% LP Risk Roadmap & Expectancy Guardrails (stdlib only). | `recovery_math`, `suggest_range_width`, `size_position_with_stop`, `journal_expectancy`, `validate_pretrade_checklist` |
 | `lp_terminal/core/settings.py` | 173 | Unified per-chain Settings overlay on top of config.json (data/<chain>/settings.json). | `deep_merge`, `get_path`, `set_path`, `load_overlay`, `apply`, `clean`, `save_overlay`, `form` |
 | `lp_terminal/core/ta_range.py` | 413 | Candle cache (TTL, single flight, 429 backoff), ATR/VWAP/pivots/regime, 1-5 slice ladders, TA to live ladder sign translation. | `offline`, `RateLimited`, `clean_candles`, `fetch_gecko`, `CandleFeed`, `aggregate`, `atr`, `ema` |
@@ -176,11 +178,18 @@
 | `lp_terminal/tests/test_edge_lab.py` | 76 | LOTO, held-out rules, real/paper separation. | `trade`, `run`, `Loto`, `Replay`, `Wall` |
 | `lp_terminal/tests/test_arena_web.py` | 253 | Journal snapshot, trade isolation, non-blocking routes. | `wait_for`, `Base`, `Snapshot`, `Isolation`, `Routes` |
 | `lp_terminal/tests/check_arena_layout.py` | 223 | Browser check of Arena, Edge Lab and payoff simulator at 390x844 and 1280x800. | `seed`, `main` |
+| `lp_terminal/tests/test_backlog.py` | 248 | Backlog keeps the cause, hides secrets, clears daily, never changes a trade. | `Cause`, `Isolation`, `Secrets`, `Daily`, `Http` |
+| `lp_terminal/tests/test_ink.py` | 238 | Ink registry, pool facts, trades, gate, alerts and tape, offline. | `Registry`, `PoolFacts`, `Trades`, `GateAndAlerts`, `Tape` |
+| `lp_terminal/tests/test_ink.mjs` | 84 | Ink ladder maths, hook and route refusals, native proceeds. | – |
+| `lp_terminal/tests/check_ink_layout.py` | 116 | Browser check of the Ink chain at 390x844 and 1280x800. | `pool`, `seed`, `main` |
+| `lp_terminal/tests/check_backlog_layout.py` | 141 | Browser check of the backlog dialog at 390x844 and 1280x800. | `seed`, `main` |
 | `lp_terminal/web/app.js` | 2688 | Elysium Terminal web: Uniswap v4 + v3 on Elysium. Entry check, PING, watchlist, ladder zap, portfolio. | `showFatal`, `nice`, `spark`, `getJson`, `safeRow`, `loadPools`, `runSearch`, `loadWatch` |
-| `lp_terminal/web/index.html` | 213 | – | – |
+| `lp_terminal/web/index.html` | 216 | – | – |
 | `lp_terminal/web/paper_arena.js` | 200 | Arena view: leaderboard, race inspector, launch and settings. | `window.PaperArena` |
 | `lp_terminal/web/payoff_sim.js` | 157 | Payoff simulator and Apply TA Range in the pool detail. | `window.PayoffSim` |
 | `lp_terminal/web/edge_lab.js` | 48 | Edge Lab view. | `window.EdgeLab` |
+| `lp_terminal/web/backlog.js` | 193 | Backlog dialog, browser error listener, report copy and download. | `window.Backlog` |
+| `lp_terminal/web/backlog.css` | 32 | Styles for the backlog dialog. | – |
 | `lp_terminal/web/paper_arena.css` | 116 | Styles for the three modules above. | – |
 | `lp_terminal/web/multichain.js` | 81 | Multi-chain bridge for LP Terminal (Elysium · RH · Solana DLMM). | – |
 | `lp_terminal/web/style.css` | 454 | – | – |
@@ -200,7 +209,7 @@
 | `rh_terminal/filters.py` | 147 | Entry check for one pool: gates (must pass), flags (warnings), and the verdict. | `best_fee_pct_day`, `fee_pace_24h`, `vol_mcap_24h`, `vol_mcap_fit`, `evaluate`, `max_position_usd`, `planned_size_usd` |
 | `rh_terminal/keccak.py` | 61 | Keccak-256 (the Ethereum hash) in pure Python (copied from rh_wallet_finder). | `keccak256`, `selector`, `topic` |
 | `rh_terminal/market.py` | 85 | DexScreener: TVL, market cap, price changes, buys/sells, pool age, icon. Free, no key. | `pairs`, `search` |
-| `rh_terminal/node.py` | 177 | Bridge to the Node executor (ethers), which holds the key and signs. | `ready`, `last_json`, `run`, `key_configured`, `trade_wallet`, `ladder_args` |
+| `rh_terminal/node.py` | 187 | Bridge to the Node executor (ethers), which holds the key and signs. | `ready`, `last_json`, `run`, `key_configured`, `trade_wallet`, `ladder_args` |
 | `rh_terminal/pools.py` | 264 | Pool table: chain index + DexScreener + token metadata -> one row per pool, with the | `quote_ok`, `mark_clones`, `Book` |
 | `rh_terminal/portfolio.py` | 317 | A wallet's Uniswap V4 positions on Robinhood Chain, one row per ladder (pool), from chain state. | `amounts`, `single_sided_quote`, `position_ids`, `read_positions`, `unclaimed`, `wallet_balances`, `exit_events`, `portfolio` |
 | `rh_terminal/settings.py` | 184 | Settings you change from the web (⚙): a flat overlay on config.json in data/settings.json. | `get_path`, `set_path`, `load`, `apply`, `clean`, `save`, `reset`, `form` |
@@ -220,6 +229,20 @@
 | `rh_terminal/web/app.js` | 848 | RH Terminal web: Robinhood Chain Uniswap V4 pools + entry check + PING + watchlist + ladder zap, | `showFatal`, `nice`, `spark`, `getJson`, `loadPools`, `runSearch`, `loadWatch`, `toggleWatch` |
 | `rh_terminal/web/index.html` | 145 | – | – |
 | `rh_terminal/web/style.css` | 285 | – | – |
+
+## `ink_terminal`
+
+| File | Lines | Purpose | Primary Exports / Symbols |
+| :--- | ---: | :--- | :--- |
+| `ink_terminal/chain.py` | 190 | Batched RPC reads, v4 pool keys, real LP fee, hook check | `calls`, `enrich`, `swap_fees` |
+| `ink_terminal/engine.py` | 453 | Pool scan, search, portfolio history, trades. `lp_terminal/web.py` calls this for chain `ink` | `pools`, `search`, `portfolio`, `plan`, `execute`, `InkAdapter` |
+| `ink_terminal/preflight.py` | 69 | Pre-sign gate with Ink's own probe, sharing the circuit breaker of `core/preflight.py` | `gate`, `probe` |
+| `ink_terminal/alerts.py` | 35 | Telegram alert for uncertain Ink trades (`core/notify.py` only accepts the first four chains) | `critical` |
+| `ink_terminal/executor/ink.mjs` | 450 | Signs: open, tight-open, close, claim, closeswap, reenter, flip, swap, cleanup. Reads: plan, portfolio, balances. `--dry-run` never signs | `run` |
+| `ink_terminal/executor/lib.mjs` | 254 | Pinned addresses, ABIs, ladder and tick maths, route check | `buildLadder`, `mirrorRanges`, `poolMeta`, `checkRoute` |
+| `ink_terminal/executor/preflight.mjs` | 11 | Read-only price probe before the first signature | – |
+
+Ink's `top` is a distance BELOW spot, like Elysium and RH. `chains.CHAIN_ORDER` stays the original four; loop over `chains.ALL_CHAINS` for every chain.
 
 ### Execution safety (offline tests use LP_OFFLINE=1 and LP_PRACTICE_MODE=true)
 - `lp_terminal/core/execution.py` — chain interlock, private operation state, subprocess validation.

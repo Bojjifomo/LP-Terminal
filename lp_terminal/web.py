@@ -25,11 +25,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import __version__, engines
+from ink_terminal import alerts as ink_alerts, engine as ink, preflight as ink_preflight
 from .core import execution, cockpit, preflight, problems, solana_recovery
 from .adapters.evm.adapter import EvmAdapter
 from .adapters.solana.adapter import SolanaAdapter
 from .cli import DATA, REPO_ROOT, load_chain_config, load_env, practice_mode
-from .core import auto, chains, edge_lab, feed, filters, journal, lptape, narrative, notify, paper_arena, payoff, settings, ta_range, tight
+from .core import auto, backlog, chains, edge_lab, feed, filters, journal, lptape, narrative, notify, paper_arena, payoff, settings, ta_range, tight
 
 STATIC = Path(__file__).resolve().parent / "web"
 TP_CHOICES = (3, 5, 10, 20)
@@ -62,9 +63,10 @@ VERSION = _git_version()
 def init_runtime() -> None:
     DATA.mkdir(parents=True, exist_ok=True)
     feed.init(DATA)
-    for cid in chains.CHAIN_ORDER:
+    backlog.bind(DATA)
+    for cid in chains.ALL_CHAINS:
         if cid not in ADAPTERS:
-            ADAPTERS[cid] = SolanaAdapter(cid, DATA) if cid == "solana" else EvmAdapter(cid, DATA)
+            ADAPTERS[cid] = {"solana": SolanaAdapter, "ink": ink.InkAdapter}.get(cid, EvmAdapter)(cid, DATA)
         if cid not in STORES:
             STORES[cid] = auto.Store(DATA / cid)
 
@@ -156,6 +158,10 @@ def _fetch_pools_live(cid: str, cfg: dict, force: bool = True) -> dict:
             out = engines.bnb_pools(cfg, force=force)
             if out is not None:
                 return out
+        elif cid == "ink":
+            out = ink.pools(cfg, force=force)
+            if out is not None:
+                return out
         data = ADAPTERS[cid].pools(cfg, force=force)
         rows = data.get("rows") or []
         return {
@@ -184,6 +190,7 @@ def _refresh_pools_bg(cid: str) -> None:
                 _POOL_CACHE[cid] = fresh
             _jsave(DATA / cid / "pools_cache.json", fresh)
         except Exception as exc:
+            backlog.error("scan pool", cid, exc)
             print(f"[pools:{cid}] bg refresh: {exc}", file=sys.stderr, flush=True)
         finally:
             with _CACHE_LOCK:
@@ -240,9 +247,15 @@ def _fetch_portfolio_live(cid: str, w: str, cfg: dict, force: bool = True) -> di
             pf = engines.solana_portfolio(w, cfg, balances_fn=ad.balances)
         elif cid == "bnb" and w:
             pf = engines.bnb_portfolio(w, cfg)
+        elif cid == "ink" and w:
+            pf = ink.portfolio(w)
         if pf is None:
             pf = ad.portfolio(w, cfg, force=force)
         preflight.observe(cid, pf)
+        if pf.get("error"):
+            backlog.error("baca portfolio", cid, message=str(pf["error"]))
+        for warning in pf.get("warnings") or []:
+            backlog.error("baca portfolio", cid, message=str(warning))
         bal = pf.get("balances") or {}
         norm_bal = {
             "usdc": bal.get("usdc") if bal.get("usdc") is not None else bal.get("quote"),
@@ -283,6 +296,7 @@ def _refresh_pf_bg(cid: str, w: str) -> None:
             if w:
                 _jsave(DATA / cid / "pf_cache.json", {"wallet": w.lower(), "data": fresh})
         except Exception as exc:
+            backlog.error("sync portfolio", cid, exc)
             print(f"[pf:{cid}] background refresh failed", file=sys.stderr, flush=True)
         finally:
             with _CACHE_LOCK:
@@ -335,7 +349,7 @@ def get_portfolio(chain_id: str, wallet_override: str = "", force: bool = False)
 def get_overview(force: bool = False) -> dict:
     """Multi-chain ALL overview: aggregates live positions, fees, PnL, and wallet balances across all 3 chains."""
     init_runtime()
-    by_chain = {}
+    by_chain, more = {}, {}
     tot_net = tot_fees = tot_pnl = tot_dep = tot_wallet = 0.0
     tot_pos = 0
 
@@ -361,12 +375,14 @@ def get_overview(force: bool = False) -> dict:
                 "native": b.get("hype"), "nativeSymbol": b.get("nativeSymbol") or chains.CHAINS[cid]["nativeSymbol"],
             }
         except Exception as exc:
+            backlog.error("ringkasan semua chain", cid, exc)
             return cid, {"name": chains.CHAINS[cid]["name"], "short": chains.CHAINS[cid]["short"],
                          "count": 0, "netUsd": 0, "feesUsd": 0, "pnlUsd": 0, "depositUsd": 0, "walletUsd": 0, "error": str(exc)[:120]}
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=len(chains.CHAIN_ORDER)) as ex:
-        for cid, info in ex.map(_one, chains.CHAIN_ORDER):
-            by_chain[cid] = info
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(chains.ALL_CHAINS)) as ex:
+        for cid, info in ex.map(_one, chains.ALL_CHAINS):
+            # `byChain` is the original four. Chains added later sit in `moreChains`; the totals count all.
+            (by_chain if cid in chains.CHAIN_ORDER else more)[cid] = info
             tot_net += float(info.get("netUsd") or 0)
             tot_fees += float(info.get("feesUsd") or 0)
             tot_pnl += float(info.get("pnlUsd") or 0)
@@ -386,6 +402,7 @@ def get_overview(force: bool = False) -> dict:
         "totalPnlPct": round(tot_pnl / tot_dep * 100, 2) if tot_dep else None,
         "totalPosCount": tot_pos,
         "byChain": by_chain,
+        "moreChains": more,
     }
 
 
@@ -513,8 +530,8 @@ def _arena_after_trade(cid: str, action: str, params: dict, result: dict, ids: l
                 facts = liq = setup = None
                 if needs_row:
                     hint = None
-                    if _cached_pool_row(cid, pool)[0] is None and cid in ("solana", "bnb"):
-                        search = engines.solana_search if cid == "solana" else engines.bnb_search
+                    if _cached_pool_row(cid, pool)[0] is None and cid in ("solana", "bnb", "ink"):
+                        search = {"solana": engines.solana_search, "bnb": engines.bnb_search, "ink": ink.search}[cid]
                         hint = next((r for r in search(pool, [], load_chain_config(cid)) if str(r.get("pool")).lower() == pool.lower()), None)
                     facts = _paper_facts(cid, pool, hint)
                     liq = paper_arena.active_liquidity(cid, _cached_pool_row(cid, pool)[0] or {}, engines)
@@ -540,6 +557,7 @@ def _arena_loop() -> None:
             arena.wake.wait(60)
             arena.wake.clear()
         except Exception as exc:
+            backlog.error("paper arena", None, exc)
             print(f"[arena] tick failed: {type(exc).__name__}", file=sys.stderr, flush=True)
             time.sleep(60)
 
@@ -556,6 +574,7 @@ def _path_loop() -> None:
                 if wallet:
                     get_paths().observe(cid, wallet, pf)
         except Exception as exc:
+            backlog.error("rekam harga posisi", None, exc)
             print(f"[paths] {type(exc).__name__}", file=sys.stderr, flush=True)
 
 
@@ -656,10 +675,26 @@ def set_auto_pause(value):
         return result
 
 
+def _alert(chain_id: str, position, result: dict) -> bool:
+    return ink_alerts.critical(position, result) if chain_id == "ink" else notify.critical(chain_id, position, result)
+
+
 def run_trade_action(chain_id: str, action: str, params: dict, *, decision=None) -> dict:
     init_runtime()
     if chain_id not in chains.CHAINS:
         return {"ok": False, "error": "Invalid chain"}
+    heard, result = backlog.begin(DATA, chain_id, action, params, practice_mode()), None
+    try:
+        result = _run_trade_action(chain_id, action, params, decision)
+        return result
+    except Exception as exc:
+        backlog.exception(exc)
+        raise
+    finally:
+        backlog.end(heard, result)
+
+
+def _run_trade_action(chain_id: str, action: str, params: dict, decision) -> dict:
     arena_ids = _arena_before_trade(chain_id, action, params)
     if practice_mode():
         res = _dispatch(chain_id, action, params)
@@ -679,7 +714,7 @@ def run_trade_action(chain_id: str, action: str, params: dict, *, decision=None)
                 except Exception:
                     return preflight.rejected("missing_pool")
             with preflight.watch_build(chain_id):
-                refusal = preflight.gate(chain_id, pool, decision)
+                refusal = (ink_preflight if chain_id == "ink" else preflight).gate(chain_id, pool, decision)
                 if refusal:
                     return refusal
                 if params.get("_auto") and cockpit.paused(DATA):
@@ -699,8 +734,9 @@ def run_trade_action(chain_id: str, action: str, params: dict, *, decision=None)
                 res["swap"] = sale
         return res
     try:
-        result = execution.guarded(DATA, chain_id, action, params, execute)
+        result = execution.guarded(DATA, chain_id, action, params, backlog.watch(execute))
     except Exception as exc:
+        backlog.exception(exc)
         # An unreadable trace or failed final write cannot prove non-submission.
         problems.record(f"trade {action}", exc, chain=chain_id)
         result = execution.unknown(action)
@@ -716,7 +752,7 @@ def run_trade_action(chain_id: str, action: str, params: dict, *, decision=None)
             for key in list(_PF_CACHE):
                 if key.startswith(chain_id + ":"):
                     del _PF_CACHE[key]
-        notify.critical(chain_id, result.get("id") or params.get("id"), result)
+        _alert(chain_id, result.get("id") or params.get("id"), result)
     _arena_after_trade(chain_id, action, params, result, arena_ids)
     return result
 
@@ -739,7 +775,11 @@ def _dispatch(chain_id, action, params):
         title += " · #" + execution.operation_id.get()[:8]
     snap = _close_snapshot(cid, params) if action in ("close", "closeswap") else {}
     aid = feed.start(cid, action, title, symbol=str(sym) or None, auto_=bool(params.get("_auto")), practice=prac)
-    _on_step = lambda m, hash_=None, ok=None: feed.step(aid, m, hash_=hash_, ok=ok)  # noqa: E731
+    heard = backlog.current()
+
+    def _on_step(m, hash_=None, ok=None):
+        feed.step(aid, m, hash_=hash_, ok=ok)
+        backlog.step(heard, m, hash_, ok)
     try:
         if cid == "elysium":
             res = engines.execute_elysium(action, params, wallet, cfg, STORES["elysium"], on_step=_on_step)
@@ -749,6 +789,8 @@ def _dispatch(chain_id, action, params):
             res = engines.execute_solana(action, params, wallet, cfg, on_step=_on_step)
         elif cid == "bnb":
             res = engines.execute_bnb(action, params, wallet, cfg, on_step=_on_step)
+        elif cid == "ink":
+            res = ink.execute(action, params, wallet, cfg, on_step=_on_step)
         else:
             res = ad.execute(action, params, wallet, cfg, prac, on_step=_on_step)
         if not prac and res.get("ok") and not res.get("dryRun") and not res.get("noop"):
@@ -775,9 +817,11 @@ def _dispatch(chain_id, action, params):
                         **sent, **snap,
                     })
                 except Exception as exc:
+                    backlog.error("tulis journal", cid, exc)
                     print(f"[journal] {type(exc).__name__}: row not written", file=sys.stderr, flush=True)
         return res
     except Exception as exc:
+        backlog.exception(exc)
         if not prac:
             preflight.observe(cid, exc)
         problems.record(f"trade {action}", exc, chain=cid)
@@ -816,8 +860,9 @@ def start_trade_job(chain_id: str, action: str, params: dict) -> dict:
         try:
             res = run_trade_action(chain_id, action, clean_params)
         except Exception as exc:
+            backlog.error(f"trade {action}", chain_id, exc)
             res = execution.unknown(action)
-            notify.critical(chain_id, clean_params.get("id"), res)
+            _alert(chain_id, clean_params.get("id"), res)
         with _TRADE_JOBS_LOCK:
             job["result"] = res if isinstance(res, dict) else {"ok": False, "error": "invalid result"}
             job["status"] = "done"
@@ -863,6 +908,9 @@ def _resolve_auto_wallet(chain_id: str) -> tuple[str, bool]:
             elif chain_id == "bnb":
                 tw = engines._run_bnb_node(["--action", "wallet"], timeout=20)
                 w = str(tw.get("address") or "").strip() if tw.get("ok") else ""
+            elif chain_id == "ink":
+                tw = ink.run_ink(["--action", "wallet"], timeout=20)
+                w = str(tw.get("address") or "").strip() if tw.get("ok") else ""
         except Exception:
             pass
     return w, has_key
@@ -874,9 +922,9 @@ def _chain_auto_loop(chain_id: str) -> None:
     try:
         for item in cockpit.status(DATA, {chain_id: store}, practice_mode())["items"]:
             if item.get("requiresAttention"):
-                notify.critical(chain_id, item.get("id"), item)
+                _alert(chain_id, item.get("id"), item)
     except Exception:
-        notify.critical(chain_id, None, execution.unknown("recovery"))
+        _alert(chain_id, None, execution.unknown("recovery"))
     while True:
         cfg = load_chain_config(chain_id)
         wait_s = max(30, int(float(cfg["web"].get("autoExitCheckMin", 1)) * 60))
@@ -912,6 +960,7 @@ def _chain_auto_loop(chain_id: str) -> None:
             finally:
                 feed.task_end(tkey)
         except Exception as exc:
+            backlog.error("auto exit", chain_id, exc)
             problems.record("auto rules", exc, chain=chain_id)
             print(f"[auto:{chain_id}] cycle failed", file=sys.stderr, flush=True)
 
@@ -964,6 +1013,13 @@ class Handler(BaseHTTPRequestHandler):
             init_runtime()
             if u.path == "/api/execution":
                 return self._json(cockpit.status(DATA, STORES, practice_mode()))
+            if u.path == "/api/backlog":
+                return self._json(backlog.view())
+            if u.path == "/api/backlog/report":
+                try:
+                    return self._json({"ok": True, "text": backlog.report(q.get("id"), practice_mode(), VERSION)})
+                except ValueError as exc:
+                    return self._json({"ok": False, "error": str(exc)}, 404)
             if u.path == "/api/config":
                 load_env(reload=True)
                 cfg = load_chain_config(ch)
@@ -979,7 +1035,7 @@ class Handler(BaseHTTPRequestHandler):
                     if eng and eng.STATE.get("book"):
                         idx_status = eng.STATE["book"].index_status()
                 return self._json({
-                    "chain": ch, "order": list(chains.CHAIN_ORDER),
+                    "chain": ch, "order": list(chains.CHAIN_ORDER), "chains": list(chains.ALL_CHAINS),
                     "cfg": cfg, "version": VERSION, "executor": None,
                     "index": idx_status,
                     "maxPositionUsd": filters.max_position_usd(cfg), "rpc": {},
@@ -1040,6 +1096,13 @@ class Handler(BaseHTTPRequestHandler):
                         cached = (disk or {}).get("rows") or []
                         _refresh_pools_bg("bnb")
                     return self._json({"rows": engines.bnb_search(term, cached, load_chain_config("bnb"))})
+                elif ch == "ink":
+                    with _CACHE_LOCK:
+                        cached = (_POOL_CACHE.get("ink") or {}).get("rows") or []
+                    if not cached:
+                        cached = (_jload(DATA / "ink" / "pools_cache.json", None) or {}).get("rows") or []
+                        _refresh_pools_bg("ink")
+                    return self._json({"rows": ink.search(term, cached, load_chain_config("ink"))})
                 rows = get_pools(ch, False).get("rows") or []
                 t_low = term.lower()
                 hit = [r for r in rows if not t_low or t_low in f"{r.get('symbol')} {r.get('token')} {r.get('pool')}".lower()]
@@ -1058,7 +1121,7 @@ class Handler(BaseHTTPRequestHandler):
                         return self._json(eng._tight_view(q.get("width"), q.get("target")))
                 ad = ADAPTERS[ch]
                 if not isinstance(ad, EvmAdapter):
-                    return self._json({"ok": False, "error": "Tight range hanya untuk EVM (Elysium / RH / BNB)"}, 400)
+                    return self._json({"ok": False, "error": "Tight range hanya untuk EVM (Elysium / RH / BNB / Ink)"}, 400)
                 cfg = load_chain_config(ch)
                 ad._pools_cache = {"t": time.time(), "data": get_pools(ch, False)}
                 tv = ad.tight_view(cfg, float(q.get("width") or 2), float(q.get("target") or 5))
@@ -1163,6 +1226,7 @@ class Handler(BaseHTTPRequestHandler):
         except KeyError as exc:
             return self._json({"ok": False, "error": str(exc)}, 400)
         except Exception as exc:
+            backlog.error(f"GET {u.path}", ch, exc)
             problems.record(f"{self.command} {u.path}", exc, chain=ch)
             traceback.print_exc()
             return self._json({"ok": False, "error": str(exc)[:300]}, 502)
@@ -1216,6 +1280,18 @@ class Handler(BaseHTTPRequestHandler):
                 if origin and urllib.parse.urlsplit(origin).netloc != self.headers.get("Host"):
                     return self._json({"ok": False, "error": "forbidden"}, 403)
                 return self._json(payoff_view(ch, body) if u.path == "/api/payoff" else arena_post(ch, u.path, body))
+            if u.path.startswith("/api/backlog/"):
+                origin = self.headers.get("Origin")
+                if origin and urllib.parse.urlsplit(origin).netloc != self.headers.get("Host"):
+                    return self._json({"ok": False, "error": "forbidden"}, 403)
+                if u.path == "/api/backlog/client":
+                    return self._json({"ok": backlog.client(ch, body)})
+                if u.path == "/api/backlog/note":
+                    return self._json({"ok": True, "id": backlog.note(ch, body.get("text"), body.get("crumbs"))["id"]})
+                if u.path == "/api/backlog/clear":
+                    backlog.clear()
+                    return self._json(backlog.view())
+                return self._json({"ok": False, "error": "not found"}, 404)
             if u.path == "/api/activity/clear":
                 return self._json({"ok": True, "cleared": feed.clear(), **feed.recent()})
             if u.path == "/api/prefs":
@@ -1332,8 +1408,11 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(start_trade_job(ch, action, body))
                 return self._json(run_trade_action(ch, action, body))
         except (KeyError, ValueError) as exc:
+            if isinstance(exc, KeyError) or u.path.startswith("/api/trade/"):
+                backlog.error(f"POST {u.path}", ch, exc)
             return self._json({"ok": False, "error": str(exc)}, 400)
         except Exception as exc:
+            backlog.error(f"POST {u.path}", ch, exc)
             problems.record(f"{self.command} {u.path}", exc, chain=ch)
             traceback.print_exc()
             return self._json({"ok": False, "error": str(exc)[:300]}, 502)
@@ -1352,10 +1431,18 @@ def _chain_pool_loop(chain_id: str) -> None:
                 _refresh_pf_bg(chain_id, w)
             wait_s = max(60, int(float(cfg["web"].get("refreshMin", 2)) * 60))
         except Exception as exc:
+            backlog.error("refresh otomatis", chain_id, exc)
             problems.record("background refresh", exc, chain=chain_id)
             print(f"[warm:{chain_id}] {exc}", file=sys.stderr, flush=True)
             wait_s = 120
         time.sleep(wait_s)
+
+
+def _backlog_loop() -> None:
+    """Save a running action's steps, and drop yesterday's file at midnight even when nobody is looking."""
+    while True:
+        time.sleep(15)
+        backlog.tick()
 
 
 def serve(host: str = "0.0.0.0", port: int = 8899) -> None:
@@ -1369,14 +1456,15 @@ def serve(host: str = "0.0.0.0", port: int = 8899) -> None:
     threading.Thread(target=solana_recovery.monitor, args=(DATA, invalidate_solana),
                      daemon=True, name="solana-finality").start()
     threading.Thread(target=_arena_loop, daemon=True, name="paper-arena").start()
+    threading.Thread(target=_backlog_loop, daemon=True, name="backlog").start()
     threading.Thread(target=_path_loop, daemon=True, name="position-paths").start()
-    for cid in chains.CHAIN_ORDER:
+    for cid in chains.ALL_CHAINS:
         threading.Thread(target=_chain_auto_loop, args=(cid,), daemon=True, name=f"auto-{cid}").start()
         threading.Thread(target=_chain_pool_loop, args=(cid,), daemon=True, name=f"warm-{cid}").start()
     srv = ThreadingHTTPServer((host, port), Handler)
     mode = "PRACTICE (simulasi)" if practice_mode() else "LIVE"
     print(f"LP Terminal ({VERSION}) · {mode} · http://localhost:{port}", flush=True)
-    print("Chains: Elysium (99901) · Robinhood Chain (4663) · Solana DLMM", flush=True)
+    print("Chains: Elysium (99901) · Robinhood Chain (4663) · Solana DLMM · BNB (56) · Ink (57073)", flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

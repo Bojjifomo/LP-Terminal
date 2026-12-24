@@ -10,7 +10,7 @@ window.PaperArena = (function () {
   const tone = v => v > 0.004 ? "pos" : v < -0.004 ? "neg" : "";
   const color = id => `var(--s-${id})`, key = id => `<i class="pa-key" style="--c:${color(id)}"></i>`;
   const hours = h => h < 1 ? Math.round(h * 60) + " mnt" : h < 48 ? h.toFixed(1) + " jam" : (h / 24).toFixed(1) + " hari";
-  const chainName = { elysium: "Elysium", rh: "RH", solana: "Solana", bnb: "BNB" };
+  const chainName = { elysium: "Elysium", rh: "RH", solana: "Solana", bnb: "BNB", ink: "Ink" };
   const verdict = { UNGGUL: "Unggul", KALAH: "Kalah", BASELINE: "Patokan", "DATA KURANG": "Data kurang", "SATU KOIN": "Cuma 1 koin" };
   const poTag = `<span class="pa-tag po" title="Range nyentuh harga di atas spot. Ladder live cuma bid-side, jadi nggak bisa dibuka lewat Zap.">paper-only</span>`;
 
