@@ -31,7 +31,7 @@ from .core import execution, cockpit, preflight, problems, solana_recovery
 from .adapters.evm.adapter import EvmAdapter
 from .adapters.solana.adapter import SolanaAdapter
 from .cli import DATA, REPO_ROOT, load_chain_config, load_env, practice_mode
-from .core import auto, backlog, chains, edge_lab, feed, filters, journal, lptape, narrative, notify, paper_arena, payoff, settings, ta_range, tight
+from .core import auto, backlog, chains, edge_lab, feed, filters, journal, lptape, narrative, notify, paper_arena, payoff, range_bench, settings, ta_range, tight
 
 STATIC = Path(__file__).resolve().parent / "web"
 TP_CHOICES = (3, 5, 10, 20)
@@ -613,6 +613,28 @@ def ta_view(cid: str, pool: str, hint: dict | None, usd: float) -> dict:
     return {**head, "chain": cid, "ta": ta, "strategies": ladders, "apply": apply}
 
 
+def range_view(cid: str, q: dict) -> dict:
+    """Measured ladder bottoms for the open form. Never waits for the candle API."""
+    n = paper_arena.num
+    bottom, top, slices = n(q.get("bottom")), n(q.get("top"), 0.0), int(n(q.get("slices"), 5))
+    loss = range_bench.ladder_loss(top, bottom, slices) if bottom is not None else None
+    facts = _paper_facts(cid, str(q.get("pool") or ""), q)
+    if facts is None:
+        return {"ok": False, "status": "error", "lossPct": loss, "error": "Pool belum ada di cache. Refresh daftar pool dulu."}
+    got = get_arena().feed.get(cid, facts["pool"], facts["token"], "1h")
+    head = {"status": got["status"], "retryIn": got["retryIn"], "stale": got["stale"], "candleAt": got["t"], "lossPct": loss}
+    if not got["candles"]:
+        msg = {"offline": "Mode offline: data harga nggak diambil.", "rate_limited": "API harga lagi membatasi request.",
+               "empty": "Pool ini belum punya data harga.", "error": "Data harga gagal diambil."}.get(got["status"])
+        return {"ok": False, **head, **({"error": msg} if msg else {})}
+    with _CACHE_LOCK:
+        rows = list((_POOL_CACHE.get(cid) or {}).get("rows") or [])
+    row = _cached_pool_row(cid, facts["pool"])[0] or {}
+    change = lambda r: n((r.get("chg") or {}).get("24h"))  # noqa: E731
+    peers = [x for x in map(change, rows) if x is not None]
+    return {**head, **range_bench.measure(got["candles"], time.time(), abs(bottom) if bottom is not None else None, peers, change(row))}
+
+
 def payoff_view(cid: str, body: dict) -> dict:
     n = paper_arena.num
     usd, hours, count = n(body.get("usd"), 500.0), n(body.get("hours"), 24.0), int(n(body.get("slices"), 1))
@@ -1167,6 +1189,8 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/ta-range":
                 usd = paper_arena.num(q.get("usd"), 500.0)
                 return self._json(ta_view(ch, q.get("pool") or "", q, min(1e7, max(1.0, usd))))
+            if u.path == "/api/range-bench":
+                return self._json(range_view(ch, q))
             if u.path == "/api/smart-ranges":
                 pid = (q.get("pool") or "").strip()
                 tape = lptape.get_lp_tape(DATA, ch, pid, hours=6, pool_row=_cached_pool_row(ch, pid)[0], engines_mod=engines)
