@@ -58,6 +58,15 @@ Isi `INK_WALLET` dan `INK_PRIVATE_KEY` di `.env`, lalu restart. `INK_RPC_URL` bo
 - Fee pool dibaca dari chain, jadi pool 0% tetap tampil 0%. Pool v4 yang hook-nya ikut campur waktu LP masuk atau keluar diblokir.
 - Reward gauge (AERO/VELO) belum didukung: posisi dapat fee swap biasa, dan NFT yang lagi di-stake di gauge nggak kebaca.
 
+## DLMM Pro (cuma pantau)
+
+Tab **DLMM Pro** cuma muncul di chain Solana dan terpisah dari Solana biasa: slot wallet, cache, dan race paper-nya sendiri. Isi `DLMM_PRO_WALLET` (alamat, bukan private key) di `.env`. `DLMM_PRO_PRIVATE_KEY` baru disiapin dan belum dibaca kode mana pun.
+
+- **Pool**: daftar pool, filter, dan perbandingan dengan pool DLMM biasa untuk koin yang sama.
+- **Portfolio**: posisi, fee, dan PnL dari API Meteora, termasuk yang dibuka lewat web Meteora.
+- **Arena**: race paper yang jalan bareng di DLMM Pro dan DLMM biasa dengan modal, range, batas waktu, dan stop loss yang sama.
+- **Simulasi buka posisi** nanya ke chain tanpa private key. Nggak ada transaksi yang ditandatangani atau dikirim.
+
 ## Backlog: kalau ada error
 
 Klik **Backlog** di bar atas, tulis apa yang salah kalau perlu, lalu **Salin laporan** dan kirim ke Claude. Laporannya berisi aksi hari itu, waktu tiap langkah, output executor, hash transaksi, dan penyebab error yang di layar cuma muncul sebagai "Execution outcome unknown".

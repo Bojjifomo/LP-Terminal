@@ -2479,19 +2479,23 @@ function openTightPlan(pool) {
 }
 document.addEventListener("click", e => { const b = e.target.closest("[data-tightopen]"); if (b) openTightPlan(b.dataset.tightopen); });
 function setView(v) {
+  if (v === "pro" && chainId() !== "solana") v = "pools";      // DLMM Pro only exists inside Solana
   state.view = v;
   document.querySelectorAll(".tab").forEach(b => b.classList.toggle("on", b.dataset.view === v));
   $("#viewPools").classList.toggle("hidden", v !== "pools");
   $("#viewPortfolio").classList.toggle("hidden", v !== "portfolio");
   $("#viewTight").classList.toggle("hidden", v !== "tight");
   $("#viewArena")?.classList.toggle("hidden", v !== "arena");
+  $("#viewPro")?.classList.toggle("hidden", v !== "pro");
+  document.body.classList.toggle("prov", v === "pro");
   document.body.classList.toggle("pf", v === "portfolio");
-  document.body.classList.toggle("tight", v === "tight" || v === "arena");
+  document.body.classList.toggle("tight", v === "tight" || v === "arena" || v === "pro");
   store.set("view", v);
   paintBottom();
   if (v === "portfolio" && !state.pf && $("#wallet").value.trim()) loadPortfolio();
   if (v === "tight") loadTight();
   window.PaperArena?.show(v === "arena");
+  window.DlmmPro?.show(v === "pro");
 }
 function paintBottom() {
   document.querySelectorAll("#bottomnav button").forEach(b => b.classList.toggle("on",

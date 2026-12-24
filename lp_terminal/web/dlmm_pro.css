@@ -1,0 +1,21 @@
+/* DLMM Pro section. Layout and type come from paper_arena.css and theme.css. */
+html:not([data-chain=solana]) [data-view=pro] { display: none !important; }
+/* The header numbers belong to the regular Solana wallet, so they step aside here. */
+body.prov .top :is(#stNet, #stEth, #stFees, #stWallet, #idxChip, #unit, #stCap, #stAge) { display: none; }
+.dp-coin { background: none; border: 0; padding: 0; color: var(--text); font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
+.dp-coin:hover { text-decoration: underline; }
+.dp-lv { font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 4px; border: 1px solid var(--line-strong); white-space: nowrap; }
+.dp-lv.OPEN { color: var(--green); border-color: var(--green); }
+.dp-lv.CAREFUL { color: var(--yellow); border-color: var(--yellow); }
+.dp-lv.SKIP { color: var(--red); border-color: var(--red); }
+.dp-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; font-size: 13px; }
+.dp-facts { display: flex; flex-wrap: wrap; gap: 8px 22px; }
+.dp-facts small { display: block; color: var(--muted); font-size: 12px; }
+.dp-facts b { font-family: var(--mono); font-variant-numeric: tabular-nums; font-weight: 600; }
+.dp-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+.pa-form input.dp-addr { width: 100%; }
+.pa-form label.dp-grow { flex: 1 1 320px; max-width: 520px; }
+@media (max-width: 760px) {
+  .dp-coin { min-height: 44px; width: 100%; }
+  .pa-form label.dp-grow { flex: 1 1 100%; max-width: none; }
+}

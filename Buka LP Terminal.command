@@ -29,6 +29,10 @@ if command -v node >/dev/null 2>&1; then
     echo "Install Meteora DLMM SDK di dlmm_terminal/executor (sekali aja)…"
     (cd dlmm_terminal/executor && npm install --no-audit --no-fund) || true
   fi
+  if [ -f "dlmm_pro/executor/package.json" ] && [ ! -d "dlmm_pro/executor/node_modules/@meteora-ag/dlmm-pro-sdk" ]; then
+    echo "Install SDK DLMM Pro di dlmm_pro/executor (sekali aja)…"
+    (cd dlmm_pro/executor && npm install --no-audit --no-fund --ignore-scripts) || true
+  fi
 fi
 PORT=$(grep -E '^LP_WEB_PORT=[0-9]+' .env 2>/dev/null | tail -1 | cut -d= -f2 | tr -d '[:space:]')
 PORT=${PORT:-8899}

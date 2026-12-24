@@ -1,0 +1,9 @@
+{
+  "name": "dlmm-pro-executor",
+  "private": true,
+  "type": "module",
+  "description": "Simulates a DLMM Pro open without a key. Called by dlmm_pro/engine.py.",
+  "dependencies": {
+    "@meteora-ag/dlmm-pro-sdk": "0.2.0"
+  }
+}

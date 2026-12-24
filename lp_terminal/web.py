@@ -25,6 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import __version__, engines
+from dlmm_pro import api as dlmm_pro
 from ink_terminal import alerts as ink_alerts, engine as ink, preflight as ink_preflight
 from .core import execution, cockpit, preflight, problems, solana_recovery
 from .adapters.evm.adapter import EvmAdapter
@@ -1020,6 +1021,9 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"ok": True, "text": backlog.report(q.get("id"), practice_mode(), VERSION)})
                 except ValueError as exc:
                     return self._json({"ok": False, "error": str(exc)}, 404)
+            if u.path.startswith("/api/pro/"):
+                load_env(reload=True)
+                return self._json(*dlmm_pro.handle("GET", u.path, q, DATA))
             if u.path == "/api/config":
                 load_env(reload=True)
                 cfg = load_chain_config(ch)
@@ -1280,6 +1284,11 @@ class Handler(BaseHTTPRequestHandler):
                 if origin and urllib.parse.urlsplit(origin).netloc != self.headers.get("Host"):
                     return self._json({"ok": False, "error": "forbidden"}, 403)
                 return self._json(payoff_view(ch, body) if u.path == "/api/payoff" else arena_post(ch, u.path, body))
+            if u.path.startswith("/api/pro/"):
+                origin = self.headers.get("Origin")
+                if origin and urllib.parse.urlsplit(origin).netloc != self.headers.get("Host"):
+                    return self._json({"ok": False, "error": "forbidden"}, 403)
+                return self._json(*dlmm_pro.handle("POST", u.path, body, DATA))
             if u.path.startswith("/api/backlog/"):
                 origin = self.headers.get("Origin")
                 if origin and urllib.parse.urlsplit(origin).netloc != self.headers.get("Host"):
@@ -1456,6 +1465,7 @@ def serve(host: str = "0.0.0.0", port: int = 8899) -> None:
     threading.Thread(target=solana_recovery.monitor, args=(DATA, invalidate_solana),
                      daemon=True, name="solana-finality").start()
     threading.Thread(target=_arena_loop, daemon=True, name="paper-arena").start()
+    threading.Thread(target=dlmm_pro.loop, args=(lambda: DATA,), daemon=True, name="dlmm-pro-arena").start()
     threading.Thread(target=_backlog_loop, daemon=True, name="backlog").start()
     threading.Thread(target=_path_loop, daemon=True, name="position-paths").start()
     for cid in chains.ALL_CHAINS:
