@@ -82,7 +82,8 @@ def main(shots: Path | None):
                 page.wait_for_selector("#rbLoss b")
                 ok(page.locator("#rbRetry").count() == (0 if name == "loading" else 1), name + " retry")
                 look("range-" + name)
-            page.evaluate("openRiskRoadmap()")
+            page.evaluate("openZap(state.data.rows[0], 1500); openRiskRoadmap()")
+            page.wait_for_timeout(600)                    # the replaced form's delayed ladder plan must stay quiet
             page.wait_for_selector("#rrOut")
             ok(page.locator("#rrRegime,#rrAtr").count() == 0, "calculator has no invented regime")
             page.evaluate("""() => { window.__done = false; confirmLive("open", { symbol: "ABC", usd: 5000 }).then(() => { window.__done = true; }); }""")
