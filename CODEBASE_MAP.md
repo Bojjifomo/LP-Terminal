@@ -154,6 +154,7 @@
 | `lp_terminal/core/paper_arena.py` | 672 | Shadow paper races (your setup vs five TA ladders), leaderboard, and capped price paths of real positions. No keys, no RPC writes. | `atomic_write`, `read_json`, `load_history`, `thin`, `num`, `pool_facts`, `active_liquidity`, `strategies_for` |
 | `lp_terminal/core/payoff.py` | 277 | Exact V3/DLMM value and IL, diluted fees, per-slice gas and swap costs, payoff simulation. | `is_dlmm`, `liquidity`, `holdings`, `sum_inv`, `value`, `hodl`, `token_usd`, `swap_cost` |
 | `lp_terminal/core/problems.py` | 74 | Today's failure causes in memory, served as `problems` in `/api/activity` for AGY Office. The in-app backlog is `backlog.py`. | `scrub`, `record`, `recent`, `clear` |
+| `lp_terminal/core/range_bench.py` | 107 | Ladder bottoms measured from the pool's own hourly candles, checked out of sample. | `hourly`, `measure`, `stay_pct`, `ladder_loss` |
 | `lp_terminal/core/risk_roadmap.py` | 217 | Top 1% LP Risk Roadmap & Expectancy Guardrails (stdlib only). | `recovery_math`, `suggest_range_width`, `size_position_with_stop`, `journal_expectancy`, `validate_pretrade_checklist` |
 | `lp_terminal/core/settings.py` | 173 | Unified per-chain Settings overlay on top of config.json (data/<chain>/settings.json). | `deep_merge`, `get_path`, `set_path`, `load_overlay`, `apply`, `clean`, `save_overlay`, `form` |
 | `lp_terminal/core/ta_range.py` | 413 | Candle cache (TTL, single flight, 429 backoff), ATR/VWAP/pivots/regime, 1-5 slice ladders, TA to live ladder sign translation. | `offline`, `RateLimited`, `clean_candles`, `fetch_gecko`, `CandleFeed`, `aggregate`, `atr`, `ema` |
@@ -174,10 +175,12 @@
 | `lp_terminal/tests/test_risk_roadmap.py` | 123 | Unit & endpoint tests for lp_terminal.core.risk_roadmap and journal/web integrations. | `TestRiskRoadmap` |
 | `lp_terminal/tests/test_ta_range.py` | 322 | TA formulas, candle cache, and range placement checked against the shipped planners of all four chains. | `bar`, `Indicators`, `Ladders`, `SignConvention`, `Clock`, `Feed` |
 | `lp_terminal/tests/test_payoff.py` | 144 | Liquidity, fee and cost identities. | `Value`, `CostsAndFees`, `Simulator` |
+| `lp_terminal/tests/test_range_bench.py` | 91 | Measured ranges, thin data and the range route. | `Measure`, `Route` |
 | `lp_terminal/tests/test_paper_arena.py` | 368 | Race fairness, persistence, auto-shadow matching, ranking. | `facts`, `Base`, `Race`, `Lifecycle`, `Shadow`, `result`, `Ranking`, `Paths` |
 | `lp_terminal/tests/test_edge_lab.py` | 76 | LOTO, held-out rules, real/paper separation. | `trade`, `run`, `Loto`, `Replay`, `Wall` |
 | `lp_terminal/tests/test_arena_web.py` | 253 | Journal snapshot, trade isolation, non-blocking routes. | `wait_for`, `Base`, `Snapshot`, `Isolation`, `Routes` |
 | `lp_terminal/tests/check_arena_layout.py` | 223 | Browser check of Arena, Edge Lab and payoff simulator at 390x844 and 1280x800. | `seed`, `main` |
+| `lp_terminal/tests/check_range_layout.py` | 106 | Browser check of the open-LP form and live confirmation at 390x844 and 1280x800. | `main` |
 | `lp_terminal/tests/test_backlog.py` | 248 | Backlog keeps the cause, hides secrets, clears daily, never changes a trade. | `Cause`, `Isolation`, `Secrets`, `Daily`, `Http` |
 | `lp_terminal/tests/test_ink.py` | 238 | Ink registry, pool facts, trades, gate, alerts and tape, offline. | `Registry`, `PoolFacts`, `Trades`, `GateAndAlerts`, `Tape` |
 | `lp_terminal/tests/test_ink.mjs` | 84 | Ink ladder maths, hook and route refusals, native proceeds. | – |
@@ -187,10 +190,12 @@
 | `lp_terminal/web/index.html` | 216 | – | – |
 | `lp_terminal/web/paper_arena.js` | 200 | Arena view: leaderboard, race inspector, launch and settings. | `window.PaperArena` |
 | `lp_terminal/web/payoff_sim.js` | 157 | Payoff simulator and Apply TA Range in the pool detail. | `window.PayoffSim` |
+| `lp_terminal/web/range_bench.js` | 53 | Measured ranges inside the open-LP form. | `window.RangeBench` |
 | `lp_terminal/web/edge_lab.js` | 48 | Edge Lab view. | `window.EdgeLab` |
 | `lp_terminal/web/backlog.js` | 193 | Backlog dialog, browser error listener, report copy and download. | `window.Backlog` |
 | `lp_terminal/web/backlog.css` | 32 | Styles for the backlog dialog. | – |
 | `lp_terminal/web/paper_arena.css` | 116 | Styles for the three modules above. | – |
+| `lp_terminal/web/range_bench.css` | 16 | Styles for measured ranges. | – |
 | `lp_terminal/web/multichain.js` | 81 | Multi-chain bridge for LP Terminal (Elysium · RH · Solana DLMM). | – |
 | `lp_terminal/web/style.css` | 454 | – | – |
 | `lp_terminal/web/theme.css` | 532 | – | – |

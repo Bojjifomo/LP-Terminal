@@ -1,0 +1,16 @@
+/* Measured ranges in the open-LP form. Colors come from theme.css. */
+.rb { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); display: grid; gap: 10px; font-size: 13px; }
+.rb p { margin: 0; line-height: 1.45; }
+.rb-loss:empty { display: none; }
+#rbBody { display: grid; gap: 10px; justify-items: stretch; }
+#rbRetry { justify-self: start; }
+.rb b { font-variant-numeric: tabular-nums; }
+.rb-picks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.rb-pick { display: grid; gap: 2px; min-height: 64px; padding: 8px 10px; text-align: left; font: inherit; color: var(--text); background: var(--surface-2); border: 1px solid var(--line-strong); border-radius: 8px; cursor: pointer; }
+.rb-pick:hover { background: var(--surface-3); }
+.rb-pick[aria-pressed=true] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.rb-pick b { font-size: 16px; }
+.rb-pick span, .rb-pick small { color: var(--muted); font-size: 12px; }
+.rb summary { cursor: pointer; color: var(--muted); font-size: 12px; padding: 6px 0; }
+.rb :is(button, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 760px) { #rbRetry { min-height: 44px; } .rb summary { padding: 14px 0; } }
