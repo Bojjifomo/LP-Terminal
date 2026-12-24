@@ -11,7 +11,7 @@ from pathlib import Path
 
 from lp_terminal.core import backlog, paper_arena, ta_range
 
-from . import engine
+from . import engine, wallets
 
 _LOCK = threading.Lock()
 _SLOT: dict = {}
@@ -119,6 +119,9 @@ def handle(method: str, path: str, args: dict, data: Path) -> tuple[dict, int]:
     """(json, status) for one request. Never raises, so a beta API can't disturb the other chains."""
     try:
         force = args.get("force") in ("1", True)
+        if path.startswith("/api/pro/wallet"):
+            got = wallets.handle(method, path, args, data)
+            return (got, 200) if got else ({"ok": False, "error": "not found"}, 404)
         if method == "GET":
             if path == "/api/pro/pools":
                 return {"ok": True, **engine.pools(force)}, 200
@@ -154,7 +157,8 @@ def _failed(path: str, exc: Exception) -> tuple[dict, int]:
 
 
 def loop(data) -> None:
-    """Plays the paper races. `data` is a callable, so tests and the server share one folder setting."""
+    """Plays the paper races and starts the wallet watcher beside them. `data` is a callable, so tests and the server share one folder setting."""
+    threading.Thread(target=wallets.loop, args=(data,), daemon=True, name="dlmm-pro-wallets").start()
     while True:
         a = None
         try:
