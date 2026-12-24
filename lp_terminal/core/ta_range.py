@@ -17,7 +17,7 @@ import time
 import urllib.error
 import urllib.parse
 
-NETWORKS = {"elysium": "elysium", "rh": "robinhood", "solana": "solana", "bnb": "bsc"}
+NETWORKS = {"elysium": "elysium", "rh": "robinhood", "solana": "solana", "bnb": "bsc", "ink": "ink"}
 TIMEFRAMES = {"5m": ("minute", 5, 300), "15m": ("minute", 15, 900), "1h": ("hour", 1, 3600), "4h": ("hour", 4, 14400)}
 TTL = {"5m": 300.0, "15m": 900.0, "1h": 900.0, "4h": 1800.0}
 MIN_BARS_1H = 30
@@ -390,7 +390,7 @@ def envelope(slices: list[dict]) -> tuple[float, float]:
 def ladder_params(chain: str, bottom_pct: float, top_pct: float, slices: int = 3) -> dict:
     """Signed TA percent -> the live ladder form, bid side only.
 
-    Elysium, RH and Solana read `top` as "start this far BELOW spot": a positive number moves the
+    Elysium, RH, Solana and Ink read `top` as "start this far BELOW spot": a positive number moves the
     ladder down. BNB reads `top` as a signed percent FROM spot: below spot is negative there. An
     upside TA value is therefore never passed on: the ladder starts at spot (0) on every chain.
     """

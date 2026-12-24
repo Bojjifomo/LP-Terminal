@@ -1,12 +1,13 @@
-/* Multi-chain bridge for LP Terminal (Elysium · RH · Solana DLMM).
+/* Multi-chain bridge for LP Terminal (Elysium · RH · Solana DLMM · BNB · Ink).
  * Loaded before app.js so every /api/* request carries the active chain without pruning any UI feature. */
 (function () {
-  const VALID = ["elysium", "rh", "solana", "bnb"];
+  const VALID = ["elysium", "rh", "solana", "bnb", "ink"];
   const META = {
     elysium: { name: "Elysium", native: "HYPE", unitBtn: "H HYPE", defaultUnit: "usd", quotes: ["USDC", "HYPE"], tight: true, hasDexFilter: true, dexDesc: "USDC/HYPE v3+v4" },
     rh: { name: "Robinhood", native: "ETH", unitBtn: "Ξ ETH", defaultUnit: "usd", quotes: ["USDG", "ETH"], tight: true, hasDexFilter: true, dexDesc: "USDG/ETH v3+v4" },
     solana: { name: "Solana", native: "SOL", unitBtn: "◎ SOL", defaultUnit: "usd", quotes: ["SOL", "USDC"], tight: false, hasDexFilter: false, dexDesc: "Meteora DLMM" },
     bnb: { name: "BNB Chain", native: "BNB", unitBtn: "◈ BNB", defaultUnit: "usd", quotes: ["USDT"], tight: true, hasDexFilter: true, dexDesc: "PancakeSwap/Uniswap v3+v4 USDT" },
+    ink: { name: "Ink", native: "ETH", unitBtn: "Ξ ETH", defaultUnit: "usd", quotes: ["ETH", "WETH", "USDT0", "USDC", "USDG"], tight: true, hasDexFilter: true, dexDesc: "Uniswap v4/v3 + Aero/Velo Slipstream" },
   };
   let chain = "elysium";
   try {
@@ -80,5 +81,6 @@
     if (e.key === "2") switchChain("rh");
     if (e.key === "3") switchChain("solana");
     if (e.key === "4") switchChain("bnb");
+    if (e.key === "5") switchChain("ink");
   });
 })();

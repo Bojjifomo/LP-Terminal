@@ -23,14 +23,18 @@ jobs:
         run: python -m unittest discover -s lp_terminal/tests -v
       - name: Check JavaScript syntax
         run: |
-          for f in app backlog paper_arena payoff_sim edge_lab; do node --check "lp_terminal/web/$f.js"; done
+          for f in app multichain backlog paper_arena payoff_sim edge_lab; do node --check "lp_terminal/web/$f.js"; done
           node --check lp_terminal/executors/solana/cli.mjs
-          for f in lp_terminal/executors/evm/*.mjs; do node --check "$f"; done
+          for f in lp_terminal/executors/evm/*.mjs ink_terminal/executor/*.mjs; do node --check "$f"; done
       - name: Check Solana reentry and recovery offline
         run: |
           node dlmm_terminal/executor/test_recovery.mjs
           node dlmm_terminal/executor/test_execution_adversarial.mjs
           node lp_terminal/tests/test_desk.mjs
+      - name: Check Ink executor maths offline
+        run: |
+          npm install --prefix lp_terminal/executors/evm --ignore-scripts --no-audit --no-fund --no-package-lock
+          node lp_terminal/tests/test_ink.mjs
       - name: Install headless layout test dependencies
         run: python -m pip install playwright==1.56.0
       - name: Check the offline terminal at phone and desktop sizes
@@ -40,3 +44,4 @@ jobs:
           python lp_terminal/tests/check_layout.py
           python lp_terminal/tests/check_arena_layout.py
           python lp_terminal/tests/check_backlog_layout.py
+          python lp_terminal/tests/check_ink_layout.py

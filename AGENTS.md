@@ -17,7 +17,7 @@
    - Keep subagent prompts targeted with exact file paths from `CODEBASE_MAP.md`.
 3. **Verify Before Shipping**
    - Run `LP_OFFLINE=1 LP_PRACTICE_MODE=true python3 -m unittest discover -s lp_terminal/tests -v` and `node --check lp_terminal/web/app.js` before committing.
-   - Never assume 1 chain's schema matches another — validate contracts across **all 4 chains** (`elysium`, `rh`, `solana`, `bnb`).
+   - Never assume 1 chain's schema matches another — validate contracts across **all 5 chains** (`elysium`, `rh`, `solana`, `bnb`, `ink`).
    - Bump `app.js?v=` in `lp_terminal/web/index.html` whenever `app.js` changes.
 
 ---
@@ -37,7 +37,7 @@
 ### Active Production Repos (10)
 | # | Repo | Role | Mac mini Port |
 | :-: | :--- | :--- | :--- |
-| 1 | `Bojjifomo/LP-Terminal` | **Unified 4-Chain LP Execution** (Elysium, RH, Solana DLMM, BNB) | `8899` |
+| 1 | `Bojjifomo/LP-Terminal` | **Unified 5-Chain LP Execution** (Elysium, RH, Solana DLMM, BNB, Ink) | `8899` |
 | 2 | `Bojjifomo/crypto-signal-btc-hype` | **Morning & LP Desk** (DCA BTC/HYPE v2, IHSG Watch, LP Pulse, Bond Regime, Venue Safety) | `8800` |
 | 3 | `Bojjifomo/rh-wallet-finder` | **Robinhood Chain LP Wallet Indexer & Strategy DNA** (`wallets.db`) | Streamlit (`8501`) |
 | 4 | `Bojjifomo/elysium-wallet-finder` | **Elysium LP Wallet Indexer & Strategy DNA** (`wallets.db`) | Streamlit (`8502`) |

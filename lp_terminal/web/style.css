@@ -499,7 +499,7 @@ dialog input:not([type=checkbox]) {width:100%; padding:10px; margin-top:5px}
 }
 @media(max-width:760px){
   body .top {display:flex; flex-wrap:wrap; overflow:visible; gap:5px; position:static; padding:6px 10px}
-  #chainSwitch {flex:1 0 100%; display:grid; grid-template-columns:repeat(4,1fr)}
+  #chainSwitch {flex:1 0 100%; display:grid; grid-template-columns:repeat(5,1fr)}
   #chainSwitch button {padding:0 4px}
   #practiceChip, #stAge, .top .spacer {display:none!important}
   #ops {position:sticky; top:0; z-index:6; display:grid; grid-template-columns:1fr 1fr; padding:6px 10px; gap:6px}
@@ -509,6 +509,7 @@ dialog input:not([type=checkbox]) {width:100%; padding:10px; margin-top:5px}
   #rangeFilter {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:5px}
   #rangeFilter button {padding:4px; white-space:normal; font-size:12px}
   #matched {margin:0; text-align:center}
+  .pcard .psym {flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
   .rangeViz {margin:14px 0 8px; font-size:12px}
   .breakdown {margin:6px 0 10px; font-size:12px}
   .lcard .lc1>*, .lcard .lc2>*, .lcard .lbtns>*, .bar>*, .filters>* {min-width:0; max-width:100%; overflow-wrap:anywhere}

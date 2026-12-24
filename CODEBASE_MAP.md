@@ -1,7 +1,7 @@
 # CODEBASE_MAP — `Bojjifomo/LP-Terminal`
 
 > Generated via `/office-map` on 2026-12-15 01:46 UTC · **176 files** (65,957 lines).  
-> Unified 4-Chain LP Execution Terminal (Elysium · Robinhood Chain · Solana DLMM · BNB Chain, port 8899).  
+> Unified 5-Chain LP Execution Terminal (Elysium · Robinhood Chain · Solana DLMM · BNB Chain · Ink, port 8899).  
 > **Minimal-Context Rule**: Read this map first and open ONLY the 1–5 target files needed.
 
 ## `(root)`
@@ -179,6 +179,9 @@
 | `lp_terminal/tests/test_arena_web.py` | 253 | Journal snapshot, trade isolation, non-blocking routes. | `wait_for`, `Base`, `Snapshot`, `Isolation`, `Routes` |
 | `lp_terminal/tests/check_arena_layout.py` | 223 | Browser check of Arena, Edge Lab and payoff simulator at 390x844 and 1280x800. | `seed`, `main` |
 | `lp_terminal/tests/test_backlog.py` | 248 | Backlog keeps the cause, hides secrets, clears daily, never changes a trade. | `Cause`, `Isolation`, `Secrets`, `Daily`, `Http` |
+| `lp_terminal/tests/test_ink.py` | 238 | Ink registry, pool facts, trades, gate, alerts and tape, offline. | `Registry`, `PoolFacts`, `Trades`, `GateAndAlerts`, `Tape` |
+| `lp_terminal/tests/test_ink.mjs` | 84 | Ink ladder maths, hook and route refusals, native proceeds. | – |
+| `lp_terminal/tests/check_ink_layout.py` | 116 | Browser check of the Ink chain at 390x844 and 1280x800. | `pool`, `seed`, `main` |
 | `lp_terminal/tests/check_backlog_layout.py` | 141 | Browser check of the backlog dialog at 390x844 and 1280x800. | `seed`, `main` |
 | `lp_terminal/web/app.js` | 2688 | Elysium Terminal web: Uniswap v4 + v3 on Elysium. Entry check, PING, watchlist, ladder zap, portfolio. | `showFatal`, `nice`, `spark`, `getJson`, `safeRow`, `loadPools`, `runSearch`, `loadWatch` |
 | `lp_terminal/web/index.html` | 216 | – | – |
@@ -226,6 +229,20 @@
 | `rh_terminal/web/app.js` | 848 | RH Terminal web: Robinhood Chain Uniswap V4 pools + entry check + PING + watchlist + ladder zap, | `showFatal`, `nice`, `spark`, `getJson`, `loadPools`, `runSearch`, `loadWatch`, `toggleWatch` |
 | `rh_terminal/web/index.html` | 145 | – | – |
 | `rh_terminal/web/style.css` | 285 | – | – |
+
+## `ink_terminal`
+
+| File | Lines | Purpose | Primary Exports / Symbols |
+| :--- | ---: | :--- | :--- |
+| `ink_terminal/chain.py` | 190 | Batched RPC reads, v4 pool keys, real LP fee, hook check | `calls`, `enrich`, `swap_fees` |
+| `ink_terminal/engine.py` | 453 | Pool scan, search, portfolio history, trades. `lp_terminal/web.py` calls this for chain `ink` | `pools`, `search`, `portfolio`, `plan`, `execute`, `InkAdapter` |
+| `ink_terminal/preflight.py` | 69 | Pre-sign gate with Ink's own probe, sharing the circuit breaker of `core/preflight.py` | `gate`, `probe` |
+| `ink_terminal/alerts.py` | 35 | Telegram alert for uncertain Ink trades (`core/notify.py` only accepts the first four chains) | `critical` |
+| `ink_terminal/executor/ink.mjs` | 450 | Signs: open, tight-open, close, claim, closeswap, reenter, flip, swap, cleanup. Reads: plan, portfolio, balances. `--dry-run` never signs | `run` |
+| `ink_terminal/executor/lib.mjs` | 254 | Pinned addresses, ABIs, ladder and tick maths, route check | `buildLadder`, `mirrorRanges`, `poolMeta`, `checkRoute` |
+| `ink_terminal/executor/preflight.mjs` | 11 | Read-only price probe before the first signature | – |
+
+Ink's `top` is a distance BELOW spot, like Elysium and RH. `chains.CHAIN_ORDER` stays the original four; loop over `chains.ALL_CHAINS` for every chain.
 
 ### Execution safety (offline tests use LP_OFFLINE=1 and LP_PRACTICE_MODE=true)
 - `lp_terminal/core/execution.py` — chain interlock, private operation state, subprocess validation.

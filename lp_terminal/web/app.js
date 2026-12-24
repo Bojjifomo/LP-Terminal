@@ -105,7 +105,7 @@ const age = h => {
 };
 const short = a => a ? a.slice(0, 6) + "…" + a.slice(-4) : "";
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const EXPLORER = ({ elysium: "https://elysium.kinetiq.xyz/explorer", rh: "https://explorer.robinhoodchain.com", solana: "https://solscan.io", bnb: "https://bscscan.com" })[window.__lpChain] || "https://elysium.kinetiq.xyz/explorer";
+const EXPLORER = ({ elysium: "https://elysium.kinetiq.xyz/explorer", rh: "https://explorer.robinhoodchain.com", solana: "https://solscan.io", bnb: "https://bscscan.com", ink: "https://explorer.inkonchain.com" })[window.__lpChain] || "https://elysium.kinetiq.xyz/explorer";
 const txLink = h => h ? `<a href="${EXPLORER}/tx/${h}" target="_blank" rel="noopener">${h.slice(0, 10)}… ↗</a>` : "";
 const qchip = r => {
   const d = typeof r.dex === "string" ? r.dex : (r.dex && typeof r.dex === "object" ? String(r.dex.name || r.dex.id || "") : String(r.dex || ""));
@@ -416,7 +416,7 @@ function renderDetail(r, keepChart) {
       <span class="muted">fee ${r.lpFeePct}%${r.dynamicFee ? " (dinamis)" : ""} · spacing ${r.tickSpacing}</span>
       <span class="addr" title="copy CA token" data-copy="${r.token}">CA ${short(r.token)} ⧉</span>
       <span class="spacer"></span>
-      <a href="https://dexscreener.com/${({elysium:'elysium',rh:'robinhood',solana:'solana',bnb:'bsc'}[window.__lpChain]||'elysium')}/${r.pool}" target="_blank" rel="noopener">dex ↗</a>
+      <a href="https://dexscreener.com/${({elysium:'elysium',rh:'robinhood',solana:'solana',bnb:'bsc',ink:'ink'}[window.__lpChain]||'elysium')}/${r.pool}" target="_blank" rel="noopener">dex ↗</a>
       <a href="${EXPLORER}/token/${r.token}" target="_blank" rel="noopener">explorer ↗</a></div>
     <div class="stats">
       <div><label class="muted">harga</label><b>${mcapFmt(r.priceUsd)}</b><span class="${cls(r.chg["1h"])}">${fmtPct(r.chg["1h"], 1, true)} 1j</span></div>
@@ -432,7 +432,7 @@ function renderDetail(r, keepChart) {
       <button data-zap="${size / 2}">⚡ ${detZap(size / 2)} · ${ladderLabel()}</button>
       <button data-zap="${size}">⚡ ${detZap(size)} · ${ladderLabel()}</button>
       <button class="edit" data-zap="ask">✏️ custom</button>
-      ${(r.hooks && r.hooks !== "0x0000000000000000000000000000000000000000") || r.dynamicFee ? "" : `<button class="edit" data-tightopen="${r.pool}" title="Range sempit dua sisi di sekitar harga sekarang: sebagian quote ditukar ke token saat buka">🎯 tight</button>`}
+      ${((r.hooks && r.hooks !== "0x0000000000000000000000000000000000000000") || r.dynamicFee) && (chainId() !== "ink" || r.lpBlocked) ? "" : `<button class="edit" data-tightopen="${r.pool}" title="Range sempit dua sisi di sekitar harga sekarang: sebagian quote ditukar ke token saat buka">🎯 tight</button>`}
     </div>
     <div class="note">Zap = ladder ${esc(r.quoteSymbol)}-only (slice sama lebar, isi 1:2:…:n, paling dalam paling gede). v4 lewat PositionManager, v3 lewat NFT multicall. Key cuma di executor.
       Disimulasikan dulu sebelum dikirim. Ubah bentuk default di ⚙. Gate & flag ini nilai awal, bukan hasil backtest: atur sesuai pengalaman lu.</div>
@@ -569,9 +569,10 @@ async function quoteFunds(r) {
   try { b = await getJson("/api/balances", null, 15000); } catch (e) { return null; }
   if (!b || !b.ok) return null;
   const gas = b.gasReserveHype || 0.01;
-  const isStable = ["USDC", "USDT", "USDG"].includes(r.quoteSymbol);
+  const isStable = ["USDC", "USDT", "USDG", "USDT0"].includes(r.quoteSymbol);
   let have;
-  if (isStable) have = b.usdc;
+  if (b.byQuote) have = b.byQuote[r.quoteSymbol] ?? null;       // Ink: every stable is its own balance
+  else if (isStable) have = b.usdc;
   else if (r.quoteSymbol === "WHYPE" || r.quoteSymbol === "WBNB") have = (b.whype || 0) + Math.max(0, (b.hype || 0) - gas);   // v3 WHYPE/WBNB pools take native gas token too
   else have = Math.max(0, (b.hype || 0) - gas);
   const px = isStable ? 1 : (r.quoteUsd || ethUsd());
@@ -580,7 +581,7 @@ async function quoteFunds(r) {
 const fundsLine = (f, sz) => {
   if (!f) return "";
   const need = f.px ? sz / f.px : null, ok = need == null || f.have + 1e-9 >= need;
-  return `<div class="${ok ? "muted" : "neg"}">${ok ? "✓" : "⛔"} saldo ${f.sym} ${f.have.toPrecision(5)}${f.usd != null ? ` (${fmtUsd(f.usd)})` : ""}${need != null ? ` · ladder ini butuh ${need.toPrecision(5)} ${f.sym}` : ""}${ok ? "" : ` · kurang: isi ${f.sym} dulu${f.sym === "USDC" ? "" : " atau pilih pool USDC"}`}</div>`;
+  return `<div class="${ok ? "muted" : "neg"}">${ok ? "✓" : "⛔"} saldo ${f.sym} ${f.have.toPrecision(5)}${f.usd != null ? ` (${fmtUsd(f.usd)})` : ""}${need != null ? ` · ladder ini butuh ${need.toPrecision(5)} ${f.sym}` : ""}${ok ? "" : ` · kurang: isi ${f.sym} dulu${f.sym === "USDC" || chainId() === "ink" ? "" : " atau pilih pool USDC"}`}</div>`;
 };
 async function quickZap(r, size) {
   if (!trade.ready()) { alert(trade.why()); return; }
@@ -639,7 +640,7 @@ function openZap(r, size) {
     </div>
     <div class="acts">
       <button class="btn go" id="zOpen" ${trade.ready() ? "" : "disabled"} title="${esc(trade.why())}">${trade.ready() ? (practice() ? "🧪 Simulasi ladder" : "⚡ Buka ladder") : "🔒 " + esc(trade.why())}</button>
-      <a class="btn" href="https://dexscreener.com/${({elysium:'elysium',rh:'robinhood',solana:'solana',bnb:'bsc'}[window.__lpChain]||'elysium')}/${r.pool}" target="_blank" rel="noopener">DexScreener ↗</a>
+      <a class="btn" href="https://dexscreener.com/${({elysium:'elysium',rh:'robinhood',solana:'solana',bnb:'bsc',ink:'ink'}[window.__lpChain]||'elysium')}/${r.pool}" target="_blank" rel="noopener">DexScreener ↗</a>
       <button class="btn" id="zSkip">Log: skip</button>
       <span class="spacer"></span><button class="btn" id="zClose">Tutup</button>
     </div><div class="res" id="zMsg">${exec ? `⚠ Executor: ${esc(exec)}` : ""}</div>`;
@@ -666,7 +667,7 @@ function openZap(r, size) {
     const sz = isSolZap ? rawSz * solPx : rawSz;
     const bottom = parseFloat($("#zBottom").value) || 60;
     const top = parseFloat($("#zTop").value) || 0, slices = parseInt($("#zSlices").value, 10) || 5;
-    $("#zAlt").textContent = isSolZap ? `≈ ${fmtUsd(sz)}` : (["USDC", "USDT", "USDG"].includes(r.quoteSymbol) ? r.quoteSymbol : (ethUsd() ? `≈ ${fmtEth(sz / ethUsd())}` : (r.quoteSymbol || "")));
+    $("#zAlt").textContent = isSolZap ? `≈ ${fmtUsd(sz)}` : (["USDC", "USDT", "USDG", "USDT0"].includes(r.quoteSymbol) ? r.quoteSymbol : (ethUsd() ? `≈ ${fmtEth(sz / ethUsd())}` : (r.quoteSymbol || "")));
     if ($("#zCtReq")) {
       const req = sz >= 1000;
       $("#zCtReq").className = req ? "warn" : "muted";
@@ -856,6 +857,8 @@ async function cleanupWallet(btn) {
   if (!guard()) return;
   const confirmMsg = chainId() === "solana"
     ? "CLEANUP wallet Solana\nJual sisa token dari posisi lu (≥ 0.005 SOL) ke SOL lewat Jupiter/DLMM + tutup empty token account (balikin rent SOL).\nSOL/wSOL/USDC/USDT nggak dijual. Lanjut?"
+    : chainId() === "ink"
+    ? "CLEANUP wallet Ink\nJual sisa token dari posisi lu (yang nilainya ≥ $1) ke USDT0 lewat KyberSwap, batal per token kalau > max loss di bawah harga pasar.\nUSDT0/USDC/USDG/ETH/WETH nggak dijual. Lanjut?"
     : "CLEANUP wallet\nJual sisa token dari posisi lu (yang nilainya ≥ $1) ke USDC/HYPE lewat pool terdalamnya, batal per token kalau > max loss di bawah harga pool.\nUSDC/HYPE/WHYPE nggak dijual. Lanjut?";
   if (!practice() && !confirm(confirmMsg)) return;
   btn.disabled = true;
@@ -1566,7 +1569,7 @@ async function confirmLive(action,body,summary="") {
   const bnb=chainId()==="bnb";
   const quoteOnly=bnb && ["swap","cleanup"].includes(action);
   const loss=Number(body.maxloss??cfg.maxLossPct);
-  const slip=chainId()==="solana" ? Math.min(3,loss>0?loss:3) : Number(body.slippage??(bnb?cfg.slippagePct:1)??1);
+  const slip=chainId()==="solana" ? Math.min(3,loss>0?loss:3) : Number(body.slippage??(bnb||chainId()==="ink"?cfg.slippagePct:1)??1);
   const sells=["swap","closeswap","reenter","cleanup"].includes(action);
   const max=sells && !quoteOnly && loss>0 ? loss : null;
   const labels=[["Modal",Number.isFinite(capital)?fmtUsd(capital):body.pct?body.pct+"% saldo":"Belum tersedia"],
@@ -1622,8 +1625,8 @@ function loadAllOverview() {
   _ovLoadedAt = Date.now();
   getJson("/api/overview", null, 20000).then(ov => {
     if (!ov || !ov.byChain || !$("#allOverview")) return;
-    const pills = ["elysium", "rh", "solana", "bnb"].map(cid => {
-      const c = ov.byChain[cid] || {};
+    const pills = ["elysium", "rh", "solana", "bnb", "ink"].map(cid => {
+      const c = ov.byChain[cid] || (ov.moreChains || {})[cid] || {};
       const act = window.__lpChain === cid ? "active" : "";
       return `<button class="ov-pill ${act}" onclick="window.__lpSwitchChain && window.__lpSwitchChain('${cid}')" title="Pindah ke ${esc(c.name || cid)}">${esc(c.icon || "")} <b>${esc(c.short || cid.toUpperCase())}</b> ${c.count || 0} pos · ${fmtUsd(c.netUsd || 0)}</button>`;
     }).join(" ");
@@ -1631,7 +1634,7 @@ function loadAllOverview() {
     const capInfo = ov.totalWalletUsd != null
       ? `<span>idle <b>${fmtUsd(ov.totalWalletUsd)}</b> <span class="muted">(${ov.deployedPct ?? 0}% deployed)</span></span>`
       : "";
-    el.innerHTML = `<span class="muted">🌐 <b>ALL 4 CHAINS</b></span>
+    el.innerHTML = `<span class="muted">🌐 <b>ALL 5 CHAINS</b></span>
       <span>posisi <b>${fmtUsd(ov.totalNetUsd)}</b> (${ov.totalPosCount || 0})</span>
       <span>fees <b class="pos">${fmtUsd(ov.totalFeesUsd)}</b></span>
       <span>PnL <b class="${cls(ov.totalPnlUsd)}">${ov.totalPnlUsd > 0 ? "+" : ""}${fmtUsd(ov.totalPnlUsd)}</b></span>
@@ -1756,7 +1759,7 @@ function renderPortfolio() {
       <div class="lc2"><span><small>nilai</small>${mU(p.valueUsd)}</span><span><small>fee</small>${mU(p.feesUsd)}</span><span><small>deposit</small>${dep}</span><span><small>mcap</small>${mcapFmt(p.mcapUsd)}</span></div>
       ${rangeStrip(p)}${breakdown(p)}${depthBox(p)}<div class="lc3">${status}</div><div class="lbtns">${btns}</div>${res}<details class="mob-auto"><summary>${mobAutoLbl}</summary>${autoCell(p)}</details></div>`);
     return `<tr class="${busy ? "busy" : ""}"><td><span class="sym">${head}</span><span class="sub">${sub}</span>${apyLine}</td><td class="r">${pnl}${breakdown(p)}</td><td>${rangeStrip(p)}</td><td>${status}</td>
-      <td>${btns}${res}${autoCell(p)}<a href="https://dexscreener.com/${({elysium:'elysium',rh:'robinhood',solana:'solana',bnb:'bsc'}[window.__lpChain]||'elysium')}/${p.pool}" target="_blank" rel="noopener">dex ↗</a></td></tr>
+      <td>${btns}${res}${autoCell(p)}<a href="https://dexscreener.com/${({elysium:'elysium',rh:'robinhood',solana:'solana',bnb:'bsc',ink:'ink'}[window.__lpChain]||'elysium')}/${p.pool}" target="_blank" rel="noopener">dex ↗</a></td></tr>
       ${state.depthOpen[p.id] ? `<tr class="depthrow"><td colspan="5">${depthBox(p)}</td></tr>` : ""}`;
   }).join("");
   $("#pfCards").innerHTML = cards.join("");

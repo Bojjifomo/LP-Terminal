@@ -25,6 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import __version__, engines
+from ink_terminal import alerts as ink_alerts, engine as ink, preflight as ink_preflight
 from .core import execution, cockpit, preflight, problems, solana_recovery
 from .adapters.evm.adapter import EvmAdapter
 from .adapters.solana.adapter import SolanaAdapter
@@ -63,9 +64,9 @@ def init_runtime() -> None:
     DATA.mkdir(parents=True, exist_ok=True)
     feed.init(DATA)
     backlog.bind(DATA)
-    for cid in chains.CHAIN_ORDER:
+    for cid in chains.ALL_CHAINS:
         if cid not in ADAPTERS:
-            ADAPTERS[cid] = SolanaAdapter(cid, DATA) if cid == "solana" else EvmAdapter(cid, DATA)
+            ADAPTERS[cid] = {"solana": SolanaAdapter, "ink": ink.InkAdapter}.get(cid, EvmAdapter)(cid, DATA)
         if cid not in STORES:
             STORES[cid] = auto.Store(DATA / cid)
 
@@ -157,6 +158,10 @@ def _fetch_pools_live(cid: str, cfg: dict, force: bool = True) -> dict:
             out = engines.bnb_pools(cfg, force=force)
             if out is not None:
                 return out
+        elif cid == "ink":
+            out = ink.pools(cfg, force=force)
+            if out is not None:
+                return out
         data = ADAPTERS[cid].pools(cfg, force=force)
         rows = data.get("rows") or []
         return {
@@ -242,6 +247,8 @@ def _fetch_portfolio_live(cid: str, w: str, cfg: dict, force: bool = True) -> di
             pf = engines.solana_portfolio(w, cfg, balances_fn=ad.balances)
         elif cid == "bnb" and w:
             pf = engines.bnb_portfolio(w, cfg)
+        elif cid == "ink" and w:
+            pf = ink.portfolio(w)
         if pf is None:
             pf = ad.portfolio(w, cfg, force=force)
         preflight.observe(cid, pf)
@@ -342,7 +349,7 @@ def get_portfolio(chain_id: str, wallet_override: str = "", force: bool = False)
 def get_overview(force: bool = False) -> dict:
     """Multi-chain ALL overview: aggregates live positions, fees, PnL, and wallet balances across all 3 chains."""
     init_runtime()
-    by_chain = {}
+    by_chain, more = {}, {}
     tot_net = tot_fees = tot_pnl = tot_dep = tot_wallet = 0.0
     tot_pos = 0
 
@@ -372,9 +379,10 @@ def get_overview(force: bool = False) -> dict:
             return cid, {"name": chains.CHAINS[cid]["name"], "short": chains.CHAINS[cid]["short"],
                          "count": 0, "netUsd": 0, "feesUsd": 0, "pnlUsd": 0, "depositUsd": 0, "walletUsd": 0, "error": str(exc)[:120]}
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=len(chains.CHAIN_ORDER)) as ex:
-        for cid, info in ex.map(_one, chains.CHAIN_ORDER):
-            by_chain[cid] = info
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(chains.ALL_CHAINS)) as ex:
+        for cid, info in ex.map(_one, chains.ALL_CHAINS):
+            # `byChain` is the original four. Chains added later sit in `moreChains`; the totals count all.
+            (by_chain if cid in chains.CHAIN_ORDER else more)[cid] = info
             tot_net += float(info.get("netUsd") or 0)
             tot_fees += float(info.get("feesUsd") or 0)
             tot_pnl += float(info.get("pnlUsd") or 0)
@@ -394,6 +402,7 @@ def get_overview(force: bool = False) -> dict:
         "totalPnlPct": round(tot_pnl / tot_dep * 100, 2) if tot_dep else None,
         "totalPosCount": tot_pos,
         "byChain": by_chain,
+        "moreChains": more,
     }
 
 
@@ -521,8 +530,8 @@ def _arena_after_trade(cid: str, action: str, params: dict, result: dict, ids: l
                 facts = liq = setup = None
                 if needs_row:
                     hint = None
-                    if _cached_pool_row(cid, pool)[0] is None and cid in ("solana", "bnb"):
-                        search = engines.solana_search if cid == "solana" else engines.bnb_search
+                    if _cached_pool_row(cid, pool)[0] is None and cid in ("solana", "bnb", "ink"):
+                        search = {"solana": engines.solana_search, "bnb": engines.bnb_search, "ink": ink.search}[cid]
                         hint = next((r for r in search(pool, [], load_chain_config(cid)) if str(r.get("pool")).lower() == pool.lower()), None)
                     facts = _paper_facts(cid, pool, hint)
                     liq = paper_arena.active_liquidity(cid, _cached_pool_row(cid, pool)[0] or {}, engines)
@@ -666,6 +675,10 @@ def set_auto_pause(value):
         return result
 
 
+def _alert(chain_id: str, position, result: dict) -> bool:
+    return ink_alerts.critical(position, result) if chain_id == "ink" else notify.critical(chain_id, position, result)
+
+
 def run_trade_action(chain_id: str, action: str, params: dict, *, decision=None) -> dict:
     init_runtime()
     if chain_id not in chains.CHAINS:
@@ -701,7 +714,7 @@ def _run_trade_action(chain_id: str, action: str, params: dict, decision) -> dic
                 except Exception:
                     return preflight.rejected("missing_pool")
             with preflight.watch_build(chain_id):
-                refusal = preflight.gate(chain_id, pool, decision)
+                refusal = (ink_preflight if chain_id == "ink" else preflight).gate(chain_id, pool, decision)
                 if refusal:
                     return refusal
                 if params.get("_auto") and cockpit.paused(DATA):
@@ -739,7 +752,7 @@ def _run_trade_action(chain_id: str, action: str, params: dict, decision) -> dic
             for key in list(_PF_CACHE):
                 if key.startswith(chain_id + ":"):
                     del _PF_CACHE[key]
-        notify.critical(chain_id, result.get("id") or params.get("id"), result)
+        _alert(chain_id, result.get("id") or params.get("id"), result)
     _arena_after_trade(chain_id, action, params, result, arena_ids)
     return result
 
@@ -776,6 +789,8 @@ def _dispatch(chain_id, action, params):
             res = engines.execute_solana(action, params, wallet, cfg, on_step=_on_step)
         elif cid == "bnb":
             res = engines.execute_bnb(action, params, wallet, cfg, on_step=_on_step)
+        elif cid == "ink":
+            res = ink.execute(action, params, wallet, cfg, on_step=_on_step)
         else:
             res = ad.execute(action, params, wallet, cfg, prac, on_step=_on_step)
         if not prac and res.get("ok") and not res.get("dryRun") and not res.get("noop"):
@@ -847,7 +862,7 @@ def start_trade_job(chain_id: str, action: str, params: dict) -> dict:
         except Exception as exc:
             backlog.error(f"trade {action}", chain_id, exc)
             res = execution.unknown(action)
-            notify.critical(chain_id, clean_params.get("id"), res)
+            _alert(chain_id, clean_params.get("id"), res)
         with _TRADE_JOBS_LOCK:
             job["result"] = res if isinstance(res, dict) else {"ok": False, "error": "invalid result"}
             job["status"] = "done"
@@ -893,6 +908,9 @@ def _resolve_auto_wallet(chain_id: str) -> tuple[str, bool]:
             elif chain_id == "bnb":
                 tw = engines._run_bnb_node(["--action", "wallet"], timeout=20)
                 w = str(tw.get("address") or "").strip() if tw.get("ok") else ""
+            elif chain_id == "ink":
+                tw = ink.run_ink(["--action", "wallet"], timeout=20)
+                w = str(tw.get("address") or "").strip() if tw.get("ok") else ""
         except Exception:
             pass
     return w, has_key
@@ -904,9 +922,9 @@ def _chain_auto_loop(chain_id: str) -> None:
     try:
         for item in cockpit.status(DATA, {chain_id: store}, practice_mode())["items"]:
             if item.get("requiresAttention"):
-                notify.critical(chain_id, item.get("id"), item)
+                _alert(chain_id, item.get("id"), item)
     except Exception:
-        notify.critical(chain_id, None, execution.unknown("recovery"))
+        _alert(chain_id, None, execution.unknown("recovery"))
     while True:
         cfg = load_chain_config(chain_id)
         wait_s = max(30, int(float(cfg["web"].get("autoExitCheckMin", 1)) * 60))
@@ -1017,7 +1035,7 @@ class Handler(BaseHTTPRequestHandler):
                     if eng and eng.STATE.get("book"):
                         idx_status = eng.STATE["book"].index_status()
                 return self._json({
-                    "chain": ch, "order": list(chains.CHAIN_ORDER),
+                    "chain": ch, "order": list(chains.CHAIN_ORDER), "chains": list(chains.ALL_CHAINS),
                     "cfg": cfg, "version": VERSION, "executor": None,
                     "index": idx_status,
                     "maxPositionUsd": filters.max_position_usd(cfg), "rpc": {},
@@ -1078,6 +1096,13 @@ class Handler(BaseHTTPRequestHandler):
                         cached = (disk or {}).get("rows") or []
                         _refresh_pools_bg("bnb")
                     return self._json({"rows": engines.bnb_search(term, cached, load_chain_config("bnb"))})
+                elif ch == "ink":
+                    with _CACHE_LOCK:
+                        cached = (_POOL_CACHE.get("ink") or {}).get("rows") or []
+                    if not cached:
+                        cached = (_jload(DATA / "ink" / "pools_cache.json", None) or {}).get("rows") or []
+                        _refresh_pools_bg("ink")
+                    return self._json({"rows": ink.search(term, cached, load_chain_config("ink"))})
                 rows = get_pools(ch, False).get("rows") or []
                 t_low = term.lower()
                 hit = [r for r in rows if not t_low or t_low in f"{r.get('symbol')} {r.get('token')} {r.get('pool')}".lower()]
@@ -1096,7 +1121,7 @@ class Handler(BaseHTTPRequestHandler):
                         return self._json(eng._tight_view(q.get("width"), q.get("target")))
                 ad = ADAPTERS[ch]
                 if not isinstance(ad, EvmAdapter):
-                    return self._json({"ok": False, "error": "Tight range hanya untuk EVM (Elysium / RH / BNB)"}, 400)
+                    return self._json({"ok": False, "error": "Tight range hanya untuk EVM (Elysium / RH / BNB / Ink)"}, 400)
                 cfg = load_chain_config(ch)
                 ad._pools_cache = {"t": time.time(), "data": get_pools(ch, False)}
                 tv = ad.tight_view(cfg, float(q.get("width") or 2), float(q.get("target") or 5))
@@ -1433,13 +1458,13 @@ def serve(host: str = "0.0.0.0", port: int = 8899) -> None:
     threading.Thread(target=_arena_loop, daemon=True, name="paper-arena").start()
     threading.Thread(target=_backlog_loop, daemon=True, name="backlog").start()
     threading.Thread(target=_path_loop, daemon=True, name="position-paths").start()
-    for cid in chains.CHAIN_ORDER:
+    for cid in chains.ALL_CHAINS:
         threading.Thread(target=_chain_auto_loop, args=(cid,), daemon=True, name=f"auto-{cid}").start()
         threading.Thread(target=_chain_pool_loop, args=(cid,), daemon=True, name=f"warm-{cid}").start()
     srv = ThreadingHTTPServer((host, port), Handler)
     mode = "PRACTICE (simulasi)" if practice_mode() else "LIVE"
     print(f"LP Terminal ({VERSION}) · {mode} · http://localhost:{port}", flush=True)
-    print("Chains: Elysium (99901) · Robinhood Chain (4663) · Solana DLMM", flush=True)
+    print("Chains: Elysium (99901) · Robinhood Chain (4663) · Solana DLMM · BNB (56) · Ink (57073)", flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

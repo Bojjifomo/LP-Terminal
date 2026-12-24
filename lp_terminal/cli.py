@@ -67,7 +67,7 @@ def main(argv: list[str] | None = None) -> int:
     w.add_argument("--port", type=int, default=int(os.environ.get("LP_WEB_PORT") or 8899))
 
     p = sub.add_parser("pools", help="Print top pools for a chain")
-    p.add_argument("--chain", default="elysium", choices=list(chains.CHAIN_ORDER))
+    p.add_argument("--chain", default="elysium", choices=list(chains.ALL_CHAINS))
     p.add_argument("--limit", type=int, default=10)
 
     args = ap.parse_args(argv)
@@ -75,7 +75,11 @@ def main(argv: list[str] | None = None) -> int:
         from .adapters.evm.adapter import EvmAdapter
         from .adapters.solana.adapter import SolanaAdapter
         ad = SolanaAdapter(args.chain, DATA) if args.chain == "solana" else EvmAdapter(args.chain, DATA)
-        data = ad.pools(load_chain_config(args.chain), force=True)
+        cfg, data = load_chain_config(args.chain), None
+        if args.chain == "ink":
+            from ink_terminal import engine as ink
+            data = ink.pools(cfg, force=True)
+        data = data or ad.pools(cfg, force=True)
         for r in (data.get("rows") or [])[: args.limit]:
             f1 = (r.get("feePctDay") or {}).get("1h")
             print(f"{r['symbol']:12s} {r['quoteSymbol']:5s} TVL=${(r.get('tvlUsd') or 0):>10,.0f}  fee1h={(f1 or 0):>6.1f}%/d  {r['verdict']['level']}")

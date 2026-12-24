@@ -465,7 +465,7 @@ def _compute_local_score(
 
 def record_local_events(data_dir: Path, chain_id: str, pool: str, symbol: str, rows: list[dict]) -> int:
     """Persist discovered Solana/BNB LP tape rows into local wallet_finder.db and recompute wallet scores."""
-    if chain_id not in ("solana", "bnb") or not rows:
+    if chain_id not in ("solana", "bnb", "ink") or not rows:
         return 0
     path = _local_wf_path(data_dir, chain_id)
     now = int(time.time())
@@ -594,7 +594,7 @@ def _lookup_local_smart_wallets(data_dir: Path, chain_id: str, addrs: list[str])
 
 def label_local_wallet(data_dir: Path, chain_id: str, wallet: str, label: str = "", starred: bool | None = None, notes: str = "") -> dict:
     """Save a custom label or star on a Solana or BNB wallet in local wallet_finder.db."""
-    if chain_id not in ("solana", "bnb"):
+    if chain_id not in ("solana", "bnb", "ink"):
         return {"ok": False, "error": f"Label untuk {chain_id} dikelola di {chain_id}-wallet-finder."}
     w = _norm_wallet(chain_id, wallet)
     if not w:
@@ -798,6 +798,19 @@ def _scan_solana_tape(
 # ── BNB Chain V3/V4 LP Tape Scanner ──────────────────────────────────────────
 
 
+# What differs per chain for the same scan. Ink makes one block a second; only its second public node
+# takes 10,000-block eth_getLogs calls, so that node leads there.
+_TAPE_CHAINS = {
+    "bnb": {"name": "BNB", "spb": 0.75, "span": 8_000, "spanOwnRpc": 28_800, "chunk": 2_000, "dq": 18},   # BSC USDT/USDC/WBNB are all 18 decimals
+    "ink": {"name": "Ink", "spb": 1.0, "span": 43_200, "spanOwnRpc": 43_200, "chunk": 10_000, "dq": 18},
+}
+
+
+def _ink_rpcs() -> list[str]:
+    from ink_terminal import chain as ink_chain
+    return ink_chain.urls(logs=True)
+
+
 def _bnb_rpcs() -> list[str]:
     custom = (os.environ.get("BNB_RPC_URL") or "").strip()
     base = list(chains.CHAINS["bnb"]["contracts"]["rpcs"])
@@ -899,38 +912,39 @@ def _scan_bnb_tape(
     pool_row: dict | None,
     me: str | None,
     limit: int = 35,
+    cid: str = "bnb",
 ) -> dict:
-    now = time.time()
+    now, spec = time.time(), _TAPE_CHAINS[cid]
     if _offline():
         return {
-            "ok": True, "chain": "bnb", "pool": pool_id, "hours": hours, "t": now,
-            "source": "BNB RPC (offline)", "rows": [], "addUsd": 0.0, "removeUsd": 0.0,
+            "ok": True, "chain": cid, "pool": pool_id, "hours": hours, "t": now,
+            "source": f"{spec['name']} RPC (offline)", "rows": [], "addUsd": 0.0, "removeUsd": 0.0,
             "wallets": 0, "smartCount": 0, "note": "LP_OFFLINE aktif.",
         }
-    rpcs = _bnb_rpcs()
+    rpcs = _bnb_rpcs() if cid == "bnb" else _ink_rpcs()
     is_v4 = len(pool_id) == 66 and pool_id.startswith("0x")
     try:
         head = int(_evm_rpc_try(rpcs, "eth_blockNumber", []), 16)
     except Exception as exc:
-        return {"ok": False, "chain": "bnb", "pool": pool_id, "hours": hours, "rows": [], "error": f"BNB RPC gagal: {str(exc)[:140]}"}
+        return {"ok": False, "chain": cid, "pool": pool_id, "hours": hours, "rows": [], "error": f"{spec['name']} RPC gagal: {str(exc)[:140]}"}
 
     # BSC block time ~0.75s; cap span to 10,000 blocks (~2h on public RPC, full 6h if custom RPC)
-    spb = 0.75
-    max_span = 28_800 if os.environ.get("BNB_RPC_URL") else 8_000
+    spb = spec["spb"]
+    max_span = spec["spanOwnRpc"] if os.environ.get(chains.CHAINS[cid]["envRpc"]) else spec["span"]
     span = min(max_span, max(400, int(hours * 3600 / spb)))
     start = max(1, head - span)
 
     if is_v4:
-        pm = chains.CHAINS["bnb"]["contracts"]["v4PoolManager"]
-        logs = _evm_get_logs_chunked(rpcs, pm, [T_MODIFY, pool_id], start, head)
+        pm = chains.CHAINS[cid]["contracts"]["v4PoolManager"]
+        logs = _evm_get_logs_chunked(rpcs, pm, [T_MODIFY, pool_id], start, head, spec["chunk"])
     else:
-        logs = _evm_get_logs_chunked(rpcs, pool_id, [[T_MINT, T_BURN]], start, head)
+        logs = _evm_get_logs_chunked(rpcs, pool_id, [[T_MINT, T_BURN]], start, head, spec["chunk"])
 
     decoded = [e for e in (decode_evm_lp_log(lg, is_v4) for lg in logs) if e]
     decoded.sort(key=lambda e: (e["block"], e["logIndex"]), reverse=True)
     decoded = decoded[:limit]
 
-    tx_path = Path(data_dir) / "bnb" / "txfrom.json"
+    tx_path = Path(data_dir) / cid / "txfrom.json"
     txfrom = _load_txfrom(tx_path)
     need = [e["tx"] for e in decoded if e.get("tx") and e["tx"] not in txfrom][:_MAX_TX_LOOKUPS]
     for h in need:
@@ -950,7 +964,7 @@ def _scan_bnb_tape(
     qusd = float((pool_row or {}).get("quoteUsd") or 1.0)
     tusd = float((pool_row or {}).get("priceUsd") or 0.0)
     dt = int((pool_row or {}).get("decimals") or 18)
-    dq = 18  # BSC USDT/USDC/WBNB are all 18 decimals
+    dq = int((pool_row or {}).get("quoteDecimals") or spec["dq"])
     symbol = str((pool_row or {}).get("symbol") or "")
 
     rows = []
@@ -984,8 +998,8 @@ def _scan_bnb_tape(
             "at": est_ts,
         })
 
-    record_local_events(data_dir, "bnb", pool_id, symbol, rows)
-    smart_map = _lookup_local_smart_wallets(data_dir, "bnb", [r["wallet"] for r in rows if r.get("wallet")])
+    record_local_events(data_dir, cid, pool_id, symbol, rows)
+    smart_map = _lookup_local_smart_wallets(data_dir, cid, [r["wallet"] for r in rows if r.get("wallet")])
     for r in rows:
         r["smart"] = smart_map.get(r["wallet"]) if r.get("wallet") else None
 
@@ -995,17 +1009,17 @@ def _scan_bnb_tape(
     eff_hours = round(span * spb / 3600.0, 1)
     return {
         "ok": True,
-        "chain": "bnb",
+        "chain": cid,
         "pool": pool_id,
         "hours": eff_hours,
         "t": now,
-        "source": f"BNB RPC {'V4' if is_v4 else 'V3'}",
+        "source": f"{spec['name']} RPC {'V4' if is_v4 else 'V3'}",
         "rows": rows,
         "addUsd": round(sum(adds), 2),
         "removeUsd": round(sum(rems), 2),
         "wallets": len({x["wallet"] for x in rows if x["wallet"]}),
         "smartCount": smart_cnt,
-        "note": "BNB V3/V4: Mint/Burn & ModifyLiquidity dari RPC, otomatis tersimpan ke BNB Wallet Finder.",
+        "note": f"{spec['name']} V3/V4: Mint/Burn & ModifyLiquidity dari RPC, otomatis tersimpan ke {spec['name']} Wallet Finder.",
     }
 
 
@@ -1123,7 +1137,7 @@ def get_lp_tape(
     me: str | None = None,
     engines_mod: Any = None,
 ) -> dict:
-    """Return unified LP Tape for any of the 4 chains (elysium, rh, solana, bnb)."""
+    """Return unified LP Tape for any of the 4 chains (elysium, rh, solana, bnb, ink)."""
     cid = str(chain_id or "elysium").lower()
     pid = str(pool_id or "").strip()
     hours = max(0.5, min(72.0, float(hours or 6.0)))
@@ -1184,6 +1198,9 @@ def get_lp_tape(
 
     elif cid == "bnb":
         result = _scan_bnb_tape(data_dir, pid, hours, pool_row, me)
+
+    elif cid == "ink":
+        result = _scan_bnb_tape(data_dir, pid.lower(), hours, pool_row, me, cid="ink")
 
     if result is None:
         result = {
@@ -1397,7 +1414,7 @@ def scan_wallet_finder(
 ) -> dict:
     """Scan top active pools on Solana or BNB to populate/refresh the built-in Wallet Finder."""
     cid = str(chain_id or "").lower()
-    if cid not in ("solana", "bnb"):
+    if cid not in ("solana", "bnb", "ink"):
         return {
             "ok": True,
             "chain": cid,

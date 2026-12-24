@@ -1,4 +1,4 @@
-"""Chain registry for LP Terminal: Elysium (EVM), Robinhood Chain (EVM), and Solana (Meteora DLMM)."""
+"""Chain registry for LP Terminal: Elysium (EVM), Robinhood Chain (EVM), Solana (Meteora DLMM), BNB Chain and Ink (EVM)."""
 from __future__ import annotations
 
 CHAINS: dict[str, dict] = {
@@ -169,13 +169,67 @@ CHAINS: dict[str, dict] = {
             "kyberSlug": "bsc",
         },
     },
+    "ink": {
+        "id": "ink",
+        "name": "Ink",
+        "short": "INK",
+        "icon": "✒",
+        "accent": "#e879f9",
+        "kind": "evm",
+        "chainId": 57073,
+        "nativeSymbol": "ETH",
+        "defaultQuote": "USDT0",
+        "quotes": ["ETH", "WETH", "USDT0", "USDC", "USDG"],
+        "dexLabel": "Uniswap v4/v3 · Aero/Velo Slipstream",
+        "swapLabel": "KyberSwap → USDT0",
+        "explorerTx": "https://explorer.inkonchain.com/tx/",
+        "explorerAddr": "https://explorer.inkonchain.com/address/",
+        "dexscreener": "ink",
+        "envWallet": "INK_WALLET",
+        "envKey": "INK_PRIVATE_KEY",
+        "envRpc": "INK_RPC_URL",
+        "capabilities": {
+            "tight": True,
+            "flip": True,
+            "reentry": True,
+            "kyber": True,
+            "lptape": True,
+            "depth": True,
+        },
+        "contracts": {
+            "rpcs": [
+                "https://rpc-gel.inkonchain.com",
+                "https://rpc-qnd.inkonchain.com",
+                "https://ink.drpc.org",
+            ],
+            "uniV3Factory": "0x640887A9ba3A9C53Ed27D0F7e8246A4F933f3424",
+            "uniV3Npm": "0xC0836E5B058BBE22ae2266e1AC488A1A0fD8DCE8",
+            "aeroFactory": "0x7660BF2aDefC687C22906112ca323d60A00358cF",
+            "aeroNpm": "0x4857DB576eE0e45F10525eC59527BfD10beeC60b",
+            "veloFactory": "0x04625B046C69577EfC40e6c0Bb83CDBAfab5a55F",
+            "veloNpm": "0x991d5546C4B442B4c5fdc4c8B8b8d131DEB24702",
+            "v4PoolManager": "0x360E68faCcca8cA495c1B759Fd9EEe466db9FB32",
+            "v4PositionManager": "0x1b35d13a2E2528f192637F14B05f0Dc0e7dEB566",
+            "v4StateView": "0x76Fd297e2D437cd7f76d50F01AfE6160f86e9990",
+            "permit2": "0x000000000022D473030F116dDEE9F6B43aC78BA3",
+            "multicall3": "0xcA11bde05977b3631167028862bE2a173976CA11",
+            "usdc": "0x0200C29006150606B650577BBE7B6248F58470c1",
+            "usdt": "0x0200C29006150606B650577BBE7B6248F58470c1",
+            "usdcToken": "0x2D270e6886d130D724215A266106e6832161EAEd",
+            "usdg": "0xe343167631d89B6Ffc58B88d6b7fB0228795491D",
+            "wrappedNative": "0x4200000000000000000000000000000000000006",
+            "kyberSlug": "ink",
+        },
+    },
 }
 
 CHAIN_ORDER = ("elysium", "rh", "solana", "bnb")
+# Every chain the terminal runs. CHAIN_ORDER stays the original four, which older tests and clients rely on.
+ALL_CHAINS = (*CHAIN_ORDER, "ink")
 
 
 def get_chain(chain_id: str) -> dict:
     cid = str(chain_id or "").strip().lower()
     if cid not in CHAINS:
-        raise KeyError(f"unknown chain: {chain_id!r} (valid: {', '.join(CHAIN_ORDER)})")
+        raise KeyError(f"unknown chain: {chain_id!r} (valid: {', '.join(ALL_CHAINS)})")
     return CHAINS[cid]
