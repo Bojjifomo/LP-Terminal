@@ -15,7 +15,15 @@ body.prov .top :is(#stNet, #stEth, #stFees, #stWallet, #idxChip, #unit, #stCap, 
 .dp-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
 .pa-form input.dp-addr { width: 100%; }
 .pa-form label.dp-grow { flex: 1 1 320px; max-width: 520px; }
+.dp-who { display: inline-flex; align-items: center; gap: 8px; }
+.dp-w { font-family: var(--mono); }
+.dp-star { background: none; border: 0; padding: 4px; min-width: 28px; min-height: 28px; color: var(--muted); font-size: 16px; line-height: 1; cursor: pointer; }
+.dp-star.on { color: var(--yellow); }
+.dp-full { font-family: var(--mono); overflow-wrap: anywhere; }
+.dp-thin td { color: var(--muted); }
 @media (max-width: 760px) {
+  .dp-star { min-width: 44px; min-height: 44px; }
+  .dp-who .dp-w { width: auto; }
   .dp-coin { min-height: 44px; width: 100%; }
   .pa-form label.dp-grow { flex: 1 1 100%; max-width: none; }
 }

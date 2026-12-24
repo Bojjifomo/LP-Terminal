@@ -1,10 +1,10 @@
 /* DLMM Pro section inside Solana: pools, one watched wallet, paper races against regular DLMM.
    Watch-only. Nothing here can send a transaction. Server side: dlmm_pro/api.py. */
 window.DlmmPro = (function () {
-  const TABS = { pools: "Pool", pf: "Portfolio", arena: "Arena" }, SORT = { fee24: "Fee 24 jam", fee4: "Fee 4 jam", tvl: "TVL", vol: "Volume" };
+  const TABS = { pools: "Pool", wallets: "Wallet", pf: "Portfolio", arena: "Arena" }, SORT = { fee24: "Fee 24 jam", fee4: "Fee 4 jam", tvl: "TVL", vol: "Volume" };
   const LEVEL = { OPEN: "Layak", CAREFUL: "Hati-hati", WAIT: "Tunggu", SKIP: "Lewati" };
   const ENDED = { "max-hold": "Selesai: batas waktu", "stop-loss": "Selesai: stop loss", manual: "Ditutup manual" };
-  let tab = "pools", shown = false, timer = null, seq = 0, sort = "fee24", all = false, open = null, armed = null, preset = 0;
+  let tab = "pools", shown = false, timer = null, seq = 0, sort = "fee24", all = false, open = null, armed = null, preset = 0, copied = null;
   const got = { pools: null, pf: null, arena: null, pool: null }, bad = {};
   const root = () => document.querySelector("#viewPro"), at = s => root().querySelector(s);
   const ok = v => v != null && isFinite(v);
@@ -26,6 +26,11 @@ window.DlmmPro = (function () {
   const table = (head, rows, label) => `<table class="pa-table" aria-label="${esc(label)}"><thead><tr>${head.map(h => `<th scope="col">${h}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table>`;
   const cell = (label, html, cls = "") => `<td class="n" data-l="${label}"><span class="${cls}">${html}</span></td>`;
 
+  const W = DlmmProWallets({ ok, pct, spct, usd, signed, tone, hours, table, cell, post, reload: () => { paint(); load(now()); }, load: () => load(now()),
+    fresh: k => { got[k] = null; bad[k] = null; paint(); scrollTo(0, 0); load(k); }, paper: (pool, p) => openPool(pool, p) });
+  Object.assign(URLS, W.urls);
+  const now = () => open ? "pool" : tab === "wallets" ? W.key() : tab;
+
   function shell() {
     if (at("#dpTabs")) return;
     root().innerHTML = `<div class="pa"><div class="pa-head"><h2>DLMM Pro</h2><span class="pa-src sample">BETA</span><span class="pa-src paper">CUMA PANTAU</span><span class="spacer"></span>
@@ -33,8 +38,8 @@ window.DlmmPro = (function () {
       <div class="pa-head"><div class="seg" id="dpTabs" role="group" aria-label="Bagian DLMM Pro">${Object.entries(TABS).map(([k, v]) => `<button data-t="${k}">${v}</button>`).join("")}</div></div>
       <div id="dpMain" class="pa-sec"></div></div>`;
     root().addEventListener("click", click);
-    root().addEventListener("submit", e => { e.preventDefault(); if (e.target.id === "dpWallet") setWallet(); });
-    root().addEventListener("change", e => { if (e.target.id === "dpSort") { sort = e.target.value; paint(); } if (e.target.id === "dpAll") { all = e.target.checked; paint(); } });
+    root().addEventListener("submit", e => { e.preventDefault(); if (e.target.id === "dpWallet") setWallet(); W.submit(e); });
+    root().addEventListener("change", e => { if (W.change(e)) return; if (e.target.id === "dpSort") { sort = e.target.value; paint(); } if (e.target.id === "dpAll") { all = e.target.checked; paint(); } });
   }
 
   function show(on) {
@@ -43,12 +48,12 @@ window.DlmmPro = (function () {
     if (!on || !root()) return;
     shell(); go(tab);
     // Refresh only while someone looks, never under a field that is being filled in.
-    timer = setInterval(() => { if (!document.hidden && !open && !root().querySelector(":is(input:not([type=checkbox]),select):focus")) load(tab); }, 60000);
+    timer = setInterval(() => { if (!document.hidden && !open && !root().querySelector(":is(input:not([type=checkbox]),select):focus")) load(now()); }, 60000);
   }
   function go(t) {
-    tab = t; open = null; armed = null;
+    tab = t; open = null; armed = null; copied = null; W.reset();
     root().querySelectorAll("[data-t]").forEach(b => { b.classList.toggle("on", b.dataset.t === t); b.setAttribute("aria-pressed", b.dataset.t === t); });
-    paint(); load(t);
+    paint(); load(now());
   }
   async function load(what, force) {
     const n = ++seq;
@@ -62,9 +67,9 @@ window.DlmmPro = (function () {
   }
 
   function paint() {
-    const what = open ? "pool" : tab, d = got[what], y = scrollY;
-    const body = d ? (bad[what] ? `<p class="pa-note warn" role="alert">Gagal refresh: ${esc(bad[what])} Ini data terakhir.</p>` : "") + { pools, pf, arena, pool }[what](d)
-      : bad[what] ? failed(bad[what]) : skeleton({ pools: "daftar pool", pf: "posisi", arena: "race", pool: "detail pool" }[what]);
+    const what = now(), d = got[what], y = scrollY;
+    const body = d ? (bad[what] ? `<p class="pa-note warn" role="alert">Gagal refresh: ${esc(bad[what])} Ini data terakhir.</p>` : "") + { pools, pf, arena, pool, ...W.views }[what](d)
+      : bad[what] ? failed(bad[what]) : skeleton({ pools: "daftar pool", pf: "posisi", arena: "race", pool: "detail pool", ...W.names }[what]);
     at("#dpMain").innerHTML = body;
     scrollTo(0, y);
   }
@@ -90,14 +95,14 @@ window.DlmmPro = (function () {
     const r = d.row, t = d.twin, avg = (days, x) => days.length && x.tvlUsd ? days.reduce((a, b) => a + b.feesUsd, 0) / days.length / x.tvlUsd * 100 : null;
     const pair = (label, a, b) => `<tr><td>${label}</td>${cell("DLMM Pro", a)}${cell("DLMM biasa", t ? b() : "--")}</tr>`;
     const day = d.days.map(x => { const o = d.twinDays.find(z => z.t === x.t); return `<tr><td>${new Date(x.t * 1000).toLocaleDateString("id-ID", { day: "numeric", month: "short", timeZone: "UTC" })}</td>${cell("DLMM Pro", usd(x.feesUsd))}${cell("DLMM biasa", o ? usd(o.feesUsd) : "--")}</tr>`; }).reverse();
-    const f = d.presets[preset] || d.presets[0];
-    return `<div class="pa-head"><button class="btn" data-do="back">← Daftar pool</button><h2>${esc(r.symbol)} / ${esc(r.quoteSymbol)}</h2><span class="dp-lv ${esc(r.verdict.level)}">${LEVEL[r.verdict.level] || esc(r.verdict.level)}</span><a href="${esc(r.url)}" target="_blank" rel="noopener">Solscan ↗</a></div>
+    const presets = copied ? [copied, ...d.presets] : d.presets, f = presets[preset] || presets[0];
+    return `<div class="pa-head"><button class="btn" data-do="back">← ${tab === "pools" ? "Daftar pool" : "Kembali"}</button><h2>${esc(r.symbol)} / ${esc(r.quoteSymbol)}</h2><span class="dp-lv ${esc(r.verdict.level)}">${LEVEL[r.verdict.level] || esc(r.verdict.level)}</span><a href="${esc(r.url)}" target="_blank" rel="noopener">Solscan ↗</a></div>
       <ul class="dp-list">${[...r.verdict.reasons, ...r.verdict.info].map(x => `<li class="${x.ok ? "pos" : x.flag ? "warn" : "neg"}">${x.ok ? "✓" : "•"} ${esc(x.text)}</li>`).join("")}</ul>
       <div class="pa-sec"><h3>Dibanding DLMM biasa</h3>${t ? "" : `<p class="pa-note">Koin ini nggak punya pool DLMM biasa yang sepadan (quote sama, TVL di atas $500).</p>`}${d.notes.map(n => `<p class="pa-note warn">${esc(n)}</p>`).join("")}
         ${table(["", "DLMM Pro", "DLMM biasa"], [pair("TVL", usd(r.tvlUsd), () => usd(t.tvlUsd)), pair("Fee pool", fee(r.lpFeePct), () => fee(t.lpFeePct)), pair("Volume 24 jam", usd(r.vol["24h"]), () => usd(t.vol["24h"])),
           pair("Fee/hari, 24 jam", pct(r.feePctDay["24h"]), () => pct(t.feePctDay["24h"])), pair("Fee/hari, 4 jam", pct(r.feePctDay["4h"]), () => pct(t.feePctDay["4h"])), pair("Fee/hari, rata-rata 7 hari", pct(avg(d.days, r)), () => pct(avg(d.twinDays, t)))], "Pro lawan DLMM biasa")}</div>
       ${day.length ? `<div class="pa-sec"><h3>Fee pool per hari (UTC)</h3>${table(["Tanggal", "DLMM Pro", "DLMM biasa"], day, "Fee per hari")}</div>` : ""}
-      <div class="pa-sec"><h3>Coba tanpa uang</h3><div class="pa-head"><div class="seg" role="group" aria-label="Preset">${d.presets.map((p, i) => `<button data-preset="${i}" class="${p === f ? "on" : ""}" aria-pressed="${p === f}">${esc(p.name)}</button>`).join("")}</div></div><p class="pa-note">${esc(f.note)}</p><div class="pa-form"><label>Modal ($)<input class="sm" id="dpUsd" type="number" min="1" step="50" value="${f.usd}"></label><label>Mulai −%<input class="sm" id="dpTop" type="number" min="0" max="90" value="${f.top}"></label>
+      <div class="pa-sec"><h3>Coba tanpa uang</h3><div class="pa-head"><div class="seg" role="group" aria-label="Preset">${presets.map((p, i) => `<button data-preset="${i}" class="${p === f ? "on" : ""}" aria-pressed="${p === f}">${esc(p.name)}</button>`).join("")}</div></div><p class="pa-note">${esc(f.note)}</p><div class="pa-form"><label>Modal ($)<input class="sm" id="dpUsd" type="number" min="1" step="50" value="${f.usd}"></label><label>Mulai −%<input class="sm" id="dpTop" type="number" min="0" max="90" value="${f.top}"></label>
         <label>Bottom −%<input class="sm" id="dpBot" type="number" min="1" max="95" value="${f.bottom}"></label><label>Slice<input class="sm" id="dpN" type="number" min="1" max="10" value="${f.slices}"></label>
         <label>Maks tahan (menit)<input class="sm" id="dpHold" type="number" min="10" max="10080" step="5" value="${f.holdMinutes}"></label><label>Stop loss (%)<input class="sm" id="dpSl" type="number" min="0.5" max="95" step="0.5" placeholder="mati" value="${f.stopLossPct ?? ""}"></label>
         <button class="btn primary" data-do="race">Mulai race paper</button><button class="btn" data-do="sim">Simulasi buka posisi</button></div>
@@ -167,17 +172,22 @@ window.DlmmPro = (function () {
     load("arena");
   }
 
+  function openPool(pool, like = null) {
+    open = pool; copied = like; if (like) preset = 0;
+    got.pool = null; bad.pool = null; paint(); scrollTo(0, 0); load("pool");
+  }
   function click(e) {
     const b = e.target.closest("button");
     if (!b) return;
     if (b.dataset.t) return go(b.dataset.t);
     if (b.dataset.stop) return stop(b);
     if (b.dataset.preset) { preset = +b.dataset.preset; return paint(); }
-    if (b.dataset.pool) { open = b.dataset.pool; got.pool = null; bad.pool = null; paint(); scrollTo(0, 0); return load("pool"); }
+    if (b.dataset.pool) return openPool(b.dataset.pool);
+    if (tab === "wallets" && !open && W.click(b)) return;
     const what = b.dataset.do;
-    if (what === "back") { open = null; seq++; paint(); load(tab); }
+    if (what === "back") { if (copied) preset = 0; open = null; copied = null; seq++; paint(); load(now()); }
     if (what === "all") { all = true; paint(); }
-    if (what === "retry" || what === "refresh") { const k = open ? "pool" : tab; if (!got[k]) { bad[k] = null; paint(); } load(k, true); }
+    if (what === "retry" || what === "refresh") { const k = now(); if (!got[k]) { bad[k] = null; paint(); } load(k, true); }
     if (what === "race") run(b, "race", "Nyiapin race…", d => [`✓ Race dimulai. Hasilnya ada di Arena.${d.note ? " " + esc(d.note) : ""}`, "pos"]);
     if (what === "sim") run(b, "simulate", "Nanya ke chain…", simText);
   }

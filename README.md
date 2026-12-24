@@ -63,6 +63,7 @@ Isi `INK_WALLET` dan `INK_PRIVATE_KEY` di `.env`, lalu restart. `INK_RPC_URL` bo
 Tab **DLMM Pro** cuma muncul di chain Solana dan terpisah dari Solana biasa: slot wallet, cache, dan race paper-nya sendiri. Isi `DLMM_PRO_WALLET` (alamat, bukan private key) di `.env`. `DLMM_PRO_PRIVATE_KEY` baru disiapin dan belum dibaca kode mana pun.
 
 - **Pool**: daftar pool, filter, dan perbandingan dengan pool DLMM biasa untuk koin yang sama.
+- **Wallet**: wallet publik yang pernah main di DLMM Pro, posisi yang lagi mereka buka, cara main tiap wallet, dan analitik gabungannya. Baru mulai ngambil data setelah tab-nya dibuka pertama kali. Isinya di `data/dlmm_pro/wallets.db`, aman dihapus (favorit ikut hilang). Daftarnya dari direktori publik `damir1233212/dlmm-pro-wallets` ditambah wallet baru dari chain.
 - **Portfolio**: posisi, fee, dan PnL dari API Meteora, termasuk yang dibuka lewat web Meteora.
 - **Arena**: race paper yang jalan bareng di DLMM Pro dan DLMM biasa dengan modal, range, batas waktu, dan stop loss yang sama.
 - **Simulasi buka posisi** nanya ke chain tanpa private key. Nggak ada transaksi yang ditandatangani atau dikirim.

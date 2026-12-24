@@ -14,7 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 os.environ.update(LP_OFFLINE="1", LP_PRACTICE_MODE="true")
 
-from dlmm_pro import engine  # noqa: E402
+from dlmm_pro import engine, wallets  # noqa: E402
 from lp_terminal import web  # noqa: E402
 from lp_terminal.tests.check_arena_layout import CONTRAST, FIT, TOUCH  # noqa: E402
 from lp_terminal.tests.test_dlmm_pro import COIN, POOL, TWIN, WALLET, api_pool  # noqa: E402
@@ -50,9 +50,28 @@ def canned() -> dict:
             "simulate": {"ok": True, "dryRun": True, "open": {"ok": True}, "deposit": {"ok": True}, "slices": 5, "usd": 500}, "race": {"ok": True, "id": "r1", "note": None}, "race/close": {"ok": True}}
 
 
+def canned_wallets() -> dict:
+    """Shapes come from the real functions, so the page and the server can't drift apart."""
+    pos = [{"w": f"w{i % 25}", "pnl": 3.0 - (i % 7) * 1.1, "dep": 200.0, "hold": 1 + i % 900, "depth": 5 + i % 90, "n": 5, "quote": 1.0 if i % 5 else 0.5, "age": i % 90, "poolFee": 1.5, "major": 0} for i in range(2500)]
+    prof = wallets.profile([(120.0, 4000.0, 60.0, 9)] * 12 + [(-30.0, 900.0, 5.0, 3)], pos[:60])
+    status = {"known": 1196, "access": 616, "fromChain": 3, "tracked": 496, "analysed": 320, "directoryMade": "2026-12-24T11:41:54Z", "directoryAt": NOW, "problem": None, "offline": False, "t": NOW}
+    row = {"wallet": WALLET, "access": True, "fav": False, "source": "dir", "program": False, "closed": 1280, "last": NOW - 900, "open": 2, "profile": prof}
+    held = {"id": TWIN, "pool": TWIN, "symbol": "LONGNAMECOINXYZ/SOL", "slices": 17, "loPct": -58.2, "hiPct": 42.8, "inRange": True, "openedAt": NOW - 400, "depositUsd": 1303.3, "valueUsd": 1293.0,
+            "pnlUsd": -12.3, "pnlPct": -1.4, "url": "#", "wallet": WALLET, "depth": 42.7, "quoteShare": 1.0, "label": "good", "fav": True}
+    old = {"id": "x", "pool": POOL, "symbol": "LONGNAMECOINXYZ/SOL", "closedAt": NOW - 7200, "hold": 5.4, "depth": 48.0, "slices": 5, "quoteShare": 1.0, "depositUsd": 1176.0, "feesUsd": 6.0, "pnlUsd": -141.5, "pnlPct": -12.0, "poolAge": 0.3}
+    group = {"n": 131, **{k: prof.get(k) for k in wallets.COMPARE}}
+    return {"wallets": {"ok": True, "rows": [row, {**row, "wallet": COIN, "fav": True, "profile": {**prof, "label": "bad", "pnl": -5300.0, "worstPct": -44.0}}, {**row, "wallet": POOL, "open": None, "profile": None}], "total": 1196, "status": status},
+            "wallets/live": {"ok": True, "rows": [held, {**held, "quoteShare": 0.4, "fav": False, "label": "bad", "inRange": False}], "total": 340, "read": 300, "oldest": NOW - 200, "failed": 2, "status": status,
+                             "pools": [{"pool": POOL, "symbol": "LONGNAMECOINXYZ/SOL", "wallets": 10, "good": 4, "positions": 13, "valueUsd": 16250.0, "depth": 49.3, "inRange": 9}]},
+            "wallets/stats": {"ok": True, "t": NOW, "days": 0, "positions": 15488, "wallets": 485, "pnlUsd": 8305.0, "cuts": wallets.cuts(pos), "heavy": {"n": 572, "pct": 3.7, "usd": -38059.0},
+                              "labels": {}, "compare": {"good": group, "bad": {**group, "n": 121}}, "status": status},
+            "wallet": {"ok": True, "wallet": WALLET, "access": True, "fav": False, "source": "dir", "last": NOW - 900, "url": "#", "profile": prof, "open": [held], "openMore": False, "notes": [], "t": NOW, "recent": [old] * 3},
+            "wallets/fav": {"ok": True}}
+
+
 def main(shots: Path | None):
     from playwright.sync_api import sync_playwright
-    data = canned()
+    data = {**canned(), **canned_wallets()}
     with sync_playwright() as pw, tempfile.TemporaryDirectory() as tmp:
         web.init_runtime()
         srv = ThreadingHTTPServer(("127.0.0.1", 0), web.Handler)
@@ -128,7 +147,40 @@ def main(shots: Path | None):
             page.wait_for_selector("#viewPro .pa-state")
             look("arena-empty")
 
+            page.click("#dpTabs [data-t=wallets]")
+            page.wait_for_selector("#dpwQ")
+            ok("offline" in page.inner_text("#dpMain"), "wallet tab offline note")
+            page.fill("#dpwQ", "5" * 88)
+            page.click("#dpwFind .btn")
+            ok(page.input_value("#dpwQ") == "" and "private key" in page.inner_text("#dpwMsg"), "pasted key is dropped in search")
+            look("wallets-empty")
+
             mode["v"] = "live"
+            page.click("#dpTabs [data-t=wallets]")
+            page.wait_for_selector("[data-more]")
+            look("wallets-list")
+            page.click(f"[data-fav='{WALLET}']")
+            page.wait_for_timeout(200)
+            ok(posted == [("/api/pro/wallets/fav", {"wallet": WALLET, "on": True})], f"favourite {posted}")
+            page.click("[data-wv=wStats]")
+            page.wait_for_selector("text=Konsisten lawan rugi")
+            look("wallets-stats")
+            page.click("[data-wv=wLive]")
+            page.wait_for_selector("[data-copy]")
+            ok(page.locator("[data-copy]").count() == 1, "two-sided positions can't be copied")
+            look("wallets-live")
+            page.locator(f"[data-wallet='{WALLET}']").first.click()
+            page.wait_for_selector("[data-wback]")
+            look("wallet-one")
+            page.click("[data-copy]")
+            page.wait_for_selector("#dpUsd")
+            ok((page.input_value("#dpBot"), page.input_value("#dpN"), page.input_value("#dpSl")) == ("43", "10", "10"), "copied range in the paper form")
+            page.click("[data-do=back]")
+            page.wait_for_selector("[data-wback]")
+            page.click("[data-wback]")
+            page.wait_for_selector("[data-copy]")
+            posted.clear()
+
             page.click("#dpTabs [data-t=pools]")
             page.wait_for_selector("[data-pool]")
             ok(page.locator("#dpMain tbody tr").count() == 2, "only passing pools by default")
