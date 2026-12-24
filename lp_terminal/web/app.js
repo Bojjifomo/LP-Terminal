@@ -652,6 +652,7 @@ function openZap(r, size) {
   };
   async function loadPlan() {
     const seq = ++planSeq;
+    if (!$("#zLadder")) return;                  // another dialog replaced this form
     $("#zLadder").innerHTML = '<span class="muted">Plan ladder (baca harga pool dari chain)…</span>';
     const planBody = { pool: r.pool, usd: cur.sz, slices: cur.slices, top: cur.top, bottom: cur.bottom };
     if (isSolZap) planBody.sol = cur.rawSz;
