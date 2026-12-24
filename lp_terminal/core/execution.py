@@ -26,22 +26,31 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
+from . import problems
+
 
 def unknown(stage="executor", **fields):
+    if stage == "timeout":
+        problems.record("executor", "Killed: no answer before the time limit")
     return {**fields, "ok": False, "status": "confirmation_unknown", "stage": stage,
             "sent": True, "requiresAttention": True, "retryable": False,
             "error": "Execution outcome unknown. Reconcile before retrying."}
+
+
+def _lost(stage, code):
+    problems.record("executor", "Exit code contradicts the result" if stage == "exit" else "No usable result", exit=code)
+    return unknown(stage)
 
 
 def final_result(stdout, code):
     try:
         obj = json.loads(stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):
-        return unknown("output")
+        return _lost("output", code)
     if not isinstance(obj, dict) or type(obj.get("ok")) is not bool:
-        return unknown("output")
+        return _lost("output", code)
     if code != 0 and (obj["ok"] or obj.get("notReady") or obj.get("dryRun")):
-        return unknown("exit")
+        return _lost("exit", code)
     if (obj.get("leftover") or obj.get("partial") or obj.get("swapError") or
             obj.get("left") not in (None, 0, "0") or obj.get("requiresAttention") or
             obj.get("status") in ("confirmation_unknown", "partial")):
@@ -184,7 +193,8 @@ def guarded(directory, chain, action, params, execute):
                 operation_id.reset(op_token)
             if not isinstance(result, dict) or type(result.get("ok")) is not bool:
                 result = unknown("result")
-        except Exception:
+        except Exception as exc:
+            problems.record(f"trade {action}", exc, chain=chain)
             result = unknown()
         if expired.exists() and trace.stat().st_size == 0:
             from .preflight import rejected
