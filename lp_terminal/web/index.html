@@ -16,6 +16,7 @@
 <link rel="stylesheet" href="style.css?v=15">
 <link rel="stylesheet" href="theme.css?v=15">
 <link rel="stylesheet" href="paper_arena.css?v=1">
+<link rel="stylesheet" href="backlog.css?v=1">
 </head>
 <body>
 <header class="top">
@@ -52,6 +53,7 @@
   <span id="autoState">Auto · …</span>
   <button id="pauseAll" disabled>Pause all</button>
   <button id="attentionBtn" aria-controls="attentionDrawer">Execution · …</button>
+  <button id="backlogBtn" data-backlog>Backlog</button>
 </section>
 <button id="notice" class="hidden" aria-live="polite"></button>
 <dialog id="attentionDrawer" aria-labelledby="reviewTitle">
@@ -204,10 +206,11 @@
     }, 8000);
   })();
 </script>
+<script src="backlog.js?v=1"></script>
 <script src="multichain.js?v=4"></script>
 <script src="payoff_sim.js?v=1"></script>
 <script src="paper_arena.js?v=1"></script>
 <script src="edge_lab.js?v=1"></script>
-<script src="app.js?v=34"></script>
+<script src="app.js?v=35"></script>
 </body>
 </html>

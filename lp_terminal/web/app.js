@@ -1855,7 +1855,7 @@ const activity = {
         <span class="spacer"></span><span class="muted" title="${new Date(a.startedAt * 1000).toLocaleString()}">${a.status === "running" ? itemDur(a) + " · live" : itemDur(a) + " · " + ago(a.endedAt || a.startedAt) + " lalu"}</span></div>
         ${a.status === "running" && !(a.steps || []).length ? `<div class="acts1 muted">Menghubungi executor…</div>` : ""}
         ${(a.steps || []).slice(a.status === "running" ? -12 : -8).map(x => `<div class="acts1 ${tone(x)}">${tone(x) === "pos" ? "✓ " : ""}${esc(x.msg)}${x.hash ? " " + txLink(x.hash) : ""}</div>`).join("")}
-        ${a.result && a.result.error ? `<div class="acts1 neg">${esc(a.result.error)}</div>` : a.result && a.result.note ? `<div class="acts1 muted">${esc(a.result.note)}</div>` : ""}
+        ${a.result && a.result.error ? `<div class="acts1 neg">${esc(a.result.error)} <button class="linkbtn" data-backlog>buka backlog</button></div>` : a.result && a.result.note ? `<div class="acts1 muted">${esc(a.result.note)}</div>` : ""}
       </div>`).join("") : "";
     const emptyHtml = !tasks.length && !items.length
       ? `<div class="actempty muted">Belum ada eksekusi atau loading aktif. Scan pool, sync portfolio, dan eksekusi trade akan tampil real-time di sini.</div>` : "";

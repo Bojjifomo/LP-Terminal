@@ -49,3 +49,9 @@ lp_terminal/
 ```bash
 python3 -m unittest discover -s lp_terminal/tests -v
 ```
+
+## Backlog: kalau ada error
+
+Klik **Backlog** di bar atas, tulis apa yang salah kalau perlu, lalu **Salin laporan** dan kirim ke Claude. Laporannya berisi aksi hari itu, waktu tiap langkah, output executor, hash transaksi, dan penyebab error yang di layar cuma muncul sebagai "Execution outcome unknown".
+
+Catatan disimpan di `data/backlog-YYYY-MM-DD.json` dan dihapus otomatis jam 00:00 (atau saat server dinyalakan lagi). Private key, API key, dan PIN disembunyikan. Alamat wallet dan jumlah transaksi tetap ada.

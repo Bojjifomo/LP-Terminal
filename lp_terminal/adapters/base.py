@@ -146,6 +146,8 @@ def run_node(cmd: list[str], cwd: Path, timeout: int = 300, on_step=None, env: d
         )
     except OSError:
         return {"ok": False, "error": "Node gagal dijalankan", "stage": "prepare", "sent": False, "retryable": True}
+    from lp_terminal.core import backlog
+    heard = backlog.tap(cmd[1] if len(cmd) > 1 else cmd[0])
     out_buf: list[str] = []
     err_buf: list[str] = []
 
@@ -160,6 +162,14 @@ def run_node(cmd: list[str], cwd: Path, timeout: int = 300, on_step=None, env: d
             s = ln.strip()
             if s:
                 err_buf.append(s)
+                heard.line(s)
+                if on_step and s.startswith("@@P "):       # same step format as the other three runners
+                    try:
+                        ev = json.loads(s[4:])
+                        on_step(str(ev.get("msg") or ev.get("stage") or s[4:]), hash_=ev.get("hash"), ok=ev.get("ok"))
+                        continue
+                    except Exception:
+                        pass
                 if on_step:
                     on_step(s)
 
@@ -173,9 +183,11 @@ def run_node(cmd: list[str], cwd: Path, timeout: int = 300, on_step=None, env: d
         from lp_terminal.core.execution import unknown
         proc.kill()
         proc.wait()
+        heard.done(proc.returncode, "".join(out_buf), timed_out=True)
         return unknown("timeout")
     t1.join(timeout=5)
     t2.join(timeout=5)
+    heard.done(proc.returncode, "".join(out_buf))
     from lp_terminal.core.execution import final_result
     return final_result("".join(out_buf), proc.returncode)
 

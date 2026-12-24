@@ -83,10 +83,13 @@ def run(script: str, args: list[str], timeout: int = 300, on_progress=None) -> d
                                 stderr=subprocess.PIPE, text=True, env=child_env(env))
     except OSError:
         return {"ok": False, "error": "Node gagal dijalankan", "stage": "prepare", "sent": False, "retryable": True}
+    from lp_terminal.core import backlog
+    heard = backlog.tap(script)
     errs: list[str] = []
 
     def pump():
         for line in proc.stderr:
+            heard.line(line)
             if line.startswith("@@P "):
                 if on_progress:
                     try:
@@ -116,10 +119,12 @@ def run(script: str, args: list[str], timeout: int = 300, on_progress=None) -> d
         except ProcessLookupError:
             pass
         proc.wait()
+        heard.done(proc.returncode, "".join(chunks), timed_out=True)
         return unknown("timeout")
     writer.join(timeout=10)
     reader.join(timeout=5)
     out = "".join(chunks)
+    heard.done(proc.returncode, out)
     from lp_terminal.core.execution import final_result
     res = final_result(out, proc.returncode)
     _log(script, args, res)

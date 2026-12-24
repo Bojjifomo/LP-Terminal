@@ -100,6 +100,8 @@ def run(script: str, args: list[str], timeout: int = 240, on_step=None) -> dict:
     except OSError:
         return {"ok": False, "error": "Node gagal dijalankan", "stage": "prepare", "sent": False, "retryable": True}
 
+    from lp_terminal.core import backlog
+    heard = backlog.tap(script)
     out_lines: list[str] = []
     err_lines: list[str] = []
 
@@ -126,12 +128,14 @@ def run(script: str, args: list[str], timeout: int = 240, on_step=None) -> dict:
         assert proc.stdout is not None
         for ln in proc.stdout:
             out_lines.append(ln)
+            heard.line(ln, err=False)
             _emit(ln)
 
     def _pump_err():
         assert proc.stderr is not None
         for ln in proc.stderr:
             err_lines.append(ln)
+            heard.line(ln)
             _emit(ln)
 
     t1 = threading.Thread(target=_pump_out, daemon=True)
@@ -148,6 +152,7 @@ def run(script: str, args: list[str], timeout: int = 240, on_step=None) -> dict:
         except ProcessLookupError:
             pass
         proc.wait()
+        heard.done(proc.returncode, "".join(out_lines), timed_out=True)
         return unknown("timeout")
     finally:
         t1.join(timeout=5)
@@ -160,6 +165,7 @@ def run(script: str, args: list[str], timeout: int = 240, on_step=None) -> dict:
                     pass
     stdout = "".join(out_lines)
     stderr = "".join(err_lines)
+    heard.done(proc.returncode, stdout)
     from lp_terminal.core.execution import final_result
     res = final_result(stdout, proc.returncode)
     log_rpc(script, args, res)

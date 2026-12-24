@@ -1,0 +1,32 @@
+/* Backlog dialog. Colors and type come from theme.css. */
+#backlogBtn.bad { border-color: var(--red); color: #ffc9c9; }
+#backlog { width: min(680px, calc(100vw - 28px)); max-height: 88dvh; }
+#backlog h2 { font-size: 16px; margin: 0; }
+#backlog h3 { font-size: 13px; font-weight: 600; margin: 18px 0 4px; }
+#backlog p { margin: 6px 0; line-height: 1.5; }
+#backlog textarea { display: block; width: 100%; box-sizing: border-box; margin-top: 5px; padding: 10px; background: var(--bg); color: var(--text); border: 1px solid var(--line-strong); border-radius: 6px; font: 13px/1.5 var(--sans); resize: vertical; }
+#backlog textarea[readonly] { font: 11.5px/1.5 var(--mono); }
+#backlog .bl-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+#backlog button { min-height: 36px; }
+#backlog .bl-main { background: var(--accent); border-color: var(--accent); color: #0b0f14; }
+#backlog .bl-main:hover { background: var(--text); }
+#backlog .bl-err { color: var(--red); }
+#backlog details { border-bottom: 1px solid var(--line); }
+#backlog summary { display: grid; grid-template-columns: 62px minmax(0, 1fr) auto; gap: 2px 10px; padding: 10px 0; cursor: pointer; list-style: none; align-items: baseline; }
+#backlog summary::-webkit-details-marker { display: none; }
+#backlog summary > :is(time, .bl-n) { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+#backlog summary > b { overflow-wrap: anywhere; font-weight: 600; }
+#backlog summary > small { grid-column: 2 / -1; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+#backlog summary > small.bl-err { color: var(--red); }
+#backlog summary:hover > b { text-decoration: underline; }
+#backlog pre { margin: 0 0 10px; padding: 10px; max-height: 320px; overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; font: 11.5px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  #backlog { width: 100%; max-width: 100%; height: 100dvh; max-height: 100dvh; margin: 0; border: 0; border-radius: 0; padding: 14px; box-sizing: border-box; }
+  #backlog button, #backlog summary { min-height: 44px; }
+  #backlog textarea { font-size: 16px; }
+  #backlog .bl-main { flex: 1 0 100%; }
+  /* the third button shares one row, so the sticky bar keeps its height */
+  #ops { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  #practiceBar, #rpcHealth { grid-column: span 3; }
+  #ops button { grid-column: span 2; }
+}
