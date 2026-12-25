@@ -597,7 +597,7 @@ async function quickZap(r, size) {
     const s = await trade.call("/api/trade/open", { pool: r.pool, symbol: r.symbol, usd: size, override: false });
     toast(s.ok ? (s.dryRun ? `✓ Simulasi ${r.symbol} lolos` : `✓ Ladder ${r.symbol} kebuka`) : `✗ ${s.error || "gagal"}`);
     if (!s.ok) alert(s.error || "gagal");
-  } catch (e) { toast("✗ " + e.message); alert(e.message); }
+  } catch (e) { if (e.message !== "Dibatalkan") { toast("✗ " + e.message); alert(e.message); } }
 }
 // What the executor really opened, next to what was asked. A pool's grid moves it a little; more than 5 points is said out loud.
 function openedRange(s, asked) {
@@ -843,7 +843,7 @@ async function cleanupWallet(btn) {
     if (s.closed) lines.push(`Closed ${s.closed} empty account (+${Number(s.rentSol || 0).toFixed(4)} SOL rent)`);
     alert(s.ok ? (s.dryRun ? "PRACTICE: simulasi.\n\n" : "Cleanup selesai.\n\n") + (lines.join("\n") || "Nggak ada sisa token.") : "Gagal: " + (s.error || "?"));
     loadPortfolio(true);
-  } catch (e) { alert("Gagal: " + (e.message || e)); }
+  } catch (e) { if (e.message !== "Dibatalkan") alert("Gagal: " + (e.message || e)); }
   finally { btn.disabled = false; btn.textContent = old; }
 }
 
@@ -1581,7 +1581,7 @@ async function confirmLive(action,body,summary="") {
   }
   return new Promise((resolve,reject)=>{
     let confirmed=false;
-    dialog.onclose=()=>{ if (!confirmed) reject(Error("Dibatalkan")); };
+    dialog.onclose=()=>{ if (!confirmed && !dialog.open) reject(Error("Dibatalkan")); };   // open: the event belongs to an earlier dialog
     sign.onclick=()=>{
       if (narrow!=null && action==="open") body.narrowOk=Math.abs(body.bottom||posCfg().rangeBottomPct||60);
       confirmed=true;dialog.close();resolve();

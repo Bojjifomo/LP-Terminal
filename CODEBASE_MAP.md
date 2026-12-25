@@ -193,7 +193,7 @@
 | `lp_terminal/tests/test_range_guard.py` | 74 | Narrow range rule and its server check. | `Rule`, `Server` |
 | `lp_terminal/tests/test_rh_swap.py` | 47 | RH swap share as an exact amount, or nothing sold. | `RhSwap` |
 | `lp_terminal/tests/check_swap_layout.py` | 89 | Swap dialog on every chain in a real browser. | `main` |
-| `lp_terminal/tests/check_open_layout.py` | 158 | The open form and the last confirmation always show the range. | `main` |
+| `lp_terminal/tests/check_open_layout.py` | 165 | The open form and the last confirmation always show the range. | `main` |
 | `lp_terminal/tests/check_ink_layout.py` | 116 | Browser check of the Ink chain at 390x844 and 1280x800. | `pool`, `seed`, `main` |
 | `lp_terminal/tests/check_backlog_layout.py` | 141 | Browser check of the backlog dialog at 390x844 and 1280x800. | `seed`, `main` |
 | `lp_terminal/web/app.js` | 2674 | Elysium Terminal web: Uniswap v4 + v3 on Elysium. Entry check, PING, watchlist, ladder zap, portfolio. | `showFatal`, `nice`, `spark`, `getJson`, `safeRow`, `loadPools`, `runSearch`, `loadWatch` |

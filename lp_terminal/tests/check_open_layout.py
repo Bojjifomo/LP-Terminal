@@ -139,10 +139,17 @@ def main(shots: Path | None) -> int:
                 page.evaluate("document.querySelector('#liveReview').close()")
             ok(page.evaluate("[narrowDepth('reenter', {}, { widthPct: 12.96, posCount: 3, kind: 'ladder' }) > 11, narrowDepth('reenter', {}, { widthPct: 5, posCount: 1, kind: 'tight' }), narrowDepth('close', {}, null)]") == [True, None, None], "re-entry of a narrow ladder asks too")
             ok(page.evaluate("[openedRange({ plan: { realEnd: 64.9 } }, 65).includes('neg'), openedRange({ plan: { realEnd: 11.5 } }, 65).includes('neg'), openedRange({}, 65)]") == [False, True, ""], "a range that differs is said")
-            page.evaluate("() => { state.wallet = trade.info.wallet; cleanupWallet(document.createElement('button')); }")
+            # a confirmation opened right as an earlier one closes must stay, and cancelling says nothing more
+            page.evaluate("""() => { confirmLive("open", { symbol: "ABC", usd: 1 }).catch(() => {}); document.querySelector("#liveReview").close();
+                state.wallet = trade.info.wallet; window.cleanBtn = document.createElement("button"); cleanupWallet(cleanBtn); }""")
             page.wait_for_selector("#liveReview[open]")
+            page.wait_for_timeout(150)
+            ok(page.evaluate("cleanBtn.disabled"), "an earlier close does not cancel a new confirmation")
             ok("CLEANUP" in page.inner_text(".liveNote") and "Lanjut?" not in page.inner_text(".liveNote"), "cleanup asks once")
             look("cleanup", "#liveReview")
+            page.click("#liveReview [data-dismiss]")
+            page.wait_for_timeout(150)
+            ok(not page.evaluate("cleanBtn.disabled"), "cancelled cleanup can be started again")
             print(f"{w}x{h}", "PASS" if not fails else fails)
             failed |= bool(fails)
             page.close()
