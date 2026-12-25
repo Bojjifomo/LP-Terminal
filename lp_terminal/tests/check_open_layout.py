@@ -1,0 +1,106 @@
+"""Opening a ladder always shows its range: on the button, after a pick replaces a typed number, and in the last
+confirmation. 390x844 and 1280x800, offline.   Run: python3 lp_terminal/tests/check_open_layout.py [screenshot-dir]
+"""
+import os
+import sys
+import tempfile
+import threading
+import time
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+os.environ.update(LP_OFFLINE="1", LP_PRACTICE_MODE="true")
+
+from lp_terminal import web  # noqa: E402
+from lp_terminal.core import paper_arena as pa, ta_range  # noqa: E402
+from lp_terminal.tests.check_arena_layout import CONTRAST, FIT, ROW, TOUCH  # noqa: E402
+
+PLAN = {"ok": True, "plan": {"total": 1, "quoteSymbol": "USDC", "tickSpacing": 60, "realEnd": 65, "slices": [{"nearPct": i * 20, "farPct": i * 20 + 20, "amount": i + 1} for i in range(3)]}}
+
+
+def main(shots: Path | None) -> int:
+    from playwright.sync_api import sync_playwright
+    failed = False
+    with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
+        web.init_runtime()
+        web.DATA = Path(tmp)
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), web.Handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        browser = pw.chromium.launch(headless=True, executable_path=os.getenv("CHROME_BIN"))
+        for w, h in ((390, 844), (1280, 800)):
+            web._ARENA.clear()
+            bars = pa.sample_candles(bars=700, t_end=time.time(), sec=3600)
+            web.get_arena().feed = feed = ta_range.CandleFeed(lambda c, p, t, tf: bars, spacing=0)
+            web._POOL_CACHE["elysium"] = {"rows": [ROW] + [{**ROW, "pool": f"0x{i}"} for i in range(12)]}
+            feed.fetch("elysium", ROW["pool"], ROW["token"], "1h")
+            fails, sent = [], []
+            page = browser.new_page(viewport={"width": w, "height": h}, device_scale_factor=2 if shots else 1)
+            page.on("pageerror", lambda e: fails.append("pageerror " + str(e)))
+            page.on("dialog", lambda d: d.accept())
+            page.route("**/api/ladder/plan*", lambda r: r.fulfill(json=PLAN))
+
+            def ok(cond, name):
+                if not cond:
+                    fails.append(name)
+
+            def look(name, box):
+                for label, js in (("overflow", FIT), ("contrast", CONTRAST), *((("touch", TOUCH),) if w < 761 else ())):
+                    bad = page.evaluate(js, box)
+                    ok(not bad, f"{name} {label} {bad}")
+                if shots:
+                    page.screenshot(path=str(shots / f"open-{name}-{w}.png"))
+
+            def refuse(r):
+                sent.append(r.request.post_data_json)
+                r.fulfill(json={"ok": False, "error": "test"})
+
+            page.route("**/api/trade/open*", refuse)
+            page.goto(f"http://127.0.0.1:{srv.server_port}/")
+            page.wait_for_selector(".pcard" if w < 761 else "#pools tr[data-pool]")
+            # live wording, but nothing can be sent: the trade route above always refuses
+            page.evaluate("""() => { trade.ready = () => true; trade.why = () => ""; window.practice = () => false; window.quoteFunds = async () => null;
+                trade.info = { ...trade.info, practice: false, wallet: "0x1", local: true }; window.syncDesk = async () => ({ practice: false, items: [] }); window.locked = () => ""; }""")
+            page.evaluate("openZap(state.data.rows[0], 100)")
+            page.wait_for_selector(".rb-pick")
+            ok(page.locator("#rbBack").count() == 0, "no notice before anything is typed")
+            page.fill("#zBottom", "65")
+            page.wait_for_selector("#rbBody >> text=Range lu −65%")
+            ok("→ −65%" in page.inner_text("#zOpen"), "button names the typed range")
+            page.locator(".rb-pick").first.click()
+            page.wait_for_selector("#rbBack")
+            small = page.input_value("#zBottom")
+            ok(small != "65" and f"→ −{small}%" in page.inner_text("#zOpen"), "button names the picked range")
+            look("replaced", "#zBench")
+            with page.expect_response("**/api/ladder/plan*"):
+                page.click("#rbBack")
+                page.click("#zOpen")
+                ok("belum selesai dihitung" in page.inner_text("#zMsg") and not page.evaluate("document.querySelector('#liveReview').open"), "no opening on an old plan")
+            page.wait_for_selector("#rbBack", state="detached")
+            ok(page.input_value("#zBottom") == "65", "typed range is back")
+            page.wait_for_selector("#zLadder table")
+            page.click("#zOpen")
+            page.wait_for_selector("#liveReview[open]")
+            text = page.inner_text("#liveDetails")
+            ok("harga sekarang → −65%" in text and "Range" in text and "Slice" in text, "last confirmation names the range")
+            look("confirm", "#liveReview")
+            page.click("#signOff")
+            page.wait_for_selector("#zMsg .neg")
+            ok(len(sent) == 1 and sent[0]["bottom"] == 65, f"sends the shown range {sent}")
+            for body, want in (("{}", "→ −60%"), ("{bottom: 20, top: -5, slices: 2}", "−5% → −20%")):
+                page.evaluate(f"() => {{ confirmLive('open', {{ symbol: 'ABC', usd: 1, ...{body} }}).catch(() => {{}}); }}")
+                ok(want in page.inner_text("#liveDetails"), f"confirmation {want}")
+                page.evaluate("document.querySelector('#liveReview').close()")
+            print(f"{w}x{h}", "PASS" if not fails else fails)
+            failed |= bool(fails)
+            page.close()
+        browser.close()
+        srv.shutdown()
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    out = Path(sys.argv[1]) if len(sys.argv) > 1 else None
+    if out:
+        out.mkdir(parents=True, exist_ok=True)
+    sys.exit(main(out))
