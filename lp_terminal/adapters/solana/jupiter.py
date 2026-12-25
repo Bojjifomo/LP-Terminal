@@ -1,4 +1,4 @@
-"""Jupiter swap quotes for Solana tokens -> USDC."""
+"""Jupiter swap quotes for Solana tokens."""
 from __future__ import annotations
 
 import urllib.parse

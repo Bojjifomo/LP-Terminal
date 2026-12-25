@@ -781,6 +781,9 @@ const closePos = p => act(p, "/api/trade/close", { ids: idsOf(p) },
 const claimPos = p => act(p, "/api/trade/claim", { ids: idsOf(p), feesUsd: p.feesUsd || 0 },
   `Claim fee ${posName(p)} (${mU(p.feesUsd)})?\nLikuiditas tetap di tempat, cuma fee yang diambil.`, s => s.note || "fee diklaim");
 const shapeWord = p => p.posCount > 1 ? `${p.posCount} slice, lebar tiap slice sama seperti sekarang` : `1 range, lebar ${p.widthPct != null ? p.widthPct.toFixed(2) + "%" : "sama"}`;
+// What a sale ends in. A claim + swap on BNB always buys USDT; the rest follows the chain, or the pool's quote.
+const swapTo = p => ({ solana: "SOL", bnb: p.quoteSymbol, rh: p.quoteSymbol })[chainId()] || "USDC";
+const claimTo = p => chainId() === "bnb" ? "USDT" : swapTo(p);
 function swapCostNote(p) {
   const fees = Number(p.feesUsd || 0), val = Number(p.valueUsd || 0), lpFee = Number(p.lpFeePct || 0.3);
   if (p.state === "above") return `\n✓ Posisi 100% ${p.quoteSymbol} — tidak ada token yang perlu di-swap (biaya swap ≈ $0).`;
@@ -804,6 +807,10 @@ async function cleanupWallet(btn) {
     ? "CLEANUP wallet Solana\nJual sisa token dari posisi lu (≥ 0.005 SOL) ke SOL lewat Jupiter/DLMM + tutup empty token account (balikin rent SOL).\nSOL/wSOL/USDC/USDT nggak dijual. Lanjut?"
     : chainId() === "ink"
     ? "CLEANUP wallet Ink\nJual sisa token dari posisi lu (yang nilainya ≥ $1) ke USDC lewat KyberSwap, batal per token kalau > max loss di bawah harga pasar.\nUSDT0/USDC/USDG/ETH/WETH nggak dijual. Lanjut?"
+    : chainId() === "bnb"
+    ? "CLEANUP wallet BNB\nJual sisa token dari posisi lu (yang nilainya ≥ $1) ke USDT lewat KyberSwap, batal per token kalau hasilnya di bawah quote − slippage. Lanjut?"
+    : chainId() === "rh"
+    ? "CLEANUP wallet RH\nJual sisa token dari posisi lu (yang nilainya ≥ $1) ke USDG/ETH lewat pool terdalamnya, batal per token kalau > max loss di bawah harga pool.\nUSDG/ETH/WETH nggak dijual. Lanjut?"
     : "CLEANUP wallet\nJual sisa token dari posisi lu (yang nilainya ≥ $1) ke USDC/HYPE lewat pool terdalamnya, batal per token kalau > max loss di bawah harga pool.\nUSDC/HYPE/WHYPE nggak dijual. Lanjut?";
   if (!practice() && !confirm(confirmMsg)) return;
   btn.disabled = true;
@@ -913,9 +920,9 @@ function autoCell(p) {
   const presetOpts = `<option value="">⚡ preset…</option><option value="safe">🛡 Safe (TP+10 · Trail 5/−2 · BE+4 · Re · Claim $12)</option><option value="runner">📈 Runner (Trail 8/−3 · BE+5 · Re · Claim $12)</option><option value="flip_pro">🔁 Flip Pro (Flip Auto · Trail 10/−3 · Claim $15)</option><option value="scalp">⚡ Scalp (TP+5 · Trail 3/−1.5 · SL−10 · Claim $10)</option><option value="clear">✕ Matikan semua</option>`;
   return `<div class="tpbox autosels">
       <select class="tpsel" data-autopreset="${p.id}" title="1-klik pasang paket rule auto (TP + Trailing + Breakeven + Re-entry / Flip + Auto Claim)">${presetOpts}</select>
-      <select class="tpsel" data-autosel="tp" data-id="${p.id}" title="Auto TP: close semua NFT posisi ini + jual token ke USDC saat PnL ≥ target. Dicek server tiap ${state.pf.autoCheckSec || 60} detik selama LP Terminal jalan.">${tpOpts}</select>
-      <select class="tpsel" data-autosel="trail" data-id="${p.id}" title="Trailing stop: begitu PnL nyentuh target aktif, server lacak puncak PnL dan auto close+swap ke USDC kalau turun sekian % dari puncak.">${trailOpts}</select>
-      <select class="tpsel" data-autosel="claim" data-id="${p.id}" title="Auto Claim Hybrid (OR): total fee ≥ $X ATAU porsi shitcoin ≥ $Y (anti-dump) ATAU tiap N jam ATAU saat harga tembus atas range → claim (+ auto swap shitcoin ke USDC).">${claimOpts}</select>
+      <select class="tpsel" data-autosel="tp" data-id="${p.id}" title="Auto TP: close semua NFT posisi ini + jual token ke ${esc(swapTo(p))} saat PnL ≥ target. Dicek server tiap ${state.pf.autoCheckSec || 60} detik selama LP Terminal jalan.">${tpOpts}</select>
+      <select class="tpsel" data-autosel="trail" data-id="${p.id}" title="Trailing stop: begitu PnL nyentuh target aktif, server lacak puncak PnL dan auto close+swap ke ${esc(swapTo(p))} kalau turun sekian % dari puncak.">${trailOpts}</select>
+      <select class="tpsel" data-autosel="claim" data-id="${p.id}" title="Auto Claim Hybrid (OR): total fee ≥ $X ATAU porsi shitcoin ≥ $Y (anti-dump) ATAU tiap N jam ATAU saat harga tembus atas range → claim (+ auto swap shitcoin ke ${esc(claimTo(p))}).">${claimOpts}</select>
       <select class="tpsel" data-autosel="above" data-id="${p.id}" ${ask ? "disabled" : ""} title="${ask ? "Posisi ask: kalau harga naik nembus, flip yang balikin jadi bid" : `Auto re-entry: harga naik keluar range (semua jadi ${esc(p.quoteSymbol)}) dan bertahan ≥ +${g.reentryAbovePct ?? 5}% di atas batas atas, server close + buka bentuk yang sama lagi di harga sekarang${g.respectEntryCheck === false ? "" : ", nunggu entry check pool lolos (harga 1 jam ≤ +5%)"}.`}">${reOpts}</select>
       <select class="tpsel" data-autosel="flip" data-id="${p.id}" ${dis} title="Bid-ask flip: posisi yang ketembus ke bawah (jadi token) nggak dijual, dibuka lagi bentuk sama di ATAS harga; ask yang ketembus ke atas balik jadi ${esc(p.quoteSymbol)} di BAWAH harga.">${flipOpts}</select>
       <button class="linkbtn" data-act="auto" data-id="${p.id}" title="Stop loss, custom trailing stop, breakeven stop, custom auto claim, aksi turun, dan detail rule">⋯ lainnya</button>${extra}
@@ -945,14 +952,14 @@ async function setAutoSel(sel) {
   let ask = "";
   if (kind === "tp") {
     body.tp = +v || "";
-    ask = +v ? `Nyalain AUTO TP ${posName(p)} di PnL +${v}%?\n\nKalau PnL posisi ini sampai +${v}%, server close semua NFT-nya + jual token ke USDC pakai key di .env, tanpa nanya lagi.` : "";
+    ask = +v ? `Nyalain AUTO TP ${posName(p)} di PnL +${v}%?\n\nKalau PnL posisi ini sampai +${v}%, server close semua NFT-nya + jual token ke ${swapTo(p)} pakai key di .env, tanpa nanya lagi.` : "";
   } else if (kind === "trail") {
     if (!v) {
       body.trailStart = ""; body.trailDrop = "";
     } else {
       const [ts, td] = v.split(":").map(Number);
       body.trailStart = ts || ""; body.trailDrop = td || "";
-      ask = `Nyalain TRAILING STOP ${posName(p)} (aktif ≥ +${ts || 0}%, turun ${td}% dari puncak)?\n\nKalau PnL sempat naik ≥ +${ts || 0}% lalu turun ${td}% dari puncaknya, server close semua NFT + jual token langsung ke USDC pakai key di .env.`;
+      ask = `Nyalain TRAILING STOP ${posName(p)} (aktif ≥ +${ts || 0}%, turun ${td}% dari puncak)?\n\nKalau PnL sempat naik ≥ +${ts || 0}% lalu turun ${td}% dari puncaknya, server close semua NFT + jual token langsung ke ${swapTo(p)} pakai key di .env.`;
     }
   } else if (kind === "claim") {
     if (v === "off") {
@@ -960,7 +967,7 @@ async function setAutoSel(sel) {
     } else {
       const [cm, minU, tokU, hrs, onAb] = v.split(":");
       body.claimMode = cm; body.claimMinUsd = +minU || ""; body.claimMaxTokenUsd = +tokU || ""; body.claimEveryHours = +hrs || ""; body.claimOnAbove = onAb === "1";
-      ask = `Nyalain AUTO CLAIM (${cm === "claim_swap" ? "Claim + Swap shitcoin → USDC" : "Claim only"}) buat ${posName(p)}?\n\nTrigger: fee ≥ $${minU}${+tokU ? ` ATAU shitcoin ≥ $${tokU}` : ""}${+hrs ? ` ATAU tiap ${hrs} jam` : ""}${onAb === "1" ? " ATAU saat tembus atas range" : ""}.`;
+      ask = `Nyalain AUTO CLAIM (${cm === "claim_swap" ? "Claim + Swap shitcoin → " + claimTo(p) : "Claim only"}) buat ${posName(p)}?\n\nTrigger: fee ≥ $${minU}${+tokU ? ` ATAU shitcoin ≥ $${tokU}` : ""}${+hrs ? ` ATAU tiap ${hrs} jam` : ""}${onAb === "1" ? " ATAU saat tembus atas range" : ""}.`;
     }
   } else if (kind === "above") {
     body.above = v;
@@ -1038,7 +1045,7 @@ function openAuto(p) {
   const a = autoOf(p.id) || {}, g = autoGlobal();
   const norm = v => v === "rebalance" ? "reentry" : (v || "hold");
   const sel = (id, cur) => `<select id="${id}">${["hold", "reentry", "close"].map(v =>
-    `<option value="${v}" ${v === norm(cur) ? "selected" : ""}>${v === "hold" ? "diam (nggak ngapa-ngapain)" : v === "reentry" ? "re-entry: tutup + buka lagi range yang sama di harga itu" : "close + swap ke USDC"}</option>`).join("")}</select>`;
+    `<option value="${v}" ${v === norm(cur) ? "selected" : ""}>${v === "hold" ? "diam (nggak ngapa-ngapain)" : v === "reentry" ? "re-entry: tutup + buka lagi range yang sama di harga itu" : "close + swap ke " + esc(swapTo(p))}</option>`).join("")}</select>`;
   $("#modalCard").classList.remove("wide");
   $("#modalCard").innerHTML = `
     <h3>⚙ Auto · ${esc(posName(p))} ${qchip(p)} <span class="muted">#${p.positions[0].tokenId}${p.posCount > 1 ? " +" + (p.posCount - 1) : ""}</span></h3>
@@ -1050,7 +1057,7 @@ function openAuto(p) {
       <label>📈 Trailing stop — exit kalau turun dari puncak <span><input id="aTrDrop" value="${a.trailDrop || ""}" placeholder="off" inputmode="decimal"> %</span></label>
       <label>🛡 Breakeven stop — kunci di 0% setelah PnL ≥ <span><input id="aBe" value="${a.beAt || ""}" placeholder="off" inputmode="decimal"> %</span></label>
       <label>💰 Auto Claim mode
-        <select id="aClaimMode">${[["off", "off"], ["claim_swap", "Claim + auto swap shitcoin → USDC"], ["claim", "Claim saja (simpan di wallet)"]].map(([v, l]) => `<option value="${v}" ${v === (a.claimMode || "off") ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+        <select id="aClaimMode">${[["off", "off"], ["claim_swap", "Claim + auto swap shitcoin → " + esc(claimTo(p))], ["claim", "Claim saja (simpan di wallet)"]].map(([v, l]) => `<option value="${v}" ${v === (a.claimMode || "off") ? "selected" : ""}>${l}</option>`).join("")}</select></label>
       <label>💰 Claim jika total fee ≥ <span>$ <input id="aClaimMin" value="${a.claimMinUsd || ""}" placeholder="12" inputmode="decimal"></span></label>
       <label>💰 Claim anti-dump: porsi shitcoin fee ≥ <span>$ <input id="aClaimTok" value="${a.claimMaxTokenUsd || ""}" placeholder="8" inputmode="decimal"></span></label>
       <label>💰 Claim jadwal maks tiap <span><input id="aClaimHrs" value="${a.claimEveryHours || ""}" placeholder="6" inputmode="decimal"> jam</span></label>
@@ -1062,7 +1069,7 @@ function openAuto(p) {
     </div>
     ${a.peakPnlPct != null ? `<p class="muted">Puncak PnL tercatat: <b>${a.peakPnlPct >= 0 ? "+" : ""}${a.peakPnlPct}%</b>${a.trailStopPct != null ? ` · stop trailing saat ini di <b>${a.trailStopPct >= 0 ? "+" : ""}${a.trailStopPct}%</b>` : ""}</p>` : ""}
     <p class="muted">Re-entry = close, jual token ke ${esc(p.quoteSymbol)}, lalu buka lagi bentuk yang sama (${esc(shapeWord(p))}) pakai ${esc(p.quoteSymbol)} saja, tepat di bawah harga saat itu. Tidak ada token yang dibeli.</p>
-    <p class="muted">TP / SL / Trailing / Breakeven = close + swap langsung ke USDC via KyberSwap. Aksi range nunggu harga di luar <b>${g.holdSec}s</b>, jeda antar aksi <b>${g.cooldownSec}s</b>, maks <b>${g.maxPerDay}×</b>/hari, cuma kalau nilai posisi ≤ <b>${fmtUsd(g.maxNotionalUsd)}</b>. Ubah batas ini di ⚙ Auto (bar Portfolio).</p>
+    <p class="muted">TP / SL / Trailing / Breakeven = close + swap langsung ke ${esc(swapTo(p))}. Aksi range nunggu harga di luar <b>${g.holdSec}s</b>, jeda antar aksi <b>${g.cooldownSec}s</b>, maks <b>${g.maxPerDay}×</b>/hari, cuma kalau nilai posisi ≤ <b>${fmtUsd(g.maxNotionalUsd)}</b>. Ubah batas ini di ⚙ Auto (bar Portfolio).</p>
     <p class="warn">${practice() ? "PRACTICE MODE: auto cuma mensimulasikan, tidak ada yang dikirim." : "LIVE: kalau syaratnya kena, server mengirim transaksi pakai key di .env tanpa nanya lagi."} Re-entry = close, jual, buka lagi, berurutan. Kalau berhenti di tengah, rule dijeda dan nunggu lu.</p>
     <div class="acts"><button class="btn go" id="aSave">Simpan</button><button class="btn" id="aOff">Matikan semua</button><span class="spacer"></span><button class="btn" id="aClose">Tutup</button></div>
     <div class="res" id="aMsg"></div>`;
@@ -1804,6 +1811,18 @@ document.addEventListener("click", e => {
 // The server quotes KyberSwap (aggregator across every DEX on Elysium); the executor compares it with the
 // Uniswap pools and fills at the better one, at the quote minus the slippage you pick, or reverts.
 const sw = { tokens: [], token: null, pct: 100, slip: 1, seq: 0, timer: null, info: null };
+// Where the sale goes, from the server's "via → token" label, so the dialog names what the executor really buys.
+const swVia = () => String(sw.info?.swapLabel || "KyberSwap → USDC").split(" → ");
+const swTo = () => swVia()[1];
+const swFixed = () => ["solana", "rh"].includes(chainId());      // these executors only take max loss, no slippage
+const swLoss = () => Number(state.cfg?.cfg?.trade?.maxLossPct) || 5;
+const swRules = d => ({
+  solana: `Dijual ke <b>SOL</b> lewat <b>Jupiter</b>, atau pool Meteora kalau Jupiter nggak ada rute. Batal kalau hasilnya > ${swLoss()}% (max loss) di bawah harga pool.`,
+  rh: `Dijual lewat pool Uniswap v4 terdalamnya, jadi hasilnya <b>USDG atau ETH</b> sesuai pool itu. Batas rugi ${swLoss()}% (max loss) di bawah harga pool.`,
+  bnb: `Dijual ke <b>USDT</b> lewat <b>KyberSwap</b>. Batal kalau hasilnya di bawah quote − slippage.`,
+  ink: `Dijual ke <b>USDC</b> lewat <b>KyberSwap</b>. Batal kalau hasilnya di bawah quote − slippage, atau > ${swLoss()}% (max loss) di bawah harga pasar.`,
+})[chainId()] || `Semua token langsung dijual ke <b>USDC</b> lewat <b>KyberSwap</b> (aggregator seluruh DEX Elysium), dengan fallback pool Uniswap kalau ada.
+      Transaksi batal kalau hasilnya di bawah quote − slippage, atau quote-nya > ${d.maxBelowMarketPct}% di bawah harga pool (rute rusak). Ubah default di ⚙ → Swap.`;
 async function openSwap(token) {
   $("#modalCard").classList.remove("wide");
   $("#modalCard").innerHTML = `<h3>🔁 Swap</h3><p class="muted">Baca token di wallet…</p>`;
@@ -1813,7 +1832,7 @@ async function openSwap(token) {
   if (!d.ok) { $("#modalCard").innerHTML = `<h3>🔁 Swap</h3><p class="neg">${esc(d.error)}</p><div class="acts"><button class="btn" id="swClose">Tutup</button></div>`; $("#swClose").onclick = closeModal; return; }
   sw.info = d;
   sw.tokens = (d.tokens || []).slice().sort((a, b) => (b.valueUsd || 0) - (a.valueUsd || 0));
-  sw.slip = +store.get("swapSlip", d.slippagePct || 1);
+  sw.slip = swFixed() ? Math.min(3, swLoss()) : +store.get("swapSlip", d.slippagePct || 1);
   sw.token = token || (sw.tokens[0] && sw.tokens[0].token) || null;
   sw.pct = 100;
   paintSwap();
@@ -1823,26 +1842,25 @@ function paintSwap() {
   const opts = sw.tokens.map(t => `<option value="${esc(t.token || t.mint || "")}" ${(t.token || t.mint) === sw.token ? "selected" : ""}>${esc(tokLbl(t))} · ${fmtNum(t.balance)} · ${t.valueUsd ? mU(t.valueUsd) : "harga ?"}</option>`).join("");
   const chip = (attr, v, cur, label) => `<button class="btn mini ${+v === +cur ? "go" : ""}" ${attr}="${v}">${label}</button>`;
   const customVal = sw.token && !sw.tokens.some(t => t.token === sw.token) ? sw.token : "";
-  $("#modalCard").innerHTML = `<h3>🔁 Swap → USDC <span class="muted">${d.practice ? "PRACTICE: cuma simulasi" : "LIVE · KyberSwap"}</span></h3>
+  $("#modalCard").innerHTML = `<h3>🔁 Swap → ${esc(swTo())} <span class="muted">${d.practice ? "PRACTICE: cuma simulasi" : "LIVE · " + esc(swVia()[0])}</span></h3>
     <div class="aform">
-      ${sw.tokens.length ? `<label>Token wallet <select id="swTok">${opts}</select></label>` : `<p class="muted">Belum ada sisa token dari ladder. Paste alamat kontrak (CA) shitcoin di bawah buat swap langsung ke USDC via KyberSwap.</p>`}
-      <label>Atau CA token lain <input id="swCustom" value="${esc(customVal)}" placeholder="0x… (opsional, untuk token di luar daftar)" spellcheck="false" autocomplete="off"></label>
+      ${sw.tokens.length ? `<label>Token wallet <select id="swTok">${opts}</select></label>` : `<p class="muted">Belum ada sisa token dari ladder. Paste alamat kontrak (CA) shitcoin di bawah buat swap langsung ke ${esc(swTo())}.</p>`}
+      <label>Atau CA token lain <input id="swCustom" value="${esc(customVal)}" placeholder="${chainId() === "solana" ? "mint Solana" : "0x…"} (opsional, untuk token di luar daftar)" spellcheck="false" autocomplete="off"></label>
       <label>Berapa <span class="swchips">${[25, 50, 75, 100].map(v => chip("data-swpct", v, sw.pct, v === 100 ? "MAX" : v + "%")).join(" ")}</span></label>
-      <label>Slippage <span class="swchips">${[0.5, 1, 3, 5, 10].map(v => chip("data-swslip", v, sw.slip, v + "%")).join(" ")}
-        <input id="swSlip" value="${sw.slip}" inputmode="decimal" style="width:60px"> %</span></label>
+      ${swFixed() ? "" : `<label>Slippage <span class="swchips">${[0.5, 1, 3, 5, 10].map(v => chip("data-swslip", v, sw.slip, v + "%")).join(" ")}
+        <input id="swSlip" value="${sw.slip}" inputmode="decimal" style="width:60px"> %</span></label>`}
     </div>
-    <div id="swQuote" class="swquote muted">${sw.token ? "quote…" : "Pilih token atau paste CA 0x… buat quote KyberSwap → USDC."}</div>
-    <p class="muted small">Semua token langsung dijual ke <b>USDC</b> lewat <b>KyberSwap</b> (aggregator seluruh DEX Elysium), dengan fallback pool Uniswap kalau ada.
-      Transaksi batal kalau hasilnya di bawah quote − slippage, atau quote-nya > ${d.maxBelowMarketPct}% di bawah harga pool (rute rusak). Ubah default di ⚙ → Swap.</p>
-    <div class="acts"><button class="btn go" id="swGo" ${sw.token ? "" : "disabled"}>Swap → USDC</button><span class="spacer"></span><button class="btn" id="swClose">Tutup</button></div>`;
+    <div id="swQuote" class="swquote muted">${sw.token ? "quote…" : "Pilih token atau paste CA buat lihat quote."}</div>
+    <p class="muted small">${swRules(d)}</p>
+    <div class="acts"><button class="btn go" id="swGo" ${sw.token ? "" : "disabled"}>Swap → ${esc(swTo())}</button><span class="spacer"></span><button class="btn" id="swClose">Tutup</button></div>`;
   $("#swClose").onclick = closeModal;
   if ($("#swTok")) $("#swTok").onchange = e => { sw.token = e.target.value; if ($("#swCustom")) $("#swCustom").value = ""; $("#swGo").disabled = !sw.token; quoteSwap(); };
   $("#swCustom").oninput = e => {
-    const v = e.target.value.trim().toLowerCase();
-    if (/^0x[0-9a-f]{40}$/.test(v)) { sw.token = v; $("#swGo").disabled = false; quoteSwap(true); }
+    const sol = chainId() === "solana", v = sol ? e.target.value.trim() : e.target.value.trim().toLowerCase();      // a mint is case-sensitive
+    if ((sol ? /^[1-9A-HJ-NP-Za-km-z]{32,44}$/ : /^0x[0-9a-f]{40}$/).test(v)) { sw.token = v; $("#swGo").disabled = false; quoteSwap(true); }
     else if (!v && sw.tokens.length) { sw.token = $("#swTok") ? $("#swTok").value : sw.tokens[0].token; $("#swGo").disabled = !sw.token; quoteSwap(true); }
   };
-  $("#swSlip").oninput = e => { const v = parseFloat(e.target.value); if (v > 0 && v <= 50) { sw.slip = v; store.set("swapSlip", v); quoteSwap(true); } };
+  if ($("#swSlip")) $("#swSlip").oninput = e => { const v = parseFloat(e.target.value); if (v > 0 && v <= 50) { sw.slip = v; store.set("swapSlip", v); quoteSwap(true); } };
   $("#modalCard").querySelectorAll("[data-swpct]").forEach(b => b.onclick = () => { sw.pct = +b.dataset.swpct; paintSwap(); });
   $("#modalCard").querySelectorAll("[data-swslip]").forEach(b => b.onclick = () => { sw.slip = +b.dataset.swslip; store.set("swapSlip", sw.slip); paintSwap(); });
   $("#swGo").onclick = doSwap;
@@ -1855,20 +1873,22 @@ function quoteSwap(debounce) {
   sw.timer = setTimeout(async () => {
     const seq = ++sw.seq, el = $("#swQuote");
     if (!el) return;
-    el.innerHTML = `<span class="spin">⏳</span> quote KyberSwap → USDC…`;
+    el.innerHTML = `<span class="spin">⏳</span> quote ${esc(swVia().join(" → "))}…`;
     let r;
     try { r = await getJson(`/api/swap/quote?token=${sw.token}&pct=${sw.pct}&slippage=${sw.slip}`, null, 30000); } catch (e) { r = { ok: false, error: e.message }; }
     if (seq !== sw.seq || !$("#swQuote")) return;
     sw.last = r; sw.quotedAt=Date.now();
     if (!r.ok || !r.kyber) {
-      $("#swQuote").innerHTML = `<span class="warn">KyberSwap: ${esc(r.error || "nggak ada rute")}</span><br><span class="muted">Swap tetap bisa kalau ada pool Uniswap (batas ${esc(String(sw.info.maxBelowMarketPct))}% / max loss).</span>`;
+      $("#swQuote").innerHTML = `<span class="warn">${chainId() === "rh" ? "Quote belum tersedia di RH." : `${esc(swVia()[0])}: ${esc(r.error || "nggak ada rute")}`}</span><br><span class="muted">${{
+        solana: "Swap tetap bisa kalau ada pool Meteora (batas max loss).", rh: "Swap tetap bisa lewat pool Uniswap v4 (batas max loss).", bnb: "Coba lagi sebentar.", ink: "Coba lagi sebentar." }[chainId()]
+        || `Swap tetap bisa kalau ada pool Uniswap (batas ${esc(String(sw.info.maxBelowMarketPct))}% / max loss).`}</span>`;
       return;
     }
     const k = r.kyber, bad = r.belowPct != null && r.belowPct > sw.info.maxBelowMarketPct;
-    $("#swQuote").innerHTML = `<div class="swbig">${fmtNum(r.amount)} ${esc(r.symbol || "")} ${r.inUsd ? `<span class="muted">(${mU(r.inUsd)} di harga pool)</span>` : ""}</div>
+    $("#swQuote").innerHTML = `<div class="swbig">${fmtNum(r.amount)} ${esc(sw.tokens.find(t => t.token === sw.token)?.symbol || r.symbol || "")} ${r.inUsd ? `<span class="muted">(${mU(r.inUsd)} di harga pool)</span>` : ""}</div>
       <div class="swbig">→ <b>${fmtNum(k.out)} ${esc(r.quote)}</b> ${r.outUsd != null ? `<span class="muted">${mU(r.outUsd)}</span>` : ""}</div>
       <div>minimal diterima <b>${fmtNum(k.min)} ${esc(r.quote)}</b> (slippage ${r.slippagePct}%)${r.belowPct != null ? ` · <span class="${bad ? "neg" : r.belowPct > 5 ? "warn" : "pos"}">${r.belowPct > 0 ? r.belowPct.toFixed(1) + "% di bawah" : "di atas"} harga pool</span>` : ""}</div>
-      <div class="muted">rute KyberSwap: ${esc((k.dexes || []).join(", ") || "?")}${k.gasUsd ? ` · gas ≈ ${mU(k.gasUsd)}` : ""}</div>
+      <div class="muted">rute ${esc(swVia()[0])}: ${esc((k.dexes || []).join(", ") || "?")}${k.gasUsd ? ` · gas ≈ ${mU(k.gasUsd)}` : ""}</div>
       ${bad ? `<div class="neg">Quote ini kejauhan di bawah harga pool: KyberSwap nggak dipakai, terminal coba lewat pool Uniswap.</div>` : ""}`;
   }, debounce ? 450 : 0);
 }
@@ -1876,7 +1896,7 @@ async function doSwap() {
   const t = sw.tokens.find(x => x.token === sw.token), r = sw.last;
   if (!sw.token || !guard()) return;
   const sym = (t && t.symbol) || (r && r.symbol) || String(sw.token || "?").slice(0, 8);
-  const msg = `Swap ${sw.pct === 100 ? "SEMUA" : sw.pct + "%"} ${sym}${r && r.kyber ? ` → ≈ ${fmtNum(r.kyber.out)} ${r.quote} (minimal ${fmtNum(r.kyber.min)})` : " → USDC"}?\n\nSlippage ${sw.slip}%. Dikirim pakai key di .env.`;
+  const msg = `Swap ${sw.pct === 100 ? "SEMUA" : sw.pct + "%"} ${sym}${r && r.kyber ? ` → ≈ ${fmtNum(r.kyber.out)} ${r.quote} (minimal ${fmtNum(r.kyber.min)})` : " → " + swTo()}?\n\nSlippage ${sw.slip}%. Dikirim pakai key di .env.`;
 
   const b = $("#swGo");
   b.disabled = true; b.textContent = "jalan…";
@@ -1884,7 +1904,7 @@ async function doSwap() {
   try {
     const s = await trade.call("/api/trade/swap", { token: sw.token, pct: sw.pct, slippage: sw.slip });
     if (!s.ok) throw new Error(s.error);
-    toast(s.dryRun ? `🧪 swap ${sym} → USDC disimulasikan${s.note ? ": " + s.note : ""}` : `✓ ${sym} kejual → USDC${s.route ? " · " + s.route : ""}`);
+    toast(s.dryRun ? `🧪 swap ${sym} → ${swTo()} disimulasikan${s.note ? ": " + s.note : ""}` : `✓ ${sym} kejual → ${swTo()}${s.route ? " · " + s.route : ""}`);
     closeModal();
     if (state.wallet) loadPortfolio();
   } catch (e) { alert("Swap gagal: " + e.message); b.disabled = false; b.textContent = "Swap"; }
@@ -2329,8 +2349,8 @@ function openTightPlan(pool) {
     </div>
     <div id="pBody" class="muted" style="margin:10px 0">Hitung…</div>
     <div class="aform">
-      <label>Kalau harga NAIK lewat atas range <select id="pAbove"><option value="hold">diam</option><option value="reentry">re-entry (range sama, quote saja)</option><option value="close">close + swap → USDC</option></select></label>
-      <label>Kalau harga TURUN lewat bawah range <select id="pBelow"><option value="hold">diam</option><option value="reentry">re-entry (range sama, quote saja)</option><option value="close">close + swap → USDC</option></select></label>
+      <label>Kalau harga NAIK lewat atas range <select id="pAbove"><option value="hold">diam</option><option value="reentry">re-entry (range sama, quote saja)</option><option value="close">close + swap → ${esc(swapTo(card))}</option></select></label>
+      <label>Kalau harga TURUN lewat bawah range <select id="pBelow"><option value="hold">diam</option><option value="reentry">re-entry (range sama, quote saja)</option><option value="close">close + swap → ${esc(swapTo(card))}</option></select></label>
       <label>Take profit, PnL ≥ <span><input id="pTp" placeholder="off" inputmode="decimal"> %</span></label>
       <label>Stop loss, PnL ≤ −<span><input id="pSl" placeholder="off" inputmode="decimal"> %</span></label>
       <label>📈 Trailing stop (aktif +% / turun −%) <span><input id="pTrStart" placeholder="0" style="width:52px" inputmode="decimal">% / −<input id="pTrDrop" placeholder="off" style="width:52px" inputmode="decimal">%</span></label>

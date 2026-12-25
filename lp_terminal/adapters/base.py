@@ -192,6 +192,11 @@ def run_node(cmd: list[str], cwd: Path, timeout: int = 300, on_step=None, env: d
     return final_result("".join(out_buf), proc.returncode)
 
 
+def share(raw: int, pct: float) -> int:
+    """That percentage of an exact token amount, rounded down."""
+    return raw * round(pct * 100) // 10_000
+
+
 class BaseAdapter:
     def __init__(self, chain_id: str, data_dir: Path):
         self.chain_id = chain_id
