@@ -645,6 +645,7 @@ function openZap(r, size) {
         ${gateFails.length ? esc(gateFails.join(" · ")) : `Gate lolos · ${fmtPct(sizePct, 2)} dari TVL`}</div>
       ${[...warn, ...flags].map(x => `<div class="warn">${esc(x)}</div>`).join("")}`;
     cur = { sz, rawSz, bottom, top, slices, gateFails, flags, over: sz > maxUsd + 1e-9 };
+    if (trade.ready()) $("#zOpen").textContent = `${practice() ? "🧪 Simulasi ladder" : "⚡ Buka ladder"} · ${rangeWords(top, bottom)}`;
     paintFunds();
     RangeBench.ask(cur);
     clearTimeout(planTimer);
@@ -677,6 +678,7 @@ function openZap(r, size) {
   RangeBench.mount(r, bottom => { $("#zBottom").value = bottom; draw(); });
   draw();
   ["#zSize", "#zBottom", "#zTop", "#zSlices"].forEach(s => { $(s).oninput = draw; });
+  $("#zBottom").addEventListener("input", () => RangeBench.typed(parseFloat($("#zBottom").value)));
   $("#zClose").onclick = closeModal;
   $("#zSkip").onclick = async () => {
     await post("/api/decide", { pool: r.pool, symbol: r.symbol, decision: "skip", sizeUsd: cur.sz,
@@ -692,7 +694,8 @@ function openZap(r, size) {
   }
   if (trade.ready()) quoteFunds(r).then(f => { funds = f; paintFunds(); });
   $("#zOpen").onclick = async () => {
-    if (!trade.ready() || !cur.plan) return;
+    if (!trade.ready()) return;
+    if (!cur.plan) { $("#zMsg").textContent = "Range baru belum selesai dihitung. Tunggu tabelnya muncul, lalu klik lagi."; return; }
     const over = [...cur.gateFails, ...(cur.over ? ["di atas cap loss budget"] : [])];
     if (over.length && !confirm(`Entry check bilang jangan:\n${over.join("\n")}\n\nTetap buka? (dicatat sebagai override)`)) return;
     const szLabel = isSolZap ? `${cur.rawSz} SOL (${fmtUsd(cur.sz)})` : fmtUsd(cur.sz);
@@ -1512,6 +1515,8 @@ function initDesk() {
   syncDesk();
   setInterval(()=>{if(!document.hidden && !desk.submitting) syncDesk();},5000);
 }
+// The range an open will use, in words. An empty field means the server falls back to the configured one.
+const rangeWords = (top, bottom) => `${Math.abs(+top) ? `−${Math.abs(+top)}%` : "harga sekarang"} → −${Math.abs(+bottom)}%`;
 async function confirmLive(action,body,summary="") {
   const dialog=$("#liveReview"), sign=$("#signOff"), row=rowOf(body.id);
   const swap=action==="swap" && sw.last?.ok && Date.now()-sw.quotedAt<=15000 && sw.token===body.token && sw.pct===body.pct && sw.slip===body.slippage ? sw.last:null;
@@ -1528,6 +1533,10 @@ async function confirmLive(action,body,summary="") {
     ["Estimasi gas",Number.isFinite(gas)?fmtUsd(gas):"Belum tersedia"],
     ["Batas rugi swap",max?max+"% per tahap termasuk slippage":quoteOnly?"Hanya terhadap quote":"—"],
     ["Slippage",sells?slip+"%":"Sesuai executor"]];
+  if (action==="open") {
+    const pos=posCfg();
+    labels.unshift(["Range",rangeWords(body.top??pos.rangeTopPct??0, body.bottom||pos.rangeBottomPct||60)],["Slice",String(body.slices||pos.ladderSlices||5)]);
+  }
   $("#liveDetails").innerHTML=`<h2>${esc(chainMeta().name)} / ${esc(action)}</h2>
     <p>${esc(body.symbol||body.token||body.pool||body.id||"Wallet")} · ${esc(short(trade.info.wallet))}</p>
     <p>${esc(summary)}</p>

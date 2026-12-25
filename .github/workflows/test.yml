@@ -54,3 +54,4 @@ jobs:
           python lp_terminal/tests/check_pro_layout.py
           python lp_terminal/tests/check_range_layout.py
           python lp_terminal/tests/check_swap_layout.py
+          python lp_terminal/tests/check_open_layout.py
