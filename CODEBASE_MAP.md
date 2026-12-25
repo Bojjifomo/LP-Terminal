@@ -175,6 +175,7 @@
 | `lp_terminal/tests/test_risk_roadmap.py` | 123 | Unit & endpoint tests for lp_terminal.core.risk_roadmap and journal/web integrations. | `TestRiskRoadmap` |
 | `lp_terminal/tests/test_ta_range.py` | 322 | TA formulas, candle cache, and range placement checked against the shipped planners of all four chains. | `bar`, `Indicators`, `Ladders`, `SignConvention`, `Clock`, `Feed` |
 | `lp_terminal/tests/test_payoff.py` | 144 | Liquidity, fee and cost identities. | `Value`, `CostsAndFees`, `Simulator` |
+| `lp_terminal/tests/test_backlog_fixes.py` | 68 | Parallel saves, auto checks without a cache file, partial re-entry amounts. | `Files`, `Reentry` |
 | `lp_terminal/tests/test_range_bench.py` | 91 | Measured ranges, thin data and the range route. | `Measure`, `Route` |
 | `lp_terminal/tests/test_paper_arena.py` | 368 | Race fairness, persistence, auto-shadow matching, ranking. | `facts`, `Base`, `Race`, `Lifecycle`, `Shadow`, `result`, `Ranking`, `Paths` |
 | `lp_terminal/tests/test_edge_lab.py` | 76 | LOTO, held-out rules, real/paper separation. | `trade`, `run`, `Loto`, `Replay`, `Wall` |

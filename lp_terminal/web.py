@@ -47,6 +47,7 @@ AUTO_PRESETS: dict[str, dict] = {
 
 ADAPTERS: dict[str, EvmAdapter | SolanaAdapter] = {}
 STORES: dict[str, auto.Store] = {}
+_prefs_lock = threading.Lock()
 _watch_lock = threading.Lock()
 
 
@@ -81,9 +82,21 @@ def _jload(path: Path, default):
 
 def _jsave(path: Path, obj) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(obj, indent=1, default=str))
-    tmp.replace(path)
+    # One name per write: two threads sharing a temp file took it away from each other.
+    tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        tmp.write_text(json.dumps(obj, indent=1, default=str))
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _save_pf(cid: str, wallet: str, pf: dict) -> None:
+    """The disk copy only speeds up the next start. Failing to write it must not stop an auto-rule check."""
+    try:
+        _jsave(DATA / cid / "pf_cache.json", {"wallet": wallet.lower(), "data": pf})
+    except OSError as exc:
+        backlog.error("simpan cache portfolio", cid, exc)
 
 
 def get_watchlist(chain_id: str) -> list[dict]:
@@ -295,7 +308,7 @@ def _refresh_pf_bg(cid: str, w: str) -> None:
             with _CACHE_LOCK:
                 _PF_CACHE[ckey] = fresh
             if w:
-                _jsave(DATA / cid / "pf_cache.json", {"wallet": w.lower(), "data": fresh})
+                _save_pf(cid, w, fresh)
         except Exception as exc:
             backlog.error("sync portfolio", cid, exc)
             print(f"[pf:{cid}] background refresh failed", file=sys.stderr, flush=True)
@@ -332,7 +345,7 @@ def get_portfolio(chain_id: str, wallet_override: str = "", force: bool = False)
         with _CACHE_LOCK:
             _PF_CACHE[ckey] = pf
         if w:
-            _jsave(DATA / cid / "pf_cache.json", {"wallet": w.lower(), "data": pf})
+            _save_pf(cid, w, pf)
     with _CACHE_LOCK:
         cached_pools = _POOL_CACHE.get(cid)
     engines.enrich_portfolio_apy(cid, pf, cached_pools)
@@ -717,12 +730,33 @@ def run_trade_action(chain_id: str, action: str, params: dict, *, decision=None)
         backlog.end(heard, result)
 
 
+def _reopen_gap(raw: dict | None) -> str:
+    """After a reenter that stopped halfway: how much SOL is back in the pool and how much is not."""
+    try:
+        opened, ask = raw.get("opened") or {}, float(raw.get("reopenSol") or 0)
+        rows = opened.get("results") or []
+        done = sum(float(r["sol"]) for r in rows if r.get("ok") is True)
+        unsure = sum(float(r["sol"]) for r in rows if r.get("ok") is not True and r.get("signature"))
+        idle = ask - done - unsure
+        if raw.get("ok") or opened.get("ok") or not ask > 0 or not (done >= 0 and unsure >= 0 and idle > -1e-6):
+            return ""
+        parts = [f"Dari {ask:.2f} SOL, yang pasti kebuka lagi {done:.2f} SOL."]
+        if unsure > 0:
+            parts.append(f"{unsure:.2f} SOL masih dicek.")
+        if idle > 0.005:
+            parts.append(f"{idle:.2f} SOL belum dikirim, jadi masih di wallet.")
+        return " ".join(parts)
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return ""
+
+
 def _run_trade_action(chain_id: str, action: str, params: dict, decision) -> dict:
     arena_ids = _arena_before_trade(chain_id, action, params)
     if practice_mode():
         res = _dispatch(chain_id, action, params)
         _arena_after_trade(chain_id, action, params, res, arena_ids)
         return res
+    seen: dict = {}
     def execute():
         if params.get("_auto") and cockpit.paused(DATA):
             return dict(ok=False, sent=False, retryable=True, notReady=True, error="Auto paused")
@@ -742,7 +776,7 @@ def _run_trade_action(chain_id: str, action: str, params: dict, decision) -> dic
                     return refusal
                 if params.get("_auto") and cockpit.paused(DATA):
                     return preflight.rejected("auto_paused")
-                res = _dispatch(chain_id, action, params)
+                res = seen["result"] = _dispatch(chain_id, action, params)
         else:
             res = _dispatch(chain_id, action, params)
         if action == "claim" and params.get("_convert") and res.get("ok") and not res.get("dryRun") and not res.get("noop"):
@@ -763,6 +797,14 @@ def _run_trade_action(chain_id: str, action: str, params: dict, decision) -> dic
         # An unreadable trace or failed final write cannot prove non-submission.
         problems.record(f"trade {action}", exc, chain=chain_id)
         result = execution.unknown(action)
+    if chain_id == "solana" and action == "reenter" and not result.get("ok"):
+        gap = _reopen_gap(seen.get("result"))
+        if gap:                                    # the stored record keeps no amounts, so say it here
+            result["error"] = f"{result.get('error') or 'Re-entry belum selesai.'} {gap}"
+            try:
+                notify.send(f"[SOL] Re-entry {str(params.get('symbol') or '')[:20]} belum lengkap. {gap}")
+            except Exception as exc:
+                backlog.error("kirim notifikasi", chain_id, exc)
     if not result.get("ok"):
         # Refused, locked, expired and unknown outcomes all end here, also when no step was ever logged.
         problems.record(f"trade {action} result", result.get("error") or result.get("status") or "failed", chain=chain_id,
@@ -1329,9 +1371,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True, "cleared": feed.clear(), **feed.recent()})
             if u.path == "/api/prefs":
                 p = DATA / ch / "ui_prefs.json"
-                cur = _jload(p, {})
-                cur.update(body if isinstance(body, dict) else {})
-                _jsave(p, cur)
+                with _prefs_lock:
+                    cur = _jload(p, {})
+                    cur.update(body if isinstance(body, dict) else {})
+                    _jsave(p, cur)
                 return self._json(cur)
             if u.path == "/api/watchlist":
                 return self._json({"ok": True, "rows": toggle_watchlist(ch, str(body.get("pool") or ""), str(body.get("symbol") or ""))})
