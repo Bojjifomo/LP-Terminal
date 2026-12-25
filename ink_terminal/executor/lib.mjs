@@ -85,16 +85,61 @@ export const v4Act = {
 };
 export const packV4 = (acts, params) => ab.encode(["bytes", "bytes[]"], ["0x" + acts.map(x => x.toString(16).padStart(2, "0")).join(""), params]);
 
-export async function getProvider() {
-  let last;
-  for (const url of RPCS) {
-    try {
-      const p = new ethers.JsonRpcProvider(url, CHAIN_ID, { staticNetwork: true, batchMaxCount: 40 });
-      if (BigInt(await p.send("eth_chainId", [])) !== BigInt(CHAIN_ID)) throw Error("Wrong network");
-      return p;
-    } catch (e) { last = e; }
+const READS = new Set(["eth_chainId", "eth_blockNumber", "eth_call", "eth_estimateGas", "eth_getBalance", "eth_getTransactionCount", "eth_getTransactionReceipt",
+  "eth_getTransactionByHash", "eth_getBlockByNumber", "eth_getLogs", "eth_getCode", "eth_gasPrice", "eth_maxPriorityFeePerGas", "eth_feeHistory"]);
+// The chain itself said no: another node would say the same. Every other error is about the node.
+export const chainSaidNo = e => e?.code === 3 || /revert|insufficient funds|gas required exceeds|out of gas|nonce too/i.test(String(e?.message || ""));
+
+// A public node can fail for a moment, and ethers then reports a healthy call as reverted ("missing revert data").
+// Reads move on to the next node. A signed transaction goes to one node, once.
+export class InkProvider extends ethers.JsonRpcProvider {
+  constructor(nodes) {
+    super("http://localhost", CHAIN_ID, { staticNetwork: true, batchMaxCount: 40 });
+    this.nodes = nodes.map(send => ({ send, checked: null }));
   }
-  throw Error(`RPC network: ${last?.shortMessage || last?.message || "gagal"}`);
+  async ask(node, payload) {
+    node.checked ||= node.send({ jsonrpc: "2.0", id: 1, method: "eth_chainId", params: [] }).then(([r]) => {
+      if (!r?.result || BigInt(r.result) !== BigInt(CHAIN_ID)) throw Error("Wrong network");
+    });
+    try { await node.checked; } catch (e) { node.checked = null; throw e; }
+    return node.send(payload);
+  }
+  async _send(payload) {
+    const list = [payload].flat(), done = new Map();
+    if (!list.every(p => READS.has(p.method))) return this.ask(this.nodes[0], payload);
+    for (const node of [...this.nodes]) {
+      const open = list.filter(p => !done.get(p.id)?.ok);
+      if (!open.length) break;
+      try {
+        for (const r of await this.ask(node, open.length === 1 ? open[0] : open)) {
+          const ok = r?.error ? chainSaidNo(r.error) : r?.result !== undefined;
+          if (ok || r?.error && !done.has(r.id)) done.set(r.id, { ok, r });
+        }
+      } catch {
+        if (this.nodes.length > 1 && this.nodes[0] === node) this.nodes.push(this.nodes.shift());   // dead: ask it last from now on
+      }
+    }
+    return list.map(p => done.get(p.id)?.r || { id: p.id, error: { message: "no node answered" } });
+  }
+  getRpcError(payload, resp) {
+    return READS.has(payload.method) && !chainSaidNo(resp.error) ? refuse("RPC Ink lagi gangguan. Coba lagi sebentar.") : super.getRpcError(payload, resp);
+  }
+}
+
+const httpNode = url => async payload => {
+  const req = new ethers.FetchRequest(url);
+  req.timeout = 10000;                                   // ethers waits five minutes by default
+  req.setThrottleParams({ maxAttempts: 2 });
+  req.setHeader("content-type", "application/json");
+  req.body = JSON.stringify(payload);
+  const res = await req.send();
+  res.assertOk();
+  return [res.bodyJson].flat();
+};
+export async function getProvider(nodes = RPCS.map(httpNode)) {
+  const p = new InkProvider(nodes);
+  await p.send("eth_chainId", []);
+  return p;
 }
 
 export async function readSlot0(pool, provider) {
@@ -171,6 +216,11 @@ export function agreedPrice(prices) {
 export async function ethUsd(provider) {
   const ticks = await Promise.all(ETH_POOLS.map(p => readSlot0(p, provider)));
   return agreedPrice(ticks.map(s => 1e12 / 1.0001 ** s.tick));      // token0 = USDT0 (6), token1 = WETH (18)
+}
+// The pool-based minimum, in quote units, as USDC (6 decimals).
+export function usdcFloor(floor, quoteDec, usd) {
+  if (!(usd > 0 && usd < 1e6)) throw Error("Invalid quote price");
+  return floor * BigInt(Math.round(usd * 1e6)) / 10n ** BigInt(quoteDec);
 }
 export const quoteUsd = (meta, eth) => STABLES.has(meta.quote) ? 1 : eth;
 

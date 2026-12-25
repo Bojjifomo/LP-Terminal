@@ -181,7 +181,8 @@ CHAINS: dict[str, dict] = {
         "defaultQuote": "USDT0",
         "quotes": ["ETH", "WETH", "USDT0", "USDC", "USDG"],
         "dexLabel": "Uniswap v4/v3 · Aero/Velo Slipstream",
-        "swapLabel": "KyberSwap → USDT0",
+        "swapLabel": "KyberSwap → USDC",
+        "swapTo": ("usdcToken", "USDC", 6),      # pools may be quoted in USDT0, swaps always end in USDC
         "explorerTx": "https://explorer.inkonchain.com/tx/",
         "explorerAddr": "https://explorer.inkonchain.com/address/",
         "dexscreener": "ink",

@@ -42,7 +42,10 @@ window.Backlog = (function () {
     if (t && !(box && box.contains(t))) crumb("klik " + (t.textContent || t.id || t.tagName).trim().replace(/\s+/g, " ").slice(0, 60));
   }, true);
   // The server logs its own failures. What it can't see is a request that never got an answer.
-  let down = 0, slow = false, lost = "";
+  let down = 0, slow = false, lost = "", beat = Date.now(), froze = 0;
+  // Two seconds between beats. A long gap means the browser itself stood still (sleep, covered window), so its timers ran late.
+  const pulse = () => { const now = Date.now(); if (now - beat > 7000) froze = now; beat = now; };
+  setInterval(pulse, 2000);
   window.fetch = async function (url, opt) {
     const path = String((url && url.url) || url).split("?")[0], t = Date.now(), away = document.hidden;
     try {
@@ -55,7 +58,8 @@ window.Backlog = (function () {
       return r;
     } catch (e) {
       const sec = ((Date.now() - t) / 1000).toFixed(1);
-      if (away || document.hidden || sec > 180) crumb(`${path} putus waktu tab tidur, ${sec} detik`);   // the browser froze, not the server
+      pulse();
+      if (away || document.hidden || froze >= t || sec > 180) crumb(`${path} putus waktu browser tidur, ${sec} detik`);   // the browser froze, not the server
       else if (path.startsWith("/api/")) { down++; slow = slow || e.name === "AbortError"; lost = `${path} setelah ${sec} detik (${e.name})`; crumb(`${path} nggak dijawab, ${sec} detik`); }
       throw e;
     }

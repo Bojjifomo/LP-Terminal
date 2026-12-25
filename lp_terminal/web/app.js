@@ -792,7 +792,7 @@ function swapCostNote(p) {
 }
 const positionRefs = p => ["solana","rh"].includes(chainId()) ? {ids:idsOf(p)} : {};
 const swapPos = p => act(p, "/api/trade/closeswap", positionRefs(p),
-  `CLOSE + SWAP ${posName(p)}\nClose, lalu jual token yang keluar ke ${p.quoteSymbol} (batal kalau > max loss di bawah harga pool).${swapCostNote(p)}\n\nLanjut?`,
+  `CLOSE + SWAP ${posName(p)}\nClose, lalu jual token yang keluar ke ${chainId() === "ink" ? "USDC" : p.quoteSymbol} (batal kalau > max loss di bawah harga pool).${swapCostNote(p)}\n\nLanjut?`,
   s => s.dryRun ? "Close lolos; jual token baru jalan kalau live." : "closed + swapped");
 const reenterPos = p => act(p, "/api/trade/reenter", positionRefs(p),
   `RE-ENTRY ${posName(p)}\n1) Close (fee ikut)\n2) Jual token yang keluar ke ${p.quoteSymbol} (batal kalau > max loss di bawah harga pool)\n3) Buka lagi dengan bentuk yang sama: ${shapeWord(p)}, ${p.quoteSymbol} saja, tepat di bawah harga sekarang${swapCostNote(p)}\n\nTidak ada token yang dibeli. Lanjut?`,
@@ -803,7 +803,7 @@ async function cleanupWallet(btn) {
   const confirmMsg = chainId() === "solana"
     ? "CLEANUP wallet Solana\nJual sisa token dari posisi lu (≥ 0.005 SOL) ke SOL lewat Jupiter/DLMM + tutup empty token account (balikin rent SOL).\nSOL/wSOL/USDC/USDT nggak dijual. Lanjut?"
     : chainId() === "ink"
-    ? "CLEANUP wallet Ink\nJual sisa token dari posisi lu (yang nilainya ≥ $1) ke USDT0 lewat KyberSwap, batal per token kalau > max loss di bawah harga pasar.\nUSDT0/USDC/USDG/ETH/WETH nggak dijual. Lanjut?"
+    ? "CLEANUP wallet Ink\nJual sisa token dari posisi lu (yang nilainya ≥ $1) ke USDC lewat KyberSwap, batal per token kalau > max loss di bawah harga pasar.\nUSDT0/USDC/USDG/ETH/WETH nggak dijual. Lanjut?"
     : "CLEANUP wallet\nJual sisa token dari posisi lu (yang nilainya ≥ $1) ke USDC/HYPE lewat pool terdalamnya, batal per token kalau > max loss di bawah harga pool.\nUSDC/HYPE/WHYPE nggak dijual. Lanjut?";
   if (!practice() && !confirm(confirmMsg)) return;
   btn.disabled = true;
@@ -1674,7 +1674,7 @@ function renderPortfolio() {
     const dis = busy ? "disabled" : "";
     const btns = `<button class="btn ${exit ? "danger" : ""}" data-act="close" data-id="${p.id}" ${dis}>${exit ? "Exit → close" : "Close"}</button>
       <button class="btn" data-act="claim" data-id="${p.id}" ${p.feesUsd > 0 && !busy ? "" : "disabled"}>Claim</button>
-      <button class="btn" data-act="swap" data-id="${p.id}" ${dis} title="Close + jual token ke ${esc(p.quoteSymbol)}">Close+swap</button>
+      <button class="btn" data-act="swap" data-id="${p.id}" ${dis} title="Close + jual token ke ${chainId() === "ink" ? "USDC" : esc(p.quoteSymbol)}">Close+swap</button>
       <button class="btn ${state.depthOpen[p.id] ? "on" : ""}" data-act="depth" data-id="${p.id}" title="Liquidity depth pool di sekitar posisi ini">📊 Depth</button>
       <button class="btn go" data-act="reenter" data-id="${p.id}" ${dis} title="Close + jual token ke ${esc(p.quoteSymbol)} + buka lagi range yang sama (${esc(p.quoteSymbol)} saja) di harga sekarang">Re-entry</button>${flipBtn(p, dis)}`;
     const res = busy ? `<div class="res rowres muted">⏳ ${esc(busy)}</div>` : note ? `<div class="res rowres ${note.ok ? "" : "neg"}">${note.html}</div>` : "";

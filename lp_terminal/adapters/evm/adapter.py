@@ -263,8 +263,8 @@ class EvmAdapter(BaseAdapter):
             return {"ok": False, "error": "saldo token di wallet 0"}
         dec = _erc20_decimals(self.meta, addr)
         sell_raw = int(raw * max(1.0, min(100.0, pct)) / 100)
-        q_addr = self.meta["contracts"]["usdc"]
-        q_sym = self.meta["defaultQuote"]
+        key, q_sym, q_dec = self.meta.get("swapTo") or ("usdc", self.meta["defaultQuote"], int(self.meta["contracts"].get("quoteDecimals") or 6))
+        q_addr = self.meta["contracts"][key]
         slug = self.meta["contracts"].get("kyberSlug")
         out = {"ok": True, "chain": self.chain_id, "token": addr, "amount": sell_raw / 10 ** dec,
                "quote": q_sym, "slippagePct": slippage}
@@ -272,7 +272,6 @@ class EvmAdapter(BaseAdapter):
             return {**out, "kyber": None, "error": f"KyberSwap belum mendukung {self.meta['name']}; eksekusi pakai pool Uniswap v4"}
         try:
             k = kyber.quote(slug, addr, q_addr, sell_raw)
-            q_dec = int(self.meta["contracts"].get("quoteDecimals") or 6)
             got = k["amountOut"] / (10 ** q_dec)
             worst = got * (1 - slippage / 100)
             out.update(kyber={"out": got, "min": worst, "dexes": k["dexes"], "gasUsd": k["gasUsd"]},
