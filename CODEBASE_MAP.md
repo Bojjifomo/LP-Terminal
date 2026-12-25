@@ -136,7 +136,7 @@
 | `lp_terminal/adapters/__init__.py` | 1 | Chain adapters for LP Terminal (EVM: Elysium + RH; Solana: Meteora DLMM). | – |
 | `lp_terminal/adapters/base.py` | 228 | Common helpers and abstract interface for every chain adapter. | `ssl_context`, `http_json`, `rank_ping`, `ping_payload`, `mark_clones`, `run_node`, `BaseAdapter` |
 | `lp_terminal/adapters/evm/__init__.py` | 1 | EVM adapter package (shared by Elysium & Robinhood Chain). | – |
-| `lp_terminal/adapters/evm/adapter.py` | 356 | Shared EVM Adapter for Elysium (99901) and Robinhood Chain (4663). | `EvmAdapter` |
+| `lp_terminal/adapters/evm/adapter.py` | 355 | Shared EVM Adapter for Elysium (99901) and Robinhood Chain (4663). | `EvmAdapter` |
 | `lp_terminal/adapters/evm/keccak.py` | 61 | Keccak-256 (the Ethereum hash) in pure Python (copied from rh_wallet_finder). | `keccak256`, `selector`, `topic` |
 | `lp_terminal/adapters/evm/kyber.py` | 36 | KyberSwap aggregator quotes for EVM chains (e.g. Elysium -> USDC). | `quote` |
 | `lp_terminal/adapters/solana/__init__.py` | 1 | Solana Meteora DLMM + Jupiter adapter package. | – |
@@ -145,7 +145,7 @@
 | `lp_terminal/core/__init__.py` | 1 | Shared chain-agnostic core modules for LP Terminal. | – |
 | `lp_terminal/core/auto.py` | 587 | Auto rules per position: take profit, stop loss, and what to do when the price leaves the range. | `clean_global`, `clean_rule`, `is_empty`, `next_to_price`, `decide_claim`, `decide`, `Store`, `run_once` |
 | `lp_terminal/core/backlog.py` | 466 | Today's record of every action, executor output, timing and error, scrubbed of secrets and deleted at midnight. Never raises into a trade. | `scrub`, `begin`, `step`, `exception`, `watch`, `end`, `tap`, `error`, `report` |
-| `lp_terminal/core/chains.py` | 181 | Chain registry for LP Terminal: Elysium (EVM), Robinhood Chain (EVM), and Solana (Meteora DLMM). | `get_chain` |
+| `lp_terminal/core/chains.py` | 236 | Chain registry for LP Terminal: Elysium (EVM), Robinhood Chain (EVM), and Solana (Meteora DLMM). | `get_chain` |
 | `lp_terminal/core/edge_lab.py` | 128 | LOTO expectancy and held-out stop/max-hold replay. Real journal and paper races load separately. | `real_trades`, `paper_trades`, `replay`, `analyse`, `view`, `sample_view` |
 | `lp_terminal/core/feed.py` | 133 | Live multi-chain activity feed (persisted to data/activity_log.jsonl). | `init`, `task_start`, `task_update`, `task_end`, `start`, `step`, `finish`, `clear` |
 | `lp_terminal/core/filters.py` | 147 | Entry check for one pool: gates (must pass), flags (warnings), and the verdict. | `best_fee_pct_day`, `fee_pace_24h`, `vol_mcap_24h`, `vol_mcap_fit`, `evaluate`, `max_position_usd`, `planned_size_usd` |
@@ -186,6 +186,8 @@
 | `lp_terminal/tests/test_backlog.py` | 248 | Backlog keeps the cause, hides secrets, clears daily, never changes a trade. | `Cause`, `Isolation`, `Secrets`, `Daily`, `Http` |
 | `lp_terminal/tests/test_ink.py` | 238 | Ink registry, pool facts, trades, gate, alerts and tape, offline. | `Registry`, `PoolFacts`, `Trades`, `GateAndAlerts`, `Tape` |
 | `lp_terminal/tests/test_ink.mjs` | 84 | Ink ladder maths, hook and route refusals, native proceeds. | – |
+| `lp_terminal/tests/test_ink_swap.mjs` | 140 | Ink swaps end in USDC (local chain), and reads move to the next RPC node when one fails. | `world` |
+| `lp_terminal/tests/test_ink_usdc.py` | 35 | Ink quote, label and slow-read wording. | `InkUsdc` |
 | `lp_terminal/tests/check_ink_layout.py` | 116 | Browser check of the Ink chain at 390x844 and 1280x800. | `pool`, `seed`, `main` |
 | `lp_terminal/tests/check_backlog_layout.py` | 141 | Browser check of the backlog dialog at 390x844 and 1280x800. | `seed`, `main` |
 | `lp_terminal/web/app.js` | 2688 | Elysium Terminal web: Uniswap v4 + v3 on Elysium. Entry check, PING, watchlist, ladder zap, portfolio. | `showFatal`, `nice`, `spark`, `getJson`, `safeRow`, `loadPools`, `runSearch`, `loadWatch` |
@@ -194,7 +196,7 @@
 | `lp_terminal/web/payoff_sim.js` | 157 | Payoff simulator and Apply TA Range in the pool detail. | `window.PayoffSim` |
 | `lp_terminal/web/range_bench.js` | 53 | Measured ranges inside the open-LP form. | `window.RangeBench` |
 | `lp_terminal/web/edge_lab.js` | 48 | Edge Lab view. | `window.EdgeLab` |
-| `lp_terminal/web/backlog.js` | 193 | Backlog dialog, browser error listener, report copy and download. | `window.Backlog` |
+| `lp_terminal/web/backlog.js` | 198 | Backlog dialog, browser error listener, report copy and download. | `window.Backlog` |
 | `lp_terminal/web/backlog.css` | 32 | Styles for the backlog dialog. | – |
 | `lp_terminal/web/paper_arena.css` | 116 | Styles for the three modules above. | – |
 | `lp_terminal/web/range_bench.css` | 16 | Styles for measured ranges. | – |
@@ -242,11 +244,11 @@
 | File | Lines | Purpose | Primary Exports / Symbols |
 | :--- | ---: | :--- | :--- |
 | `ink_terminal/chain.py` | 190 | Batched RPC reads, v4 pool keys, real LP fee, hook check | `calls`, `enrich`, `swap_fees` |
-| `ink_terminal/engine.py` | 453 | Pool scan, search, portfolio history, trades. `lp_terminal/web.py` calls this for chain `ink` | `pools`, `search`, `portfolio`, `plan`, `execute`, `InkAdapter` |
+| `ink_terminal/engine.py` | 455 | Pool scan, search, portfolio history, trades. `lp_terminal/web.py` calls this for chain `ink` | `pools`, `search`, `portfolio`, `plan`, `execute`, `InkAdapter` |
 | `ink_terminal/preflight.py` | 69 | Pre-sign gate with Ink's own probe, sharing the circuit breaker of `core/preflight.py` | `gate`, `probe` |
 | `ink_terminal/alerts.py` | 35 | Telegram alert for uncertain Ink trades (`core/notify.py` only accepts the first four chains) | `critical` |
-| `ink_terminal/executor/ink.mjs` | 450 | Signs: open, tight-open, close, claim, closeswap, reenter, flip, swap, cleanup. Reads: plan, portfolio, balances. `--dry-run` never signs | `run` |
-| `ink_terminal/executor/lib.mjs` | 254 | Pinned addresses, ABIs, ladder and tick maths, route check | `buildLadder`, `mirrorRanges`, `poolMeta`, `checkRoute` |
+| `ink_terminal/executor/ink.mjs` | 453 | Signs: open, tight-open, close, claim, closeswap, reenter, flip, swap, cleanup. Reads: plan, portfolio, balances. `--dry-run` never signs | `run` |
+| `ink_terminal/executor/lib.mjs` | 304 | Pinned addresses, ABIs, ladder and tick maths, route check | `buildLadder`, `mirrorRanges`, `poolMeta`, `checkRoute` |
 | `ink_terminal/executor/preflight.mjs` | 11 | Read-only price probe before the first signature | – |
 
 Ink's `top` is a distance BELOW spot, like Elysium and RH. `chains.CHAIN_ORDER` stays the original four; loop over `chains.ALL_CHAINS` for every chain.

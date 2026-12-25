@@ -55,6 +55,7 @@ python3 -m unittest discover -s lp_terminal/tests -v
 Isi `INK_WALLET` dan `INK_PRIVATE_KEY` di `.env`, lalu restart. `INK_RPC_URL` boleh kosong (pakai RPC publik).
 
 - Pool dibayar pakai USDT0, USDC, USDG, WETH, atau ETH. Sisain ETH sedikit buat gas (0.0003 ETH nggak pernah dipakai buat LP).
+- Swap, cleanup, dan close + swap selalu jadi USDC. Re-entry tetap pakai token bayar pool-nya, karena langsung dibuka lagi.
 - Fee pool dibaca dari chain, jadi pool 0% tetap tampil 0%. Pool v4 yang hook-nya ikut campur waktu LP masuk atau keluar diblokir.
 - Reward gauge (AERO/VELO) belum didukung: posisi dapat fee swap biasa, dan NFT yang lagi di-stake di gauge nggak kebaca.
 

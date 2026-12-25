@@ -278,6 +278,8 @@ def portfolio(wallet: str) -> dict | None:
     known = ids.get(wallet.lower()) or []
     res = run_ink(["--action", "portfolio", "--owner", wallet, *(["--v4-ids", ",".join(known)] if known else [])], timeout=90)
     if not res.get("ok"):
+        if res.get("status") == "confirmation_unknown":          # the runner's words for a trade; this was only a read
+            raise RuntimeError("RPC Ink kelamaan jawab. Portfolio belum kebaca, coba refresh.")
         raise RuntimeError(res.get("error") or "Portfolio Ink gagal dibaca")
     with _lock:
         ids = _load("v4_positions.json", {})

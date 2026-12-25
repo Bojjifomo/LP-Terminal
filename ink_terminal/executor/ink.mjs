@@ -370,7 +370,7 @@ export async function run(a) {
       if (token === ZERO && amount > free) amount = free;
       if (amount <= 0n && action === "cleanup") continue;
       if (amount <= 0n || amount > have) throw refuse("Saldo token nggak cukup.");
-      const r = await swap(token, USDT0, amount, slippage, maxLoss, signer, dry);
+      const r = await swap(token, L.USDC, amount, slippage, maxLoss, signer, dry);
       if (action === "swap") return dry ? simulated(r) : r;
       sold.push({ token, symbol: t.symbol, ...r });
     }
@@ -402,6 +402,7 @@ export async function run(a) {
   }
 
   const held = await balanceOf(meta.base, owner, provider), heldQ = await balanceOf(meta.quote, owner, provider);
+  const outUsd = action === "closeswap" ? L.quoteUsd(meta, L.STABLES.has(meta.quote) ? 1 : await L.ethUsd(provider)) : null;   // before closing: a missing price stops here
   const got = await withdraw(meta, olds, action === "claim", signer), txs = [got.hash];
   const eth = L.STABLES.has(meta.quote) ? 1 : await L.ethUsd(provider).catch(() => null);
   const basePx = (() => { const p = 1.0001 ** meta.tick * 10 ** (meta.dec0 - meta.dec1); return meta.quoteIs0 ? 1 / p : p; })();
@@ -412,12 +413,14 @@ export async function run(a) {
 
   const settle = async (token, before, amount) => token === ZERO ? amount : waitForDelta(() => balanceOf(token, owner, provider), before, amount);
   let sale = null;
-  if (action !== "flip" && got.base > 0n) {
+  // Close + swap ends in USDC, whatever the pool is quoted in. A re-entry needs the pool's own quote.
+  const target = action === "closeswap" ? L.USDC : meta.quote;
+  if (action !== "flip" && got.base > 0n && meta.base !== target) {
     await settle(meta.base, held, got.base);
     const spot = await L.readSlot0(meta.pool, provider);
     checkTick(meta.tick, spot.tick);
     const floor = minimum(got.base, !meta.quoteIs0, spot.sqrtPriceX96, meta.fee / 1e6, maxLoss);
-    sale = await swap(meta.base, meta.quote, got.base, slippage, maxLoss, signer, false, floor);
+    sale = await swap(meta.base, target, got.base, slippage, maxLoss, signer, false, target === meta.quote ? floor : L.usdcFloor(floor, meta.quoteDec, outUsd));
     txs.push(sale.tx);
   }
   if (action === "closeswap") return { ...done, swap: sale };
