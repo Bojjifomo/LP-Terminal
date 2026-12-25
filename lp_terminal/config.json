@@ -34,6 +34,7 @@
     "ladderSlices": 5,
     "rangeTopPct": 0,
     "rangeBottomPct": -60,
+    "minRangePct": 30,
     "bankrollUsd": 8000,
     "lossBudgetPct": 5
   },
