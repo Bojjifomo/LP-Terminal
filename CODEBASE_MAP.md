@@ -193,10 +193,10 @@
 | `lp_terminal/tests/test_range_guard.py` | 74 | Narrow range rule and its server check. | `Rule`, `Server` |
 | `lp_terminal/tests/test_rh_swap.py` | 47 | RH swap share as an exact amount, or nothing sold. | `RhSwap` |
 | `lp_terminal/tests/check_swap_layout.py` | 89 | Swap dialog on every chain in a real browser. | `main` |
-| `lp_terminal/tests/check_open_layout.py` | 124 | The open form and the last confirmation always show the range. | `main` |
+| `lp_terminal/tests/check_open_layout.py` | 165 | The open form and the last confirmation always show the range. | `main` |
 | `lp_terminal/tests/check_ink_layout.py` | 116 | Browser check of the Ink chain at 390x844 and 1280x800. | `pool`, `seed`, `main` |
 | `lp_terminal/tests/check_backlog_layout.py` | 141 | Browser check of the backlog dialog at 390x844 and 1280x800. | `seed`, `main` |
-| `lp_terminal/web/app.js` | 2663 | Elysium Terminal web: Uniswap v4 + v3 on Elysium. Entry check, PING, watchlist, ladder zap, portfolio. | `showFatal`, `nice`, `spark`, `getJson`, `safeRow`, `loadPools`, `runSearch`, `loadWatch` |
+| `lp_terminal/web/app.js` | 2674 | Elysium Terminal web: Uniswap v4 + v3 on Elysium. Entry check, PING, watchlist, ladder zap, portfolio. | `showFatal`, `nice`, `spark`, `getJson`, `safeRow`, `loadPools`, `runSearch`, `loadWatch` |
 | `lp_terminal/web/index.html` | 216 | – | – |
 | `lp_terminal/web/paper_arena.js` | 200 | Arena view: leaderboard, race inspector, launch and settings. | `window.PaperArena` |
 | `lp_terminal/web/payoff_sim.js` | 157 | Payoff simulator and Apply TA Range in the pool detail. | `window.PayoffSim` |
@@ -205,7 +205,7 @@
 | `lp_terminal/web/backlog.js` | 198 | Backlog dialog, browser error listener, report copy and download. | `window.Backlog` |
 | `lp_terminal/web/backlog.css` | 32 | Styles for the backlog dialog. | – |
 | `lp_terminal/web/paper_arena.css` | 116 | Styles for the three modules above. | – |
-| `lp_terminal/web/range_bench.css` | 19 | Styles for measured ranges. | – |
+| `lp_terminal/web/range_bench.css` | 21 | Styles for measured ranges. | – |
 | `lp_terminal/web/multichain.js` | 81 | Multi-chain bridge for LP Terminal (Elysium · RH · Solana DLMM). | – |
 | `lp_terminal/web/style.css` | 454 | – | – |
 | `lp_terminal/web/theme.css` | 532 | – | – |

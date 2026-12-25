@@ -597,7 +597,7 @@ async function quickZap(r, size) {
     const s = await trade.call("/api/trade/open", { pool: r.pool, symbol: r.symbol, usd: size, override: false });
     toast(s.ok ? (s.dryRun ? `✓ Simulasi ${r.symbol} lolos` : `✓ Ladder ${r.symbol} kebuka`) : `✗ ${s.error || "gagal"}`);
     if (!s.ok) alert(s.error || "gagal");
-  } catch (e) { toast("✗ " + e.message); alert(e.message); }
+  } catch (e) { if (e.message !== "Dibatalkan") { toast("✗ " + e.message); alert(e.message); } }
 }
 // What the executor really opened, next to what was asked. A pool's grid moves it a little; more than 5 points is said out loud.
 function openedRange(s, asked) {
@@ -632,7 +632,7 @@ function openZap(r, size) {
       <span class="spacer"></span><button class="btn" id="zClose">Tutup</button>
     </div><div class="res" id="zMsg">${exec ? `⚠ Executor: ${esc(exec)}` : ""}</div>`;
   $("#modal").classList.remove("hidden");
-  let cur = null, planTimer = null, planSeq = 0, funds = null;
+  let cur = null, planTimer = null, planSeq = 0, funds = null, early = false, said = false;
   const draw = () => {
     const rawSz = parseFloat($("#zSize").value) || 0;
     const sz = isSolZap ? rawSz * solPx : rawSz;
@@ -654,8 +654,18 @@ function openZap(r, size) {
     if (trade.ready()) $("#zOpen").textContent = `${practice() ? "🧪 Simulasi ladder" : "⚡ Buka ladder"} · ${rangeWords(top, bottom)}`;
     paintFunds();
     RangeBench.ask(cur);
+    early = false; say(""); planSeq++;           // a late answer for the old numbers is ignored
     clearTimeout(planTimer);
     planTimer = setTimeout(loadPlan, 350);
+  };
+  // One click is enough: clicked before the range is ready, it goes on to the confirmation by itself once the table is in.
+  // Editing the form cancels that. Nothing is sent without the confirmation.
+  const say = text => { if (said || text) $("#zMsg").textContent = text; said = !!text; };
+  const planDone = ok => {
+    const go = early;
+    early = false;
+    if (ok) say(""); else if (go) say("Range gagal dihitung. Belum ada yang dikirim. Klik lagi buat coba ulang.");
+    if (ok && go) $("#zOpen").click();
   };
   async function loadPlan() {
     const seq = ++planSeq;
@@ -665,10 +675,11 @@ function openZap(r, size) {
     if (isSolZap) planBody.sol = cur.rawSz;
     const p = await post("/api/ladder/plan", planBody).catch(e => ({ ok: false, error: e.message }));
     if (seq !== planSeq || !$("#zLadder")) return;
-    if (!p.ok) { $("#zLadder").innerHTML = `<span class="neg">${esc(p.error || "plan gagal")}</span>`; cur.plan = null; return; }
+    if (!p.ok) { $("#zLadder").innerHTML = `<span class="neg">${esc(p.error || "plan gagal")}</span>`; cur.plan = null; planDone(false); return; }
     const pl = isSolZap ? solanaPreview(p.plan) : p.plan;
     if (!pl?.slices?.length) {
       $("#zLadder").textContent="Rincian ladder belum tersedia. Refresh harga.";
+      planDone(false);
       return;
     }
     const mx = Math.max(...pl.slices.map(s => s.amount));
@@ -680,6 +691,7 @@ function openZap(r, size) {
       ${pl.slices.map((s, i) => `<tr><td>${i + 1}</td><td>−${s.nearPct.toFixed(1)}% → −${s.farPct.toFixed(1)}%</td>
         <td class="r">${isBnb && s.usd != null ? fmtUsd(s.usd) : s.amount.toPrecision(5)}</td><td><span class="lbar" style="width:${Math.round(s.amount / mx * 120)}px"></span></td></tr>`).join("")}</table>
       <div class="muted">${isSolZap ? `Rentang mengikuti bin step ${Number(pl.binStep)} bp.` : `Range nempel ke grid tick pool (spacing ${pl.tickSpacing || r.tickSpacing || "?"}), jadi angkanya sedikit beda dari yang diminta.`}</div>`;
+    planDone(true);
   }
   RangeBench.mount(r, bottom => { $("#zBottom").value = bottom; draw(); });
   draw();
@@ -701,9 +713,9 @@ function openZap(r, size) {
   if (trade.ready()) quoteFunds(r).then(f => { funds = f; paintFunds(); });
   $("#zOpen").onclick = async () => {
     if (!trade.ready()) return;
-    if (!cur.plan) { $("#zMsg").textContent = "Range baru belum selesai dihitung. Tunggu tabelnya muncul, lalu klik lagi."; return; }
-    const over = [...cur.gateFails, ...(cur.over ? ["di atas cap loss budget"] : [])];
-    if (over.length && !confirm(`Entry check bilang jangan:\n${over.join("\n")}\n\nTetap buka? (dicatat sebagai override)`)) return;
+    if (!cur.plan) { early = true; say("Menghitung range, habis ini langsung ke konfirmasi…"); clearTimeout(planTimer); loadPlan(); return; }
+    said = false;
+    const over = [...cur.gateFails, ...(cur.over ? [`${fmtUsd(cur.sz)} di atas cap loss budget ${fmtUsd(maxUsd)}`] : [])];
     const szLabel = isSolZap ? `${cur.rawSz} SOL (${fmtUsd(cur.sz)})` : fmtUsd(cur.sz);
     const btn = $("#zOpen"), message = $("#zMsg");
     if (message.dataset.operation || desk.submitting) return;
@@ -722,7 +734,7 @@ function openZap(r, size) {
             message.textContent=ladderStatus(active);
         },3000);
       }
-      const s = await trade.call("/api/trade/open", openBody);
+      const s = await trade.call("/api/trade/open", openBody, over.length ? `⚠ Entry check bilang jangan: ${over.join(" · ")}. Kalau dikirim, dicatat sebagai override.` : "");
       if (isSolZap && ["confirmation_unknown","partial"].includes(s.status) && s.operationId) {
         message.dataset.operation=s.operationId;
         message.textContent=ladderStatus(s);
@@ -821,18 +833,17 @@ async function cleanupWallet(btn) {
     : chainId() === "rh"
     ? "CLEANUP wallet RH\nJual sisa token dari posisi lu (yang nilainya ≥ $1) ke USDG/ETH lewat pool terdalamnya, batal per token kalau > max loss di bawah harga pool.\nUSDG/ETH/WETH nggak dijual. Lanjut?"
     : "CLEANUP wallet\nJual sisa token dari posisi lu (yang nilainya ≥ $1) ke USDC/HYPE lewat pool terdalamnya, batal per token kalau > max loss di bawah harga pool.\nUSDC/HYPE/WHYPE nggak dijual. Lanjut?";
-  if (!practice() && !confirm(confirmMsg)) return;
   btn.disabled = true;
   const old = btn.textContent;
   btn.textContent = "cleanup…";
   activity.kick();
   try {
-    const s = await trade.call("/api/trade/cleanup", {});
+    const s = await trade.call("/api/trade/cleanup", {}, confirmMsg.replace(/ Lanjut\?$/, ""));
     const lines = (s.tokens || []).map(t => `${tokLbl(t)}: ${t.status || t.cls || "ok"}`);
     if (s.closed) lines.push(`Closed ${s.closed} empty account (+${Number(s.rentSol || 0).toFixed(4)} SOL rent)`);
     alert(s.ok ? (s.dryRun ? "PRACTICE: simulasi.\n\n" : "Cleanup selesai.\n\n") + (lines.join("\n") || "Nggak ada sisa token.") : "Gagal: " + (s.error || "?"));
     loadPortfolio(true);
-  } catch (e) { alert("Gagal: " + (e.message || e)); }
+  } catch (e) { if (e.message !== "Dibatalkan") alert("Gagal: " + (e.message || e)); }
   finally { btn.disabled = false; btn.textContent = old; }
 }
 
@@ -1556,7 +1567,7 @@ async function confirmLive(action,body,summary="") {
   if (action==="reenter" && narrow!=null) labels.unshift(["Range",`sama kayak sekarang, lebar cuma ${pct1(narrow)}`]);
   $("#liveDetails").innerHTML=`<h2>${esc(chainMeta().name)} / ${esc(action)}</h2>
     <p>${esc(body.symbol||body.token||body.pool||body.id||"Wallet")} · ${esc(short(trade.info.wallet))}</p>
-    <p>${esc(summary)}</p>
+    <p class="liveNote${action==="open" ? " warn" : ""}">${esc(summary)}</p>
     <dl>${labels.map(([k,v])=>`<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>
     <p>Batas swap tidak mencakup gas, IL, atau perubahan harga selama beberapa transaksi.</p>`;
   const invalid=sells && (!(slip>0 && slip<=5) || (max && slip>max));
@@ -1570,7 +1581,7 @@ async function confirmLive(action,body,summary="") {
   }
   return new Promise((resolve,reject)=>{
     let confirmed=false;
-    dialog.onclose=()=>{ if (!confirmed) reject(Error("Dibatalkan")); };
+    dialog.onclose=()=>{ if (!confirmed && !dialog.open) reject(Error("Dibatalkan")); };   // open: the event belongs to an earlier dialog
     sign.onclick=()=>{
       if (narrow!=null && action==="open") body.narrowOk=Math.abs(body.bottom||posCfg().rangeBottomPct||60);
       confirmed=true;dialog.close();resolve();
