@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 from ...core import filters
-from ..base import BaseAdapter, http_json, mark_clones, ping_payload, rank_ping, run_node
+from ..base import BaseAdapter, http_json, mark_clones, ping_payload, rank_ping, run_node, share
 from . import jupiter
 
 EXECUTOR_DIR = Path(__file__).resolve().parents[2] / "executors" / "solana"
@@ -37,10 +37,6 @@ def held(wallet: str, mint: str) -> tuple[int, int]:
     res = _sol_rpc("getTokenAccountsByOwner", [wallet, {"mint": mint}, {"encoding": "jsonParsed", "commitment": "confirmed"}])
     amounts = [a["account"]["data"]["parsed"]["info"]["tokenAmount"] for a in res["value"]]
     return sum(int(a["amount"]) for a in amounts), int(amounts[0]["decimals"]) if amounts else 0
-
-
-def share(raw: int, pct: float) -> int:
-    return raw * round(pct * 100) // 10_000
 
 
 class SolanaAdapter(BaseAdapter):

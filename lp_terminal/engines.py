@@ -350,6 +350,15 @@ def execute_elysium(action: str, body: dict, wallet: str, cfg: dict, store, on_s
     return _unsent(f"aksi Elysium '{action}' tidak dikenal")
 
 
+def _swap_pct(body: dict) -> float | None:
+    """The share to sell, or None when it makes no sense. The RH and Solana executors sell everything unless they get an amount."""
+    try:
+        pct = 100.0 if body.get("pct") in (None, "") else float(body["pct"])
+    except (TypeError, ValueError):
+        return None
+    return pct if 0 < pct <= 100 else None
+
+
 def execute_rh(action: str, body: dict, wallet: str, cfg: dict, on_step=None) -> dict:
     """Dispatch any trade command on Robinhood Chain through rh_terminal's real executors."""
     eng = ensure_rh()
@@ -471,7 +480,22 @@ def execute_rh(action: str, body: dict, wallet: str, cfg: dict, on_step=None) ->
         t = next((x for x in lst if x["token"] == tok), None)
         if not t:
             return _unsent("token tidak ada di daftar wallet RH")
-        args = ["--pool", t["pool"], "--amount", body.get("_raw") or "all", "--maxloss", str(cfg["trade"]["maxLossPct"])]
+        amount = body.get("_raw") or "all"
+        if not body.get("_raw"):
+            pct = _swap_pct(body)
+            if pct is None:
+                return _unsent("Persentase swap harus 1 sampai 100")
+            if pct < 100:
+                from .adapters.base import share
+                try:
+                    chain = eng.chain
+                    raw = chain.to_int(chain.words(chain.multicall([(tok, chain.SEL["balanceOf"] + chain.addr_word(w))])[0])[0])
+                except Exception:
+                    return _unsent("Saldo token belum bisa dibaca. Tidak ada yang dijual, coba lagi.")
+                amount = str(share(raw, pct))
+                if amount == "0":
+                    return _unsent("Saldo token di wallet RH 0")
+        args = ["--pool", t["pool"], "--amount", amount, "--maxloss", str(cfg["trade"]["maxLossPct"])]
         if on_step:
             on_step(f"Menjalankan swap.mjs ({t.get('symbol') or tok[:8]})…")
         res = r_node.run("swap.mjs", args + extra, timeout=300, on_step=on_step)
@@ -917,15 +941,12 @@ def execute_solana(action: str, body: dict, wallet: str, cfg: dict, on_step=None
         if body.get("pool"):
             args += ["--pool", str(body["pool"])]
         if not body.get("_raw"):
-            # sell.mjs sells everything unless it gets an amount, so a share that cannot be worked out is refused.
-            try:
-                pct = 100.0 if body.get("pct") in (None, "") else float(body["pct"])
-            except (TypeError, ValueError):
-                pct = 0.0
-            if not 0 < pct <= 100:
+            pct = _swap_pct(body)
+            if pct is None:
                 return _unsent("Persentase swap harus 1 sampai 100")
             if pct < 100:
-                from .adapters.solana.adapter import held, share
+                from .adapters.base import share
+                from .adapters.solana.adapter import held
                 try:
                     amount = share(held(w, mint)[0], pct)
                 except Exception:
