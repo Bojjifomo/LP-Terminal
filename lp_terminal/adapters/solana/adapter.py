@@ -1,4 +1,4 @@
-"""Solana Meteora DLMM Adapter (pools via Meteora API, quotes via Jupiter -> USDC)."""
+"""Solana Meteora DLMM Adapter (pools via Meteora API, quotes via Jupiter -> SOL)."""
 from __future__ import annotations
 
 import json
@@ -30,6 +30,17 @@ def _sol_rpc(method: str, params: list, timeout: int = 12):
     if isinstance(j, dict) and "result" in j:
         return j["result"]
     raise RuntimeError(f"Solana RPC failed: {(j or {}).get('error')}")
+
+
+def held(wallet: str, mint: str) -> tuple[int, int]:
+    """What the wallet holds of one mint, over all its accounts (the sum sell.mjs checks against), and the decimals."""
+    res = _sol_rpc("getTokenAccountsByOwner", [wallet, {"mint": mint}, {"encoding": "jsonParsed", "commitment": "confirmed"}])
+    amounts = [a["account"]["data"]["parsed"]["info"]["tokenAmount"] for a in res["value"]]
+    return sum(int(a["amount"]) for a in amounts), int(amounts[0]["decimals"]) if amounts else 0
+
+
+def share(raw: int, pct: float) -> int:
+    return raw * round(pct * 100) // 10_000
 
 
 class SolanaAdapter(BaseAdapter):
@@ -183,19 +194,23 @@ class SolanaAdapter(BaseAdapter):
         mint = str(token or "").strip()
         if len(mint) < 32:
             return {"ok": False, "error": "mint Solana tidak valid"}
-        toks = self.swap_tokens(wallet)
-        t = next((x for x in toks if x["token"] == mint), None)
-        if not t:
-            return {"ok": False, "error": "saldo token di wallet Solana 0"}
-        sell_raw = int(int(t["raw"]) * max(1.0, min(100.0, pct)) / 100)
-        out = {"ok": True, "chain": "solana", "token": mint, "symbol": t["symbol"],
-               "amount": sell_raw / 10 ** t["decimals"], "quote": "USDC", "slippagePct": slippage}
         try:
-            j = jupiter.quote(mint, USDC_MINT, sell_raw, int(round(slippage * 100)))
-            got = j["amountOut"] / 1e6
+            raw, decimals = held(wallet, mint) if wallet else (0, 0)
+        except Exception:
+            return {"ok": False, "error": "saldo token belum bisa dibaca, coba lagi"}
+        if raw <= 0:
+            return {"ok": False, "error": "saldo token di wallet Solana 0"}
+        sell_raw = share(raw, max(1.0, min(100.0, pct)))
+        out = {"ok": True, "chain": "solana", "token": mint, "symbol": mint[:6] + "…",
+               "amount": sell_raw / 10 ** decimals, "quote": "SOL", "slippagePct": slippage}
+        try:
+            from ...engines import _last_sol_usd
+            j = jupiter.quote(mint, WSOL_MINT, sell_raw, int(round(slippage * 100)))      # sell.mjs sells to SOL
+            got = j["amountOut"] / 1e9
+            sol_usd = _last_sol_usd()
             worst = got * (1 - slippage / 100)
             out.update(kyber={"out": got, "min": worst, "dexes": j["dexes"], "gasUsd": None},
-                       outUsd=got, minUsd=worst)
+                       outUsd=got * sol_usd if sol_usd else None, minUsd=worst * sol_usd if sol_usd else None)
             return out
         except Exception as exc:
             return {**out, "kyber": None, "error": str(exc)[:180]}
