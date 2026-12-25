@@ -599,6 +599,12 @@ async function quickZap(r, size) {
     if (!s.ok) alert(s.error || "gagal");
   } catch (e) { toast("✗ " + e.message); alert(e.message); }
 }
+// What the executor really opened, next to what was asked. A pool's grid moves it a little; more than 5 points is said out loud.
+function openedRange(s, asked) {
+  const end = Math.abs(Number(s.plan?.realEnd));
+  if (!(end > 0)) return "";
+  return Math.abs(end - asked) > 5 ? ` <b class="neg">Range yang kebuka sampai −${end.toFixed(1)}%, padahal lu minta −${asked}%.</b>` : ` Range sampai −${end.toFixed(1)}%.`;
+}
 function openZap(r, size) {
   $("#modalCard").classList.remove("wide");
   const d = state.data, maxUsd = d.maxPositionUsd, pos = posCfg();
@@ -723,7 +729,7 @@ function openZap(r, size) {
         if (state.wallet) loadPortfolio(true);
         return;
       }
-      message.innerHTML = s.ok ? `${stepsHtml(s)}<br>${s.dryRun ? "✓ Simulasi lolos." : `✓ Ladder kebuka${(s.positions || []).length ? ": posisi #" + s.positions.join(", #") : ""}.`}${practiceNote(s)}`
+      message.innerHTML = s.ok ? `${stepsHtml(s)}<br>${s.dryRun ? "✓ Simulasi lolos." : `✓ Ladder kebuka${(s.positions || []).length ? ": posisi #" + s.positions.join(", #") : ""}.${openedRange(s, openBody.bottom)}`}${practiceNote(s)}`
         : `<span class="neg">✗ ${esc(s.error || "gagal")}</span>`;
       if (s.ok && !s.dryRun) setTimeout(() => loadPortfolio(true), 4000);
     } catch (e) { message.innerHTML = `<span class="neg">✗ ${esc(e.message || e)}</span>`; }
@@ -1517,6 +1523,15 @@ function initDesk() {
 }
 // The range an open will use, in words. An empty field means the server falls back to the configured one.
 const rangeWords = (top, bottom) => `${Math.abs(+top) ? `−${Math.abs(+top)}%` : "harga sekarang"} → −${Math.abs(+bottom)}%`;
+// How far below its start this opens, when that is shallower than the limit in Settings (core/range_guard.py checks opens again).
+function narrowDepth(action, body, row) {
+  const pos=posCfg(), least=Number(pos.minRangePct)||0;
+  const usual=Math.abs(pos.rangeBottomPct||60)-Math.abs(pos.rangeTopPct||0);
+  let depth=null;
+  if (action==="open") depth=Math.abs(body.bottom||pos.rangeBottomPct||60)-Math.abs(body.top??pos.rangeTopPct??0);
+  else if (action==="reenter" && row && row.kind!=="tight" && row.posCount>1 && row.widthPct>0) depth=row.widthPct/(1+row.widthPct/100);
+  return depth!=null && depth<Math.min(least,usual)-1e-9 ? depth : null;
+}
 async function confirmLive(action,body,summary="") {
   const dialog=$("#liveReview"), sign=$("#signOff"), row=rowOf(body.id);
   const swap=action==="swap" && sw.last?.ok && Date.now()-sw.quotedAt<=15000 && sw.token===body.token && sw.pct===body.pct && sw.slip===body.slippage ? sw.last:null;
@@ -1537,20 +1552,29 @@ async function confirmLive(action,body,summary="") {
     const pos=posCfg();
     labels.unshift(["Range",rangeWords(body.top??pos.rangeTopPct??0, body.bottom||pos.rangeBottomPct||60)],["Slice",String(body.slices||pos.ladderSlices||5)]);
   }
+  const narrow=narrowDepth(action,body,row), pct1=v=>Number(v).toLocaleString("id-ID",{maximumFractionDigits:1})+"%";
+  if (action==="reenter" && narrow!=null) labels.unshift(["Range",`sama kayak sekarang, lebar cuma ${pct1(narrow)}`]);
   $("#liveDetails").innerHTML=`<h2>${esc(chainMeta().name)} / ${esc(action)}</h2>
     <p>${esc(body.symbol||body.token||body.pool||body.id||"Wallet")} · ${esc(short(trade.info.wallet))}</p>
     <p>${esc(summary)}</p>
     <dl>${labels.map(([k,v])=>`<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>
     <p>Batas swap tidak mencakup gas, IL, atau perubahan harga selama beberapa transaksi.</p>`;
   const invalid=sells && (!(slip>0 && slip<=5) || (max && slip>max));
-  sign.disabled=invalid;
+  sign.disabled=invalid || narrow!=null;
   sign.textContent=action==="reenter" ? "Re-entry · tutup, swap, buka ulang" :
     action==="closeswap" ? "Close + Swap · tanpa buka ulang" : "Kirim transaksi · "+chainMeta().name;
   $("#checklist").textContent=invalid?"Slippage melebihi batas":"";
+  if (narrow!=null && !invalid) {
+    $("#checklist").innerHTML=`<label class="narrow-ok"><input type="checkbox" id="narrowOk"><span><b class="neg">Range sempit: cuma ${pct1(narrow)}.</b> Kalau harga turun lebih dari itu, semua modal jadi token. Centang kalau memang sengaja.</span></label>`;
+    $("#narrowOk").onchange=e=>{ sign.disabled=!e.target.checked; };
+  }
   return new Promise((resolve,reject)=>{
     let confirmed=false;
     dialog.onclose=()=>{ if (!confirmed) reject(Error("Dibatalkan")); };
-    sign.onclick=()=>{confirmed=true;dialog.close();resolve();};
+    sign.onclick=()=>{
+      if (narrow!=null && action==="open") body.narrowOk=Math.abs(body.bottom||posCfg().rangeBottomPct||60);
+      confirmed=true;dialog.close();resolve();
+    };
     dialog.showModal();
   });
 }

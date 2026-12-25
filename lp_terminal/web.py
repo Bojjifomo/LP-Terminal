@@ -31,7 +31,7 @@ from .core import execution, cockpit, preflight, problems, solana_recovery
 from .adapters.evm.adapter import EvmAdapter
 from .adapters.solana.adapter import SolanaAdapter
 from .cli import DATA, REPO_ROOT, load_chain_config, load_env, practice_mode
-from .core import auto, backlog, chains, edge_lab, feed, filters, journal, lptape, narrative, notify, paper_arena, payoff, range_bench, settings, ta_range, tight
+from .core import auto, backlog, chains, edge_lab, feed, filters, journal, lptape, narrative, notify, paper_arena, payoff, range_bench, range_guard, settings, ta_range, tight
 
 STATIC = Path(__file__).resolve().parent / "web"
 TP_CHOICES = (3, 5, 10, 20)
@@ -1480,6 +1480,9 @@ class Handler(BaseHTTPRequestHandler):
                 if "expectedPractice" in body and body["expectedPractice"] is not practice_mode():
                     return self._json({"ok":False,"error":"Mode changed. Refresh terminal."},409)
                 action = u.path.split("/api/trade/", 1)[1]
+                narrow = range_guard.refusal(body, load_chain_config(ch)["position"]) if action == "open" and not practice_mode() else None
+                if narrow:
+                    return self._json({"ok": False, "sent": False, "retryable": True, "stage": "prepare", "error": narrow})
                 if body.get("async") or q.get("async") == "1":
                     return self._json(start_trade_job(ch, action, body))
                 return self._json(run_trade_action(ch, action, body))

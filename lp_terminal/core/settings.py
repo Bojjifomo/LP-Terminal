@@ -10,6 +10,7 @@ SCHEMA = [
     ("position.ladderSlices", "Ladder", "Jumlah slice", "int", {"min": 1, "max": 100}),
     ("position.rangeTopPct", "Ladder", "Mulai dari (% di bawah harga, 0 = nempel)", "num", {"min": 0, "max": 98}),
     ("position.rangeBottomPct", "Ladder", "Range bottom (%, negatif)", "num", {"min": -99, "max": -1}),
+    ("position.minRangePct", "Ladder", "Minta konfirmasi kalau range lebih sempit dari (%) (kosong = off)", "numnull", {"min": 0, "max": 98}),
     ("position.bankrollUsd", "Risk", "Bankroll LP ($)", "num", {"min": 1}),
     ("position.lossBudgetPct", "Risk", "Loss budget per posisi (% bankroll)", "num", {"min": 0.1, "max": 100}),
     ("trade.slippagePct", "Swap", "Slippage (%) dari quote (KyberSwap / Jupiter / Uniswap)", "num", {"min": 0.05, "max": 50}),
