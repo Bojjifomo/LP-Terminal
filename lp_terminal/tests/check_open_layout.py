@@ -36,8 +36,9 @@ def main(shots: Path | None) -> int:
             feed.fetch("elysium", ROW["pool"], ROW["token"], "1h")
             fails, sent = [], []
             page = browser.new_page(viewport={"width": w, "height": h}, device_scale_factor=2 if shots else 1)
+            page.set_default_timeout(8000)
             page.on("pageerror", lambda e: fails.append("pageerror " + str(e)))
-            page.on("dialog", lambda d: d.accept())
+            page.on("dialog", lambda d: (fails.append("second dialog " + d.message), d.dismiss()))
             page.route("**/api/ladder/plan*", lambda r: r.fulfill(json=PLAN))
 
             def ok(cond, name):
@@ -61,7 +62,7 @@ def main(shots: Path | None) -> int:
             # live wording, but nothing can be sent: the trade route above always refuses
             page.evaluate("""() => { trade.ready = () => true; trade.why = () => ""; window.practice = () => false; window.quoteFunds = async () => null;
                 trade.info = { ...trade.info, practice: false, wallet: "0x1", local: true }; window.syncDesk = async () => ({ practice: false, items: [] }); window.locked = () => ""; }""")
-            page.evaluate("openZap(state.data.rows[0], 100)")
+            page.evaluate("() => { state.data.maxPositionUsd = 500; openZap(state.data.rows[0], 100); }")
             page.wait_for_selector(".rb-pick")
             ok(page.locator("#rbKeep").count() == 0, "no question before anything is typed")
             page.fill("#zBottom", "65")
@@ -89,13 +90,42 @@ def main(shots: Path | None) -> int:
             page.wait_for_selector("#zMsg .neg")
             ok(len(sent) == 1 and sent[0]["narrowOk"] == float(small) == sent[0]["bottom"], f"the tick names the range {sent}")
             sent.clear()
-            with page.expect_response("**/api/ladder/plan*"):
-                page.fill("#zBottom", "65")
-                page.click("#zOpen")
-                ok("belum selesai dihitung" in page.inner_text("#zMsg") and not page.evaluate("document.querySelector('#liveReview').open"), "no opening on an old plan")
-            page.wait_for_timeout(300)
+            # one click while the range is still being worked out: it waits, then goes on to the confirmation
+            shown = "document.querySelector('#liveReview').open"
+            held = []
+            page.route("**/api/ladder/plan*", lambda r: held.append(r))
+
+            def answer(body):
+                for _ in range(100):
+                    if held:
+                        break
+                    page.wait_for_timeout(20)
+                while held:
+                    held.pop(0).fulfill(json=body)
+
+            page.fill("#zBottom", "64")
             page.click("#zOpen")
+            ok("Menghitung range" in page.inner_text("#zMsg") and not page.evaluate(shown), "waits for the range")
+            page.fill("#zBottom", "63")
+            ok(page.inner_text("#zMsg") == "", "editing cancels the waiting click")
+            answer({"ok": True, "plan": {**PLAN["plan"], "realEnd": 11}})
+            page.wait_for_timeout(100)
+            ok("11.0%" not in page.inner_text("#zLadder"), "a late answer for the old range is ignored")
+            answer(PLAN)
+            page.wait_for_selector("#zLadder table")
+            page.wait_for_timeout(200)
+            ok(not page.evaluate(shown), "nothing pops up after an edit")
+            page.fill("#zBottom", "64")
+            page.click("#zOpen")
+            answer({"ok": False, "error": "RPC"})
+            page.wait_for_selector("#zMsg >> text=Range gagal dihitung")
+            page.fill("#zBottom", "65")
+            page.fill("#zSize", "999999")
+            page.click("#zOpen")
+            answer(PLAN)
             page.wait_for_selector("#liveReview[open]")
+            ok(page.inner_text("#zMsg").startswith("Approve") and not sent, "one click reaches the confirmation, nothing sent yet")
+            ok("di atas cap loss budget" in page.inner_text(".liveNote"), "the entry warning is in the same confirmation")
             text = page.inner_text("#liveDetails")
             ok("harga sekarang → −65%" in text and "Range" in text and "Slice" in text, "last confirmation names the range")
             ok(page.locator("#narrowOk").count() == 0, "a normal range needs no tick")
@@ -109,6 +139,10 @@ def main(shots: Path | None) -> int:
                 page.evaluate("document.querySelector('#liveReview').close()")
             ok(page.evaluate("[narrowDepth('reenter', {}, { widthPct: 12.96, posCount: 3, kind: 'ladder' }) > 11, narrowDepth('reenter', {}, { widthPct: 5, posCount: 1, kind: 'tight' }), narrowDepth('close', {}, null)]") == [True, None, None], "re-entry of a narrow ladder asks too")
             ok(page.evaluate("[openedRange({ plan: { realEnd: 64.9 } }, 65).includes('neg'), openedRange({ plan: { realEnd: 11.5 } }, 65).includes('neg'), openedRange({}, 65)]") == [False, True, ""], "a range that differs is said")
+            page.evaluate("() => { state.wallet = trade.info.wallet; cleanupWallet(document.createElement('button')); }")
+            page.wait_for_selector("#liveReview[open]")
+            ok("CLEANUP" in page.inner_text(".liveNote") and "Lanjut?" not in page.inner_text(".liveNote"), "cleanup asks once")
+            look("cleanup", "#liveReview")
             print(f"{w}x{h}", "PASS" if not fails else fails)
             failed |= bool(fails)
             page.close()

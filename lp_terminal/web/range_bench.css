@@ -17,3 +17,5 @@
 .rb-ask { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 8px; }
 .narrow-ok { display: flex; align-items: center; gap: 12px; min-height: 48px; margin-top: 12px; padding: 10px 12px; border: 1px solid var(--red); border-radius: 10px; cursor: pointer; }
 .narrow-ok input { flex: none; width: 24px; height: 24px; }
+.liveNote { white-space: pre-line; overflow-wrap: anywhere; }
+.liveNote:empty { display: none; }
