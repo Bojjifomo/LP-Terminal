@@ -59,6 +59,25 @@ class Reentry(Base):
         with patch.object(web.notify, "send", side_effect=RuntimeError):
             self.assertIn("11.91", self.live("solana", "reenter", {**HALF})["error"])
 
+    def test_a_ladder_completed_by_a_resend_says_not_to_open_again(self):
+        self.portfolio("solana")
+        rows = [{"sol": 2, "ok": True}, {"sol": 4, "ok": True, "dropped": ["x"]}]
+        done = {"ok": True, "reopenSol": 6, "opened": {"ok": True, "results": rows}}
+        self.assertIn("6.00 SOL", web._resent(done))
+        self.assertIn("Jangan buka lagi", web._resent({"ok": True, "results": rows}))
+        for raw in (None, {}, HALF, {"ok": True, "results": rows[:1]}, {"ok": False, "results": rows}, {"ok": True, "results": [{"ok": False, "dropped": ["x"]}]}):
+            self.assertEqual(web._resent(raw), "")
+        lost = {"ok": False, "status": "confirmation_unknown", "requiresAttention": True, "error": "belum pasti"}
+
+        def interlock(data, chain, action, params, execute):
+            execute()
+            return dict(lost)
+        with patch.object(web.execution, "guarded", side_effect=interlock), patch.object(web.notify, "send") as sent:
+            r = self.live("solana", "reenter", done)
+        self.assertIn("Jangan buka lagi", r["error"])
+        self.assertEqual((r["ok"], r["requiresAttention"]), (False, True))
+        sent.assert_called_once()
+
     def test_silent_when_amounts_are_missing_or_complete(self):
         for raw in (None, {}, {"ok": True, "reopenSol": 5}, {"reopenSol": "x"}, {"reopenSol": 2, "opened": {"results": [{"ok": True}]}}, {"reopenSol": 1, "opened": {"results": "bad"}}):
             self.assertEqual(web._reopen_gap(raw), "")

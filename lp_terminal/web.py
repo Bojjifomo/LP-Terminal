@@ -750,6 +750,20 @@ def _reopen_gap(raw: dict | None) -> str:
         return ""
 
 
+def _resent(raw: dict | None) -> str:
+    """The ladder is complete, but a slice was dropped and sent again. The interlock still reports the dropped signature."""
+    try:
+        opened = raw.get("opened") or raw
+        rows = opened.get("results") or []
+        again = sum(bool(r.get("dropped")) for r in rows)
+        if raw.get("ok") is not True or opened.get("ok") is not True or not again or not all(r.get("ok") is True for r in rows):
+            return ""
+        return (f"Ladder lengkap: {len(rows)} slice, total {sum(float(r['sol']) for r in rows):.2f} SOL, sudah terkonfirmasi. "
+                f"{again} slice sempat tidak masuk chain dan sudah dikirim ulang. Jangan buka lagi.")
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return ""
+
+
 def _run_trade_action(chain_id: str, action: str, params: dict, decision) -> dict:
     arena_ids = _arena_before_trade(chain_id, action, params)
     if practice_mode():
@@ -797,6 +811,13 @@ def _run_trade_action(chain_id: str, action: str, params: dict, decision) -> dic
         # An unreadable trace or failed final write cannot prove non-submission.
         problems.record(f"trade {action}", exc, chain=chain_id)
         result = execution.unknown(action)
+    whole = _resent(seen.get("result")) if chain_id == "solana" and action in ("open", "reenter") and not result.get("ok") else ""
+    if whole:
+        result["error"] = whole
+        try:
+            notify.send(f"[SOL] {action} {str(params.get('symbol') or '')[:20]}: {whole}")
+        except Exception as exc:
+            backlog.error("kirim notifikasi", chain_id, exc)
     if chain_id == "solana" and action == "reenter" and not result.get("ok"):
         gap = _reopen_gap(seen.get("result"))
         if gap:                                    # the stored record keeps no amounts, so say it here

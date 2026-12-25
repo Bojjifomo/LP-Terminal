@@ -30,6 +30,7 @@ jobs:
         run: |
           node dlmm_terminal/executor/test_recovery.mjs
           node dlmm_terminal/executor/test_execution_adversarial.mjs
+          node dlmm_terminal/executor/test_resend.mjs
           node lp_terminal/tests/test_desk.mjs
       - name: Check Ink executor maths offline
         run: |

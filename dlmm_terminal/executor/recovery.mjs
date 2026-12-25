@@ -61,6 +61,45 @@ export async function readReceipt(connection,sig,wait=ms=>new Promise(r=>setTime
   throw Object.assign(Error("Receipt unavailable"),{sent:true,signature:sig});
 }
 
+// What became of a signed single-transaction slice whose confirmation never arrived.
+// "dropped" needs all of: the finalized chain is past the last block that could include
+// it, no status in the signature history, and the position account it creates in the same
+// transaction is absent at a finalized slot at or after that point. The key of that
+// account is new, so nothing else can create or remove it. Anything less is "unknown".
+export async function sliceFate(connection,{sig,lastValidBlockHeight,position,funded},
+    {wait=ms=>new Promise(r=>setTimeout(r,ms)),limit=150000,now=Date.now}={}) {
+  if (!sig || !Number.isSafeInteger(lastValidBlockHeight) || lastValidBlockHeight<=0 ||
+      ["getEpochInfo","getAccountInfoAndContext","getSignatureStatuses"].some(k=>typeof connection[k]!=="function"))
+    return {state:"unknown"};
+  const read=async promise=>{
+    let timer;
+    try {
+      return await Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error("RPC timeout")),8000);})]);
+    } finally { clearTimeout(timer); }
+  };
+  const until=now()+limit;
+  while (now()<until) {
+    try {
+      // Read the height first, so the later reads describe the chain after expiry.
+      const tip=await read(connection.getEpochInfo("finalized"));
+      const status=(await read(connection.getSignatureStatuses([sig],{searchTransactionHistory:true})))?.value?.[0];
+      if (status?.err===null && ["confirmed","finalized"].includes(status.confirmationStatus)) return {state:"landed"};
+      if (status?.err && status.confirmationStatus==="finalized") return {state:"reverted",err:status.err};
+      if (status===null && Number.isSafeInteger(tip?.blockHeight) && Number.isSafeInteger(tip?.absoluteSlot) &&
+          tip.blockHeight>lastValidBlockHeight+32) {
+        const account=await read(connection.getAccountInfoAndContext(position,
+          {commitment:"finalized",minContextSlot:tip.absoluteSlot}));
+        if (account?.context?.slot>=tip.absoluteSlot) {
+          if (account.value===null) return {state:"dropped"};
+          if (account.value && await read(funded())) return {state:"landed"};
+        }
+      }
+    } catch { /* a failed read proves nothing: ask again until the limit */ }
+    await wait(4000);
+  }
+  return {state:"unknown"};
+}
+
 export function rentFor(slices) {
   return slices.reduce((sum,s)=>sum+41900000n+BigInt(Math.max(0,s.width-70))*600000n,0n);
 }
