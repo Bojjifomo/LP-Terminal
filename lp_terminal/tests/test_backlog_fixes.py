@@ -1,11 +1,12 @@
 """Faults found in the backlog of 2026-12-25: shared temp files, skipped auto checks, unclear partial re-entry."""
 import json
 import threading
+import time
 import unittest
 from unittest.mock import patch
 
 from lp_terminal import web
-from lp_terminal.core import backlog, feed
+from lp_terminal.core import backlog, execution, feed
 from lp_terminal.tests.test_arena_web import Base
 
 HALF = {"ok": False, "reopenSol": 11.907, "sent": True, "requiresAttention": True, "status": "partial", "error": "re-opened 1 slice(s) only", "opened": {"ok": False, "results": [
@@ -59,28 +60,66 @@ class Reentry(Base):
         with patch.object(web.notify, "send", side_effect=RuntimeError):
             self.assertIn("11.91", self.live("solana", "reenter", {**HALF})["error"])
 
-    def test_a_ladder_completed_by_a_resend_says_not_to_open_again(self):
-        self.portfolio("solana")
-        rows = [{"sol": 2, "ok": True}, {"sol": 4, "ok": True, "dropped": ["x"]}]
-        done = {"ok": True, "reopenSol": 6, "opened": {"ok": True, "results": rows}}
-        self.assertIn("6.00 SOL", web._resent(done))
-        self.assertIn("Jangan buka lagi", web._resent({"ok": True, "results": rows}))
-        for raw in (None, {}, HALF, {"ok": True, "results": rows[:1]}, {"ok": False, "results": rows}, {"ok": True, "results": [{"ok": False, "dropped": ["x"]}]}):
-            self.assertEqual(web._resent(raw), "")
-        lost = {"ok": False, "status": "confirmation_unknown", "requiresAttention": True, "error": "belum pasti"}
-
-        def interlock(data, chain, action, params, execute):
-            execute()
-            return dict(lost)
-        with patch.object(web.execution, "guarded", side_effect=interlock), patch.object(web.notify, "send") as sent:
-            r = self.live("solana", "reenter", done)
-        self.assertIn("Jangan buka lagi", r["error"])
-        self.assertEqual((r["ok"], r["requiresAttention"]), (False, True))
-        sent.assert_called_once()
-
     def test_silent_when_amounts_are_missing_or_complete(self):
         for raw in (None, {}, {"ok": True, "reopenSol": 5}, {"reopenSol": "x"}, {"reopenSol": 2, "opened": {"results": [{"ok": True}]}}, {"reopenSol": 1, "opened": {"results": "bad"}}):
             self.assertEqual(web._reopen_gap(raw), "")
+
+
+def sent(n, slice_, total=3, **more):
+    return {"hash": str(n) * 88, "stage": "open", "confirmed": False, "slice": slice_, "slices": total, "endOfSlice": True,
+            "lastValidBlockHeight": 100, "finalOpen": slice_ == total, **more}
+
+
+def landed(n):
+    return {"hash": str(n) * 88, "stage": "open", "confirmed": True}
+
+
+def gone(n, **more):
+    return {"hash": str(n) * 88, "stage": "open", "confirmed": False, "outcome": "expired", **more}
+
+
+WHOLE = [sent(1, 1), landed(1), sent(2, 2), gone(2), sent(3, 2), landed(3), sent(4, 3), landed(4)]
+
+
+class Resent(Base):
+    def record(self, log, ok=True, chain="solana", status=None):
+        def execute():
+            with open(execution.child_env({})["LP_EXEC_TRACE"], "a") as f:
+                f.writelines(json.dumps(e) + "\n" for e in log)
+            return {"ok": ok, **({"status": status, "sent": True, "requiresAttention": True} if status else {})}
+        result = execution.guarded(self.dir, chain, "open", {"id": str(len(log)), "n": time.time_ns()}, execute)
+        return result, json.loads((self.dir / chain / "execution.json").read_text())
+
+    def test_complete_ladder_after_a_resend_is_a_success(self):
+        result, saved = self.record(WHOLE)
+        self.assertTrue(result["ok"])
+        self.assertFalse(result.get("requiresAttention"))
+        self.assertEqual((saved["status"], saved["requiresAttention"], saved["ladder"]), ("done", False, {"completed": 3, "total": 3}))
+        self.assertIn("2" * 88, saved["hashes"])
+
+    def test_anything_less_stays_uncertain(self):
+        cases = {
+            "no evidence": [e for e in WHOLE if "outcome" not in e],
+            "slice never resent": [sent(1, 1), landed(1), sent(2, 2), gone(2)],
+            "resend unconfirmed": WHOLE[:5],
+            "last slice missing": WHOLE[:6],
+            "drop also confirmed": WHOLE + [landed(2)],
+            "other stage": [{**e, "stage": "swap"} if "outcome" in e else e for e in WHOLE],
+            "no expiry height": [{k: v for k, v in e.items() if k != "lastValidBlockHeight"} for e in WHOLE],
+            "unknown signature": WHOLE + [gone(9)] + [sent(8, 3)],
+        }
+        for name, log in cases.items():
+            with self.subTest(name):
+                result, saved = self.record(log)
+                self.assertFalse(result["ok"])
+                self.assertTrue(saved["requiresAttention"])
+        self.assertFalse(self.record(WHOLE, chain="ink")[0]["ok"])
+
+    def test_stopped_after_a_drop(self):
+        result, saved = self.record(WHOLE[:4], ok=False, status="partial")
+        self.assertEqual((result["status"], saved["ladder"]), ("partial", {"completed": 1, "total": 3}))
+        result, saved = self.record([sent(1, 1), gone(1)], ok=False, status="expired")
+        self.assertEqual((result["ok"], saved["status"], saved["requiresAttention"]), (False, "expired", True))
 
 
 if __name__ == "__main__":

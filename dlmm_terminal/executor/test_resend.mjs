@@ -151,6 +151,10 @@ test("ladder",{concurrency:true},async t=>{
       assert.deepEqual(data.results.map(r=>r.dropped?.length||0),[0,1,0]);
       assert.equal(data.results[1].error,undefined);
       assert.equal(events.filter(e=>e.confirmed).length,3);
+      const [first,again]=events.filter(e=>e.slice===2 && !e.confirmed);
+      const gone=events.filter(e=>e.outcome);
+      assert.deepEqual(gone.map(e=>[e.hash,e.stage,e.outcome,e.confirmed]),[[first.hash,"open","expired",false]]);
+      assert.ok(events.indexOf(gone[0])<events.indexOf(again));   // evidence is on disk before the new signature
     }),
     t.test("an unproven slice still stops everything",async()=>{
       // The account read never proves absence. The run must keep waiting, so stop it at the first answer.
@@ -174,6 +178,7 @@ test("ladder",{concurrency:true},async t=>{
       assert.equal(data.ok,false);
       assert.equal(data.requiresAttention,true);
       assert.equal(data.sent,true);
+      assert.equal(data.status,"expired");                         // nothing is in, so not "partial"
       assert.equal(data.failedSlices.length,3);
     }),
   ]);

@@ -265,7 +265,7 @@ const okAll = results.length === plan.slices.length && results.every(r => r.ok);
 const failure=results.some(r=>r.ok)
   ? {status:"partial",requiresAttention:true,sent:true,stage:"open",error:"Sebagian ladder sudah masuk. Cek posisi."}
   : results.some(r=>r.dropped)
-  ? {status:"partial",requiresAttention:true,sent:true,stage:"open",error:"Slice tidak masuk chain. SOL masih di wallet."}
+  ? {status:"expired",requiresAttention:true,sent:true,stage:"open",error:"Slice tidak masuk chain. SOL masih di wallet."}
   : unsent(lastFailure,"open");
 out({ ok: okAll, mode, plan: summary, results, ...(okAll ? {} : { ...failure,failedSlices }) });
 process.exit(okAll ? 0 : 1);

@@ -233,6 +233,10 @@ export async function settleSlice(connection,error,position,slice,options) {
     try { trace(sig,"open",true,{slice:slice.number,slices:slice.count,endOfSlice:slice.last,via:"late"}); }
     catch { return "unknown"; }
   }
+  if (fate.state==="dropped") {
+    // Python's interlock needs this evidence. Without it the slice must not be signed again.
+    try { trace(sig,"open",false,{outcome:"expired"}); } catch { return "unknown"; }
+  }
   if (fate.state==="reverted") {
     try { recordFailure(sig,"open","reverted",fate.err); } catch { return "unknown"; }
     error.status="reverted";
