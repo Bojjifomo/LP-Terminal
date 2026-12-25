@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { createRequire } from "node:module";
 import { trackedSend } from "./rpc.mjs";
-import { simulateSigned, readReceipt, packCloses } from "./recovery.mjs";
+import { simulateSigned, readReceipt, packCloses, sliceFate } from "./recovery.mjs";
 import { trace, beforeFirstSignature } from "../../lp_terminal/executors/trace.mjs";
 
 export function chunks(active, width, isX, limit=69) {
@@ -216,9 +216,32 @@ export async function submit(connection, tx, expiry, stage, finalOpen=false, sli
     recordFailure(sig,stage,"reverted",status.err);
   }
   if (status?.err!==null) throw Object.assign(Error(status?.err?"Transaction reverted":"Confirmation unknown"),
-    {sent:true,signature:sig,delivery,requiresAttention:true,status:status?.err?"reverted":"confirmation_unknown"});
+    {sent:true,signature:sig,delivery,lastValidBlockHeight:expiry.lastValidBlockHeight,requiresAttention:true,status:status?.err?"reverted":"confirmation_unknown"});
   try { trace(sig,stage,true,{...progress,via:status.via}); } catch { throw Object.assign(Error("Trace failure"),{sent:true,signature:sig}); }
   return sig;
+}
+
+// Settle a slice that ended as confirmation_unknown. Only "dropped" allows the caller to
+// sign that slice again. Every other answer keeps the original uncertain result.
+export async function settleSlice(connection,error,position,slice,options) {
+  if (error?.status!=="confirmation_unknown" || !error.signature || error.delivery?.result==="mismatch" ||
+      typeof slice?.probe!=="function") return "unknown";
+  const sig=error.signature;
+  const fate=await sliceFate(connection,{sig,position,funded:slice.probe,
+    lastValidBlockHeight:error.lastValidBlockHeight},options).catch(()=>({state:"unknown"}));
+  if (fate.state==="landed") {
+    try { trace(sig,"open",true,{slice:slice.number,slices:slice.count,endOfSlice:slice.last,via:"late"}); }
+    catch { return "unknown"; }
+  }
+  if (fate.state==="dropped") {
+    // Python's interlock needs this evidence. Without it the slice must not be signed again.
+    try { trace(sig,"open",false,{outcome:"expired"}); } catch { return "unknown"; }
+  }
+  if (fate.state==="reverted") {
+    try { recordFailure(sig,"open","reverted",fate.err); } catch { return "unknown"; }
+    error.status="reverted";
+  }
+  return fate.state;
 }
 
 export async function sendOnce(connection,tx,signers,stage,finalOpen=false,slice=null,closed=[],quoteStarted=null) {

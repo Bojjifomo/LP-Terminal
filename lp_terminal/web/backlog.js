@@ -44,7 +44,7 @@ window.Backlog = (function () {
   // The server logs its own failures. What it can't see is a request that never got an answer.
   let down = 0, slow = false, lost = "";
   window.fetch = async function (url, opt) {
-    const path = String((url && url.url) || url).split("?")[0], t = Date.now();
+    const path = String((url && url.url) || url).split("?")[0], t = Date.now(), away = document.hidden;
     try {
       const r = await pure(url, opt);
       if (!r.ok) crumb(`${path} jawab ${r.status}`);
@@ -55,7 +55,8 @@ window.Backlog = (function () {
       return r;
     } catch (e) {
       const sec = ((Date.now() - t) / 1000).toFixed(1);
-      if (path.startsWith("/api/")) { down++; slow = slow || e.name === "AbortError"; lost = `${path} setelah ${sec} detik (${e.name})`; crumb(`${path} nggak dijawab, ${sec} detik`); }
+      if (away || document.hidden || sec > 180) crumb(`${path} putus waktu tab tidur, ${sec} detik`);   // the browser froze, not the server
+      else if (path.startsWith("/api/")) { down++; slow = slow || e.name === "AbortError"; lost = `${path} setelah ${sec} detik (${e.name})`; crumb(`${path} nggak dijawab, ${sec} detik`); }
       throw e;
     }
   };

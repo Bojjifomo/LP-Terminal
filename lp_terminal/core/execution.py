@@ -101,11 +101,21 @@ def hashes(value):
         yield value
 
 
+def dropped(log):
+    """Slices the Solana executor proved expired and absent from the finalized chain. Conflicts prove nothing."""
+    intents = {e["hash"] for e in log if e.get("confirmed") is False and "outcome" not in e
+               and e.get("stage") == "open" and type(e.get("lastValidBlockHeight")) is int}
+    other = {e["hash"] for e in log if e.get("confirmed") is True or e.get("outcome") in ("rejected", "reverted")}
+    return {e["hash"] for e in log if e.get("outcome") == "expired" and e.get("stage") == "open"
+            and e.get("confirmed") is False} & intents - other
+
+
 def ladder_progress(log, verified=()):
     """A chunk receipt counts only when the final transaction of that slice lands."""
     confirmed = set(verified) | {e["hash"] for e in log if e.get("confirmed") is True}
+    gone = dropped(log) - confirmed              # each was signed again as the same slice, or ended the ladder
     legs = [e for e in log if e.get("stage") == "open" and e.get("confirmed") is False
-            and "outcome" not in e and "slice" in e]
+            and "outcome" not in e and "slice" in e and e["hash"] not in gone]
     if not legs:
         return {}
     total = legs[0].get("slices")
@@ -216,14 +226,15 @@ def guarded(directory, chain, action, params, execute):
                 and delivery.get("result") in ("accepted", "rate_limited", "no_ack", "mismatch")
                 and type(delivery.get("forwards")) is int and 0 <= delivery["forwards"] <= 2):
             record["delivery"] = {k: delivery[k] for k in ("result", "forwards")}
-        if chain == "solana" and (progress := ladder_progress(log)):
+        progress = ladder_progress(log) if chain == "solana" else {}
+        if progress:
             record["ladder"] = progress
         record["hashes"] = list(dict.fromkeys(record["hashes"] + [e["hash"] for e in log]))
         record["completedStages"] += [e["stage"] for e in log if e["confirmed"]]
         # A negative receipt resolves only its own intent. Never erase an earlier
         # success or release a wallet on missing, conflicting or malformed evidence.
         intents = [e["hash"] for e in log if not e["confirmed"]
-                   and e.get("outcome") not in ("rejected", "reverted")]
+                   and e.get("outcome") not in ("rejected", "reverted", "expired")]
         failed = [e for e in log if e.get("outcome") in ("rejected", "reverted")]
         success = {e["hash"] for e in log if e["confirmed"]}
         if failed:
@@ -235,7 +246,11 @@ def guarded(directory, chain, action, params, execute):
                 result.update(stage=failed[-1]["stage"], error="Sebagian transaksi berhasil. Cek posisi dan saldo.")
                 record["stage"] = result["stage"]
             record.update(status="partial",requiresAttention=True)
-        resolved = success | {e["hash"] for e in failed}
+        gone = dropped(log) if chain == "solana" else set()
+        if result["ok"] and gone and (not progress or progress["completed"] != progress["total"]):
+            gone = set()                          # success needs every slice confirmed, not only the drop explained
+        resolved = success | gone | {e["hash"] for e in failed}
+        disputed = {e["hash"] for e in log if e.get("outcome") == "expired"} - gone
         if (len(log) == 2 and len(failed) == 1 and log[-1] is failed[0] and not success
                 and all(e["confirmed"] is False for e in log)
                 and list(hashes(log[0])) == intents and "outcome" not in log[0]
@@ -253,7 +268,7 @@ def guarded(directory, chain, action, params, execute):
                           requiresAttention=False, error=message, stage=failed[0]["stage"],
                           hashes=record["hashes"])
             record.update(status=status, requiresAttention=False, stage=result["stage"])
-        elif (set(intents) - resolved or failed and (not success or
+        elif (disputed or set(intents) - resolved or failed and (not success or
                 success.intersection(e["hash"] for e in failed))):
             result = unknown(log[-1]["stage"], hashes=record["hashes"], leftover=record.get("leftover"))
             if chain == "solana" and action in ("open", "reenter", "closeswap"):

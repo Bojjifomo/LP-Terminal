@@ -1721,6 +1721,7 @@ const activity = {
   },
   async load() {
     clearTimeout(this.timer);
+    if (document.hidden) return;                 // a sleeping tab loses its requests; visibilitychange resumes
     try {
       this.data = await getJson("/api/activity?scope=all", null, 8000);
       const top = (this.data.items || [])[0];
@@ -2604,6 +2605,6 @@ document.querySelectorAll("#bottomnav button").forEach(b => b.onclick = () => {
     pfTick++;
     if (state.view === "portfolio" || pfTick % 6 === 0) loadPortfolio();
   }, 30000);
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) { loadPools(); if (state.wallet) loadPortfolio(); } });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) { activity.load(); loadPools(); if (state.wallet) loadPortfolio(); } });
   setInterval(tickAge, 5000);
 })();

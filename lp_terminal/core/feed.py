@@ -17,6 +17,8 @@ _path: Path | None = None
 def init(data_dir: Path) -> None:
     global _path, _seq
     with _lock:
+        if _path == Path(data_dir) / "activity_log.jsonl":
+            return                                 # called on every portfolio read: a running action must stay running
         _path = Path(data_dir) / "activity_log.jsonl"
         _items.clear()
         if _path.is_file():

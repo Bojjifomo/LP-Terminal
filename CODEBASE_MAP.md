@@ -36,12 +36,13 @@
 | `dlmm_terminal/executor/flip_bidask.mjs` | 152 | Native Meteora DLMM Bid-Ask Flip on Solana (same bin range width as previous position, NO swap). | `child`, `tokenBalance` |
 | `dlmm_terminal/executor/keys.mjs` | 21 | The trading key, from the environment only (never from a request): | `loadSigner` |
 | `dlmm_terminal/executor/ladder.mjs` | 34 | RH ladder plan, the same as MET.planLadder in "MET Pool". Pure: no RPC. | `planLadder` |
-| `dlmm_terminal/executor/open_ladder.mjs` | 255 | Open a SOL-only ladder on a Meteora DLMM pool, RH style: `slices` positions of equal | `buildSlice`, `sendWithRetry` |
+| `dlmm_terminal/executor/open_ladder.mjs` | 271 | Open a SOL-only ladder on a Meteora DLMM pool, RH style: `slices` positions of equal | `buildSlice`, `sendWithRetry` |
 | `dlmm_terminal/executor/reenter.mjs` | 148 | Close ladder positions of one pool, sell the token that came out back to SOL, and (re-entry) open the | `child` |
 | `dlmm_terminal/executor/rpc.mjs` | 116 | One place that decides which RPC a script talks to, and counts every request, so the | `PUBLIC_RPC`, `isTransientFetchError`, `resilientFetch`, `countingFetch`, `keyedUrl`, `tradeConnection`, `withReadConnection`, `rpcStats` |
 | `dlmm_terminal/executor/sell.mjs` | 33 | Sell a token the wallet holds for SOL (Jupiter, else its Meteora DLMM pool), with the max-loss guard. | – |
 | `dlmm_terminal/executor/swap.mjs` | 220 | Sell a token for SOL: Jupiter first, then straight into the token's Meteora DLMM SOL pool when | `WSOL`, `getJson`, `jupQuote`, `bestDlmmPool`, `dlmmQuote`, `dlmmPools`, `simErr`, `logSale` |
 | `dlmm_terminal/executor/test_ladder.mjs` | 22 | node dlmm_terminal/executor/test_ladder.mjs — the RH ladder plan (no RPC). | – |
+| `dlmm_terminal/executor/test_resend.mjs` | 185 | A dropped ladder slice is signed again only after `sliceFate` (recovery.mjs) proves it can never land. | `fate`, `ladder` |
 | `dlmm_terminal/executor/test_rpc.mjs` | 58 | Offline test for HTTP/2 GOAWAY / UND_ERR_INFO retry in rpc.mjs | – |
 | `dlmm_terminal/executor/wallet.mjs` | 8 | Prints the trading wallet's address (never the key): {"ok":true,"pubkey":"..."} | – |
 | `dlmm_terminal/scriptable/DLMM Rules.js` | 1006 | icon-color: deep-purple; icon-glyph: filter; | `tieQuotient`, `pyFixed`, `makeConfig`, `getPath`, `setPath`, `applySettings`, `cleanSetting`, `settingsScreen` |
@@ -131,7 +132,7 @@
 | `lp_terminal/cli.py` | 88 | CLI entrypoint for LP Terminal (`python3 -m lp_terminal web`). | `load_env`, `practice_mode`, `load_chain_config`, `main` |
 | `lp_terminal/engines.py` | 1740 | Real on-chain engine bridges for Elysium, Robinhood Chain, and Solana DLMM. | `ensure_elysium`, `ensure_rh`, `record_rh_flip`, `normalize_rh_portfolio`, `ladder_plan`, `execute_elysium`, `execute_rh`, `ensure_solana` |
 | `lp_terminal/import_env.py` | 182 | Import existing .env files from elysium_terminal, rh_terminal, and dlmm_terminal into LP-Terminal. | `parse_env`, `find_sources`, `build_merged`, `import_all`, `main` |
-| `lp_terminal/web.py` | 1448 | Unified Multi-Chain Web Server for LP Terminal (Elysium · Robinhood Chain · Solana DLMM). | `init_runtime`, `get_watchlist`, `toggle_watchlist`, `is_allowed_address`, `get_pools`, `get_portfolio`, `get_overview`, `run_trade_action` |
+| `lp_terminal/web.py` | 1550 | Unified Multi-Chain Web Server for LP Terminal (Elysium · Robinhood Chain · Solana DLMM). | `init_runtime`, `get_watchlist`, `toggle_watchlist`, `is_allowed_address`, `get_pools`, `get_portfolio`, `get_overview`, `run_trade_action` |
 | `lp_terminal/adapters/__init__.py` | 1 | Chain adapters for LP Terminal (EVM: Elysium + RH; Solana: Meteora DLMM). | – |
 | `lp_terminal/adapters/base.py` | 228 | Common helpers and abstract interface for every chain adapter. | `ssl_context`, `http_json`, `rank_ping`, `ping_payload`, `mark_clones`, `run_node`, `BaseAdapter` |
 | `lp_terminal/adapters/evm/__init__.py` | 1 | EVM adapter package (shared by Elysium & Robinhood Chain). | – |
@@ -175,6 +176,7 @@
 | `lp_terminal/tests/test_risk_roadmap.py` | 123 | Unit & endpoint tests for lp_terminal.core.risk_roadmap and journal/web integrations. | `TestRiskRoadmap` |
 | `lp_terminal/tests/test_ta_range.py` | 322 | TA formulas, candle cache, and range placement checked against the shipped planners of all four chains. | `bar`, `Indicators`, `Ladders`, `SignConvention`, `Clock`, `Feed` |
 | `lp_terminal/tests/test_payoff.py` | 144 | Liquidity, fee and cost identities. | `Value`, `CostsAndFees`, `Simulator` |
+| `lp_terminal/tests/test_backlog_fixes.py` | 126 | Parallel saves, auto checks without a cache file, partial re-entry amounts. | `Files`, `Reentry` |
 | `lp_terminal/tests/test_range_bench.py` | 91 | Measured ranges, thin data and the range route. | `Measure`, `Route` |
 | `lp_terminal/tests/test_paper_arena.py` | 368 | Race fairness, persistence, auto-shadow matching, ranking. | `facts`, `Base`, `Race`, `Lifecycle`, `Shadow`, `result`, `Ranking`, `Paths` |
 | `lp_terminal/tests/test_edge_lab.py` | 76 | LOTO, held-out rules, real/paper separation. | `trade`, `run`, `Loto`, `Replay`, `Wall` |

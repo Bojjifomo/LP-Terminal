@@ -14,7 +14,7 @@
 // env: SOLANA_RPC_URL (required except --plan), DLMM_PRIVATE_KEY or DLMM_KEYPAIR (default mode only).
 // Output is one JSON object on stdout.
 import { unsent, rentFor, fundedPosition } from "./recovery.mjs";
-import { sendOnce, checkPrice } from "./safety.mjs";
+import { sendOnce, checkPrice, settleSlice } from "./safety.mjs";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 
@@ -141,7 +141,8 @@ async function buildSlice(s, posKp) {
 // The new position account signs only the transaction that creates it; the later chunks of an extended slice don't list it.
 const needsPos = (tx, kp) => tx.compileMessage().accountKeys.slice(0, tx.compileMessage().header.numRequiredSignatures).some(k => k.equals(kp.publicKey));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-// An uncertain submission must never be rebuilt, including by the outer slice loop.
+// An uncertain submission must never be rebuilt, including by the outer slice loop. The one
+// exception is a slice that settleSlice proves expired and absent from the finalized chain.
 const sliceOk = (s, activeId) => (solIsX ? s.lo >= activeId : s.hi <= activeId);
 const errText = e => unsent(e,"open").error;
 
@@ -177,6 +178,8 @@ if (mode === "dry-run" || mode === "build") {
 // ---- send: slice by slice, each built right before it is sent --------------------------------------------------
 // Build with fresh state. Stop at the first unsuccessful slice to avoid holes.
 const results = [], failedSlices = [];
+const MAX_RESENDS = 2;                       // per ladder: more drops than this means the network is not usable now
+let resends = 0;
 let lastFailure;
 for (const [i, s] of plan.slices.entries()) {
   const r = { slice: i + 1, lo: s.lo, hi: s.hi, sol: Number(s.lamports) / 1e9, ...(s.width > 70 ? { extended: s.width } : {}) };
@@ -184,7 +187,7 @@ for (const [i, s] of plan.slices.entries()) {
   let done = false, lastErr = null;
   for (let attempt = 1; attempt <= 3 && !done; attempt++) {
     const posKp = Keypair.generate();
-    let created = false, sigs = [], txs = [];
+    let created = false, sigs = [], txs = [], sending = null;
     try {
       await dlmm.refetchStates();
       const act = await dlmm.getActiveBin();
@@ -203,6 +206,7 @@ for (const [i, s] of plan.slices.entries()) {
         const endOfSlice=j===txs.length-1;
         const last=i===plan.slices.length-1 && endOfSlice;
         const progress={number:i+1,count:plan.slices.length,last:endOfSlice};
+        sending=progress;
         const keys=t=>{
           if (!needsPos(t,posKp)) return [signer];
           if (txs.length===1 && s.width<=70)
@@ -213,9 +217,27 @@ for (const [i, s] of plan.slices.entries()) {
         created = true;
       }
       r.signature = sigs[sigs.length - 1]; r.signatures = sigs; r.ok = true; r.attempts = attempt;
+      if (r.dropped) delete r.error;
       done = true;
     } catch (e) {
       lastErr = e;
+      if (e.sent && !created && txs.length===1) {
+        const fate=await settleSlice(connection,e,posKp.publicKey,sending);
+        if (fate==="landed") {
+          delete r.error;
+          Object.assign(r,{signature:e.signature,signatures:[e.signature],ok:true,attempts:attempt});
+          done=true;
+          break;
+        }
+        if (fate==="dropped") {
+          (r.dropped ||= []).push(e.signature);
+          delete r.position;
+          r.error="Slice tidak masuk chain dan sudah kedaluwarsa";
+          if (attempt===3 || resends>=MAX_RESENDS) break;
+          resends++;
+          continue;                          // rebuilt from fresh state, behind the same price guards
+        }
+      }
       r.error = e.sent || created ? "Periksa hasil transaksi" : errText(e);
       if (created || e.sent) {
         Object.assign(r,{ok:false,partial:true,signatures:sigs,signature:e.signature});
@@ -242,6 +264,8 @@ for (let i = results.length; i < plan.slices.length; i++) {
 const okAll = results.length === plan.slices.length && results.every(r => r.ok);
 const failure=results.some(r=>r.ok)
   ? {status:"partial",requiresAttention:true,sent:true,stage:"open",error:"Sebagian ladder sudah masuk. Cek posisi."}
+  : results.some(r=>r.dropped)
+  ? {status:"expired",requiresAttention:true,sent:true,stage:"open",error:"Slice tidak masuk chain. SOL masih di wallet."}
   : unsent(lastFailure,"open");
 out({ ok: okAll, mode, plan: summary, results, ...(okAll ? {} : { ...failure,failedSlices }) });
 process.exit(okAll ? 0 : 1);
