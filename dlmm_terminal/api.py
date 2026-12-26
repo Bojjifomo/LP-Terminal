@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import random
 import ssl
 import time
 import urllib.error
@@ -30,19 +31,42 @@ def urlopen(req, timeout: float = 20, data: bytes | None = None):
     return urllib.request.urlopen(req, data=data, timeout=timeout, context=SSL_CONTEXT)
 
 
-def get(path: str, params: dict | None = None, retries: int = 3) -> dict:
+class DataApiError(RuntimeError):
+    """Meteora's data API did not answer. It says nothing about the RPC that carries trades."""
+    rpc = False
+
+
+_quiet_until = 0.0          # after a 429 every caller waits, or the next request only prolongs it
+
+
+def _busy_wait(exc: urllib.error.HTTPError, attempt: int) -> float:
+    try:
+        asked = float((exc.headers or {}).get("Retry-After") or 0)
+    except ValueError:
+        asked = 0.0
+    return min(15.0, max(asked, 2.0 * 2 ** attempt))
+
+
+def get(path: str, params: dict | None = None, retries: int = 4) -> dict:
+    global _quiet_until
     url = BASE + path
     if params:
         url += "?" + urllib.parse.urlencode({k: v for k, v in params.items() if v is not None})
     req = urllib.request.Request(url, headers={"User-Agent": "dlmm-terminal/1", "Accept": "application/json"})
     for attempt in range(retries):
+        pause = _quiet_until - time.monotonic()
+        if pause > 0:
+            time.sleep(pause + random.uniform(0, 0.4))
         try:
             with urlopen(req, timeout=20) as r:
                 return json.load(r)
         except (urllib.error.URLError, TimeoutError) as exc:
             if attempt == retries - 1:
-                raise RuntimeError(f"GET {url} failed: {exc}") from exc
-            time.sleep(2 ** attempt)
+                raise DataApiError(f"GET {url} failed: {exc}") from exc
+            if getattr(exc, "code", None) == 429:
+                _quiet_until = max(_quiet_until, time.monotonic() + _busy_wait(exc, attempt))
+            else:
+                time.sleep(2 ** attempt)
     return {}
 
 

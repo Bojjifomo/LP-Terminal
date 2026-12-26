@@ -786,6 +786,39 @@ def solana_portfolio(wallet: str, cfg: dict, balances_fn=None) -> dict | None:
     }
 
 
+def _nothing_signed_yet() -> bool:
+    """True only when the operation's own trace proves that no transaction was handed to an RPC,
+    and the pre-sign gate has not closed. Without a trace there is no proof."""
+    from .core.execution import child_env
+    trace = child_env({}).get("LP_EXEC_TRACE")
+    try:
+        return bool(trace) and Path(trace).stat().st_size == 0 and not any(
+            Path(trace + mark).exists() for mark in (".expired", ".tripped"))
+    except OSError:
+        return False
+
+
+def _run_reenter(d_node, args: list[str], auto_: bool, on_step=None) -> dict:
+    """reenter.mjs (close + swap, or re-entry), tried again when an RPC hiccup stopped it before sending.
+
+    An RPC node that lags a slot does not know the newest blockhash yet and answers "expired" within
+    seconds. The next try reads positions, price and quote again, so nothing old is reused.
+    """
+    for wait in (1.5, 3.0, None):
+        res = d_node.run("reenter.mjs", args, timeout=1500, on_step=on_step)
+        if not (res.get("ok") is False and res.get("sent") is False and res.get("retryable") is True
+                and not res.get("requiresAttention") and not res.get("signatures")
+                and res.get("status") in ("expired", "rpc_unavailable") and _nothing_signed_yet()):
+            return res
+        if wait is not None:
+            if on_step:
+                on_step("RPC belum sinkron, belum ada yang dikirim. Dicoba lagi…")
+            time.sleep(wait)
+    # For a rule this is "not ready": it looks again at the next check instead of counting a failure.
+    return {**res, "reason": "rpc_unsynced", **({"notReady": True} if auto_ else {}),
+            "error": "RPC belum sinkron, sudah dicoba 3x. Belum dikirim."}
+
+
 def execute_solana(action: str, body: dict, wallet: str, cfg: dict, on_step=None) -> dict:
     """Dispatch Solana DLMM trade commands through dlmm_terminal's real Meteora SDK executors."""
     d_web, dlmm_cfg = ensure_solana()
@@ -904,7 +937,7 @@ def execute_solana(action: str, body: dict, wallet: str, cfg: dict, on_step=None
                     args += ["--top", str(float(body["top"]))]
         if on_step:
             on_step(f"Menjalankan reenter.mjs ({action} · {len(pos_ids)} posisi)…")
-        res = d_node.run("reenter.mjs", args, timeout=1500, on_step=on_step)
+        res = _run_reenter(d_node, args, bool(body.get("_auto")), on_step)
         if action == "reenter" and res.get("ok") and not res.get("dryRun"):
             res.setdefault("newId", str(body.get("id") or f"sol-{pool[:10]}"))
         return res

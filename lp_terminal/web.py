@@ -31,7 +31,7 @@ from .core import execution, cockpit, preflight, problems, solana_recovery
 from .adapters.evm.adapter import EvmAdapter
 from .adapters.solana.adapter import SolanaAdapter
 from .cli import DATA, REPO_ROOT, load_chain_config, load_env, practice_mode
-from .core import auto, backlog, chains, edge_lab, feed, filters, journal, lptape, narrative, notify, paper_arena, payoff, range_bench, range_guard, settings, ta_range, tight
+from .core import auto, backlog, chains, edge_lab, feed, filters, journal, last_closes, lptape, narrative, notify, paper_arena, payoff, range_bench, range_guard, settings, ta_range, tight
 
 STATIC = Path(__file__).resolve().parent / "web"
 TP_CHOICES = (3, 5, 10, 20)
@@ -287,7 +287,8 @@ def _fetch_portfolio_live(cid: str, w: str, cfg: dict, force: bool = True) -> di
             "leftovers": pf.get("leftovers") or [],
         }
     except Exception as exc:
-        preflight.observe(cid, exc)
+        if getattr(exc, "rpc", True):                    # Meteora's data API being busy is no RPC fault
+            preflight.observe(cid, exc)
         raise
     finally:
         feed.task_end(tkey)
@@ -317,6 +318,14 @@ def _refresh_pf_bg(cid: str, w: str) -> None:
                 _REFRESHING.discard(rkey)
 
     threading.Thread(target=_run, daemon=True, name=f"pf-bg-{cid}").start()
+
+
+def _recent_closes(cid: str) -> list[dict]:
+    try:
+        return last_closes.recent(DATA, cid)
+    except Exception as exc:                             # a note about the past never blocks the portfolio
+        backlog.error("baca penutupan terakhir", cid, exc)
+        return []
 
 
 def get_portfolio(chain_id: str, wallet_override: str = "", force: bool = False) -> dict:
@@ -352,6 +361,7 @@ def get_portfolio(chain_id: str, wallet_override: str = "", force: bool = False)
     return {
         **pf,
         "auto": STORES[cid].view(),
+        "closed": _recent_closes(cid),
         "autoCheckSec": max(30, int(float(cfg["web"].get("autoExitCheckMin", 1)) * 60)),
         "practice": practice_mode(),
         "exitsCfg": cfg.get("exits") or {},
@@ -818,8 +828,27 @@ def _run_trade_action(chain_id: str, action: str, params: dict, decision) -> dic
                 if key.startswith(chain_id + ":"):
                     del _PF_CACHE[key]
         _alert(chain_id, result.get("id") or params.get("id"), result)
+    _forget_peak(chain_id, action, params, result)
     _arena_after_trade(chain_id, action, params, result, arena_ids)
     return result
+
+
+def _forget_peak(cid: str, action: str, params: dict, result: dict) -> None:
+    """A trailing or breakeven stop counts from the PnL peak of its own position, never of the one before.
+
+    Solana and RH key a rule by pool, so the id stays the same when a position is replaced. The rule is kept.
+    """
+    try:
+        if result.get("dryRun") or result.get("noop"):
+            return
+        moved = action in ("reenter", "flip") and (result.get("ok") or result.get("sent") or result.get("requiresAttention"))
+        if not moved and not (result.get("ok") and action in ("open", "close", "closeswap")):
+            return
+        pool = str(params.get("pool") or "")
+        for gid in {str(params.get("id") or ""), *([f"sol-{pool[:10]}", f"rh-{pool[:10]}"] if pool else [])} - {""}:
+            STORES[cid].patch(gid, {"peakPnlPct": None, "trailStopPct": None})
+    except Exception as exc:                             # the trade itself is already done
+        backlog.error("reset puncak PnL", cid, exc)
 
 
 def _partial_claim(claim, sale):
@@ -887,7 +916,7 @@ def _dispatch(chain_id, action, params):
         return res
     except Exception as exc:
         backlog.exception(exc)
-        if not prac:
+        if not prac and getattr(exc, "rpc", True):
             preflight.observe(cid, exc)
         problems.record(f"trade {action}", exc, chain=cid)
         err = execution.unknown(action)
@@ -981,6 +1010,36 @@ def _resolve_auto_wallet(chain_id: str) -> tuple[str, bool]:
     return w, has_key
 
 
+# Refusals that say something about the connection, not about the price.
+_NETWORK_REFUSALS = {"rpc_degraded", "rpc_429", "rpc_circuit_open", "rpc_unsynced", "stale_decision",
+                     "stale_snapshot", "expired_before_signature"}
+
+
+def _auto_cycle(chain_id: str, store, pf: dict, snapshot: dict, say=None) -> list[dict]:
+    """One check of every rule. A network refusal keeps the time the price has already been out of
+    range: the rule tries again at the next check instead of waiting for the whole hold time again."""
+    held: dict[str, dict] = {}
+
+    def _exec(action, rule, row, decision):
+        act_map = {"exit": "closeswap", "reentry": "reenter", "flip": "flip", "claim": "claim"}
+        res = run_trade_action(chain_id, act_map.get(action, action), {
+            "id": row["id"], "pool": row.get("pool"), "symbol": row.get("symbol"),
+            "ids": [p["tokenId"] for p in row.get("positions") or [] if "tokenId" in p],
+            "to": decision.get("to"), "_auto": True,
+            "_convert": decision.get("swapToken"), "token": row.get("token"),
+        }, decision=snapshot)
+        if res.get("notReady") and not res.get("sent") and res.get("reason") in _NETWORK_REFUSALS and rule.get("outSince"):
+            held[row["id"]] = {"outSince": rule["outSince"], "outSide": rule.get("outSide")}
+        return res
+
+    done = auto.run_once(store, pf.get("rows") or [], bool(pf.get("partial")), time.time(), _exec, say=say)
+    for gid, hold in held.items():
+        rule = store.view()["rules"].get(gid) or {}
+        if rule.get("status") == "armed" and not rule.get("outSince"):
+            store.patch(gid, hold)
+    return done
+
+
 def _chain_auto_loop(chain_id: str) -> None:
     store = STORES[chain_id]
     store.recover(time.time())
@@ -1010,18 +1069,8 @@ def _chain_auto_loop(chain_id: str) -> None:
                 decision_snapshot = {**pf, "t": min(read_started, stamp)
                                      if type(stamp) in (float, int) and 0 < stamp <= time.time() else 0}
 
-                def _exec(action, rule, row, decision):
-                    act_map = {"exit": "closeswap", "reentry": "reenter", "flip": "flip", "claim": "claim"}
-                    res = run_trade_action(chain_id, act_map.get(action, action), {
-                        "id": row["id"], "pool": row.get("pool"), "symbol": row.get("symbol"),
-                        "ids": [p["tokenId"] for p in row.get("positions") or [] if "tokenId" in p],
-                        "to": decision.get("to"), "_auto": True,
-                        "_convert": decision.get("swapToken"), "token": row.get("token"),
-                    }, decision=decision_snapshot)
-                    return res
-
-                auto.run_once(store, pf.get("rows") or [], bool(pf.get("partial")), time.time(), _exec,
-                              say=lambda txt: notify.send(f"[{ad.meta['short']}] {txt}"))
+                _auto_cycle(chain_id, store, pf, decision_snapshot,
+                            say=lambda txt: notify.send(f"[{ad.meta['short']}] {txt}"))
             finally:
                 feed.task_end(tkey)
         except Exception as exc:

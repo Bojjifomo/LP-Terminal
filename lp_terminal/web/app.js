@@ -1672,6 +1672,7 @@ function renderPortfolio() {
     <span><button class="btn mini" id="autoCfg" title="Batas auto, rule yang nyala, dan log">⚙ Auto</button> <button class="btn mini ${g.paused ? "danger" : ""}" id="autoPause" title="Jeda / lanjutkan semua rule auto">${g.paused ? "▶ lanjutkan auto" : `⏸ jeda auto (${armed} nyala)`}</button></span>
     <span class="muted">dicek ${new Date((pf.t || Date.now() / 1000) * 1000).toLocaleTimeString()}</span>${warn}`;
   renderRiskRadar(pf);
+  window.ClosedNote?.paint(pf);
   const lefts = pf.leftovers || [];
   $("#pfLeft").classList.toggle("hidden", !lefts.length);
   $("#pfLeft").innerHTML = lefts.length ? `<span class="muted">💩 token sisa dari close:</span> ` + lefts.map(l =>

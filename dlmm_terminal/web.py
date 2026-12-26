@@ -416,7 +416,7 @@ def _ladders(wallet: str) -> dict:
     from .cli import ticks_for_wallet
     meta = {p["poolAddress"]: p for p in api.open_portfolio(wallet)}
     out: dict = {}
-    for t in ticks_for_wallet(wallet, time.time()):
+    for t in ticks_for_wallet(wallet, time.time(), list(meta.values())):
         g = out.setdefault(t.pool, {"symbol": t.symbol, "positions": []})
         g["positions"].append(t.position)
     for pool, g in out.items():
@@ -539,7 +539,7 @@ def portfolio(wallet: str, cfg: dict) -> dict:
         states = {}
     meta = {p["poolAddress"]: p for p in api.open_portfolio(wallet)}
     rows, seen = [], set()
-    for t in ticks_for_wallet(wallet, now):
+    for t in ticks_for_wallet(wallet, now, list(meta.values())):
         seen.add(t.position)
         st = exits.State.from_dict(states.get(t.position))
         ev = exits.evaluate(t, st, cfg["exits"])

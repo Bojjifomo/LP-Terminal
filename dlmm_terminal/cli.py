@@ -335,8 +335,9 @@ def cmd_decide(a, cfg):
 
 # ---------- monitor (auto TP / exits) ----------
 
-def ticks_for_wallet(wallet: str, now: float):
-    for p in api.open_portfolio(wallet):
+def ticks_for_wallet(wallet: str, now: float, pools: list[dict] | None = None):
+    """`pools`: an open_portfolio answer the caller already has, so it is not asked for twice."""
+    for p in api.open_portfolio(wallet) if pools is None else pools:
         side = "y" if p.get("tokenYMint") == api.SOL_MINT else "x" if p.get("tokenXMint") == api.SOL_MINT else None
         if side is None:
             continue

@@ -19,10 +19,10 @@
 | `dlmm_terminal/__init__.py` | 4 | DLMM terminal: entry filter + exit monitor for SOL-quoted Meteora DLMM pools. | – |
 | `dlmm_terminal/__main__.py` | 3 | – | – |
 | `dlmm_terminal/activity.py` | 53 | Fee activity over the last 24h, from hourly history: catches "dead, then suddenly alive" | `features`, `revived`, `describe` |
-| `dlmm_terminal/api.py` | 109 | Tiny Meteora DLMM data API client (stdlib only, no key needed). | `urlopen`, `get`, `pool`, `list_pools`, `ohlcv`, `open_portfolio`, `position_pnl`, `portfolio` |
+| `dlmm_terminal/api.py` | 133 | Tiny Meteora DLMM data API client (stdlib only, no key needed). | `urlopen`, `get`, `pool`, `list_pools`, `ohlcv`, `open_portfolio`, `position_pnl`, `portfolio` |
 | `dlmm_terminal/benchmark.py` | 236 | Benchmark wallet: what kind of pools a proven LP wallet enters, and does a live pool look like that. | `group_entries`, `entry_features`, `build`, `profile`, `bands_for`, `match`, `candidate_dims` |
 | `dlmm_terminal/blast.py` | 218 | Top-N pool blast: one Telegram message every N minutes, laid out like the | `vol_mcap_fit`, `dex_5m`, `token_stats`, `row`, `top`, `ago`, `layer2`, `filter_text` |
-| `dlmm_terminal/cli.py` | 885 | DLMM terminal CLI. | `env_files`, `load_env`, `env_report`, `load_config`, `append`, `read_rows`, `notify`, `candles_1h` |
+| `dlmm_terminal/cli.py` | 886 | DLMM terminal CLI. | `env_files`, `load_env`, `env_report`, `load_config`, `append`, `read_rows`, `notify`, `candles_1h` |
 | `dlmm_terminal/exits.py` | 119 | Exit rules for an open SOL-only DLMM position (spec section 4). | `Tick`, `State`, `evaluate` |
 | `dlmm_terminal/filters.py` | 190 | Entry filter: features -> gates -> flags -> decision (spec sections 1, 5). | `sol_side`, `token_of`, `to_token_in_sol`, `fee_apr`, `features`, `max_position_sol`, `planned_size_sol`, `gates` |
 | `dlmm_terminal/install_signal.sh` | 127 | bin/sh | – |
@@ -130,9 +130,9 @@
 | `lp_terminal/__init__.py` | 2 | LP Terminal — Unified Multi-Chain LP Terminal (Elysium · Robinhood Chain · Solana DLMM). | – |
 | `lp_terminal/__main__.py` | 4 | – | – |
 | `lp_terminal/cli.py` | 88 | CLI entrypoint for LP Terminal (`python3 -m lp_terminal web`). | `load_env`, `practice_mode`, `load_chain_config`, `main` |
-| `lp_terminal/engines.py` | 1866 | Real on-chain engine bridges for Elysium, Robinhood Chain, and Solana DLMM. | `ensure_elysium`, `ensure_rh`, `record_rh_flip`, `normalize_rh_portfolio`, `ladder_plan`, `execute_elysium`, `execute_rh`, `ensure_solana` |
+| `lp_terminal/engines.py` | 1899 | Real on-chain engine bridges for Elysium, Robinhood Chain, and Solana DLMM. | `ensure_elysium`, `ensure_rh`, `record_rh_flip`, `normalize_rh_portfolio`, `ladder_plan`, `execute_elysium`, `execute_rh`, `ensure_solana` |
 | `lp_terminal/import_env.py` | 182 | Import existing .env files from elysium_terminal, rh_terminal, and dlmm_terminal into LP-Terminal. | `parse_env`, `find_sources`, `build_merged`, `import_all`, `main` |
-| `lp_terminal/web.py` | 1567 | Unified Multi-Chain Web Server for LP Terminal (Elysium · Robinhood Chain · Solana DLMM). | `init_runtime`, `get_watchlist`, `toggle_watchlist`, `is_allowed_address`, `get_pools`, `get_portfolio`, `get_overview`, `run_trade_action` |
+| `lp_terminal/web.py` | 1616 | Unified Multi-Chain Web Server for LP Terminal (Elysium · Robinhood Chain · Solana DLMM). | `init_runtime`, `get_watchlist`, `toggle_watchlist`, `is_allowed_address`, `get_pools`, `get_portfolio`, `get_overview`, `run_trade_action` |
 | `lp_terminal/adapters/__init__.py` | 1 | Chain adapters for LP Terminal (EVM: Elysium + RH; Solana: Meteora DLMM). | – |
 | `lp_terminal/adapters/base.py` | 233 | Common helpers and abstract interface for every chain adapter. | `ssl_context`, `http_json`, `rank_ping`, `ping_payload`, `mark_clones`, `run_node`, `BaseAdapter` |
 | `lp_terminal/adapters/evm/__init__.py` | 1 | EVM adapter package (shared by Elysium & Robinhood Chain). | – |
@@ -157,6 +157,7 @@
 | `lp_terminal/core/problems.py` | 74 | Today's failure causes in memory, served as `problems` in `/api/activity` for AGY Office. The in-app backlog is `backlog.py`. | `scrub`, `record`, `recent`, `clear` |
 | `lp_terminal/core/range_bench.py` | 107 | Ladder bottoms measured from the pool's own hourly candles, checked out of sample. | `hourly`, `measure`, `stay_pct`, `ladder_loss` |
 | `lp_terminal/core/range_guard.py` | 36 | A ladder much narrower than usual only opens when that exact range was confirmed. | `limit`, `refusal` |
+| `lp_terminal/core/last_closes.py` | 51 | What closed in the last day and why, from the journal and auto log. | `recent` |
 | `lp_terminal/core/risk_roadmap.py` | 217 | Top 1% LP Risk Roadmap & Expectancy Guardrails (stdlib only). | `recovery_math`, `suggest_range_width`, `size_position_with_stop`, `journal_expectancy`, `validate_pretrade_checklist` |
 | `lp_terminal/core/settings.py` | 174 | Unified per-chain Settings overlay on top of config.json (data/<chain>/settings.json). | `deep_merge`, `get_path`, `set_path`, `load_overlay`, `apply`, `clean`, `save_overlay`, `form` |
 | `lp_terminal/core/ta_range.py` | 413 | Candle cache (TTL, single flight, 429 backoff), ATR/VWAP/pivots/regime, 1-5 slice ladders, TA to live ladder sign translation. | `offline`, `RateLimited`, `clean_candles`, `fetch_gecko`, `CandleFeed`, `aggregate`, `atr`, `ema` |
@@ -192,21 +193,25 @@
 | `lp_terminal/tests/test_solana_swap.py` | 63 | Solana swap share, SOL quote, wallet token list. | `SolanaSwap` |
 | `lp_terminal/tests/test_range_guard.py` | 74 | Narrow range rule and its server check. | `Rule`, `Server` |
 | `lp_terminal/tests/test_auto_leftover.py` | 64 | A finished auto rule never comes back with a new one. | `Leftover` |
+| `lp_terminal/tests/test_last_closes.py` | 84 | PnL peak after a re-entry, and the closed note. | `Peak`, `Closes` |
+| `lp_terminal/tests/test_reentry_network.py` | 131 | Re-entry through RPC and data API hiccups. | `Hiccup`, `Hold`, `DataApi` |
 | `lp_terminal/tests/test_rh_swap.py` | 47 | RH swap share as an exact amount, or nothing sold. | `RhSwap` |
 | `lp_terminal/tests/check_swap_layout.py` | 89 | Swap dialog on every chain in a real browser. | `main` |
-| `lp_terminal/tests/check_open_layout.py` | 177 | The open form and the last confirmation always show the range. | `main` |
+| `lp_terminal/tests/check_open_layout.py` | 189 | The open form and the last confirmation always show the range. | `main` |
 | `lp_terminal/tests/check_ink_layout.py` | 116 | Browser check of the Ink chain at 390x844 and 1280x800. | `pool`, `seed`, `main` |
 | `lp_terminal/tests/check_backlog_layout.py` | 141 | Browser check of the backlog dialog at 390x844 and 1280x800. | `seed`, `main` |
-| `lp_terminal/web/app.js` | 2678 | Elysium Terminal web: Uniswap v4 + v3 on Elysium. Entry check, PING, watchlist, ladder zap, portfolio. | `showFatal`, `nice`, `spark`, `getJson`, `safeRow`, `loadPools`, `runSearch`, `loadWatch` |
+| `lp_terminal/web/app.js` | 2679 | Elysium Terminal web: Uniswap v4 + v3 on Elysium. Entry check, PING, watchlist, ladder zap, portfolio. | `showFatal`, `nice`, `spark`, `getJson`, `safeRow`, `loadPools`, `runSearch`, `loadWatch` |
 | `lp_terminal/web/index.html` | 216 | – | – |
 | `lp_terminal/web/paper_arena.js` | 200 | Arena view: leaderboard, race inspector, launch and settings. | `window.PaperArena` |
 | `lp_terminal/web/payoff_sim.js` | 157 | Payoff simulator and Apply TA Range in the pool detail. | `window.PayoffSim` |
 | `lp_terminal/web/range_bench.js` | 65 | Measured ranges inside the open-LP form. | `window.RangeBench` |
+| `lp_terminal/web/closed_note.js` | 15 | "Baru ditutup" note above the positions. | `ClosedNote` |
 | `lp_terminal/web/edge_lab.js` | 48 | Edge Lab view. | `window.EdgeLab` |
 | `lp_terminal/web/backlog.js` | 198 | Backlog dialog, browser error listener, report copy and download. | `window.Backlog` |
 | `lp_terminal/web/backlog.css` | 32 | Styles for the backlog dialog. | – |
 | `lp_terminal/web/paper_arena.css` | 116 | Styles for the three modules above. | – |
 | `lp_terminal/web/range_bench.css` | 21 | Styles for measured ranges. | – |
+| `lp_terminal/web/closed_note.css` | 3 | Style of the closed note. | |
 | `lp_terminal/web/multichain.js` | 81 | Multi-chain bridge for LP Terminal (Elysium · RH · Solana DLMM). | – |
 | `lp_terminal/web/style.css` | 454 | – | – |
 | `lp_terminal/web/theme.css` | 532 | – | – |
