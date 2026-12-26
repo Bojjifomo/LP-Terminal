@@ -31,7 +31,7 @@ from .core import execution, cockpit, preflight, problems, solana_recovery
 from .adapters.evm.adapter import EvmAdapter
 from .adapters.solana.adapter import SolanaAdapter
 from .cli import DATA, REPO_ROOT, load_chain_config, load_env, practice_mode
-from .core import auto, backlog, chains, edge_lab, feed, filters, journal, lptape, narrative, notify, paper_arena, payoff, range_bench, range_guard, settings, ta_range, tight
+from .core import auto, backlog, chains, edge_lab, feed, filters, journal, last_closes, lptape, narrative, notify, paper_arena, payoff, range_bench, range_guard, settings, ta_range, tight
 
 STATIC = Path(__file__).resolve().parent / "web"
 TP_CHOICES = (3, 5, 10, 20)
@@ -319,6 +319,14 @@ def _refresh_pf_bg(cid: str, w: str) -> None:
     threading.Thread(target=_run, daemon=True, name=f"pf-bg-{cid}").start()
 
 
+def _recent_closes(cid: str) -> list[dict]:
+    try:
+        return last_closes.recent(DATA, cid)
+    except Exception as exc:                             # a note about the past never blocks the portfolio
+        backlog.error("baca penutupan terakhir", cid, exc)
+        return []
+
+
 def get_portfolio(chain_id: str, wallet_override: str = "", force: bool = False) -> dict:
     init_runtime()
     cid = chains.get_chain(chain_id)["id"]
@@ -352,6 +360,7 @@ def get_portfolio(chain_id: str, wallet_override: str = "", force: bool = False)
     return {
         **pf,
         "auto": STORES[cid].view(),
+        "closed": _recent_closes(cid),
         "autoCheckSec": max(30, int(float(cfg["web"].get("autoExitCheckMin", 1)) * 60)),
         "practice": practice_mode(),
         "exitsCfg": cfg.get("exits") or {},
@@ -818,8 +827,27 @@ def _run_trade_action(chain_id: str, action: str, params: dict, decision) -> dic
                 if key.startswith(chain_id + ":"):
                     del _PF_CACHE[key]
         _alert(chain_id, result.get("id") or params.get("id"), result)
+    _forget_peak(chain_id, action, params, result)
     _arena_after_trade(chain_id, action, params, result, arena_ids)
     return result
+
+
+def _forget_peak(cid: str, action: str, params: dict, result: dict) -> None:
+    """A trailing or breakeven stop counts from the PnL peak of its own position, never of the one before.
+
+    Solana and RH key a rule by pool, so the id stays the same when a position is replaced. The rule is kept.
+    """
+    try:
+        if result.get("dryRun") or result.get("noop"):
+            return
+        moved = action in ("reenter", "flip") and (result.get("ok") or result.get("sent") or result.get("requiresAttention"))
+        if not moved and not (result.get("ok") and action in ("open", "close", "closeswap")):
+            return
+        pool = str(params.get("pool") or "")
+        for gid in {str(params.get("id") or ""), *([f"sol-{pool[:10]}", f"rh-{pool[:10]}"] if pool else [])} - {""}:
+            STORES[cid].patch(gid, {"peakPnlPct": None, "trailStopPct": None})
+    except Exception as exc:                             # the trade itself is already done
+        backlog.error("reset puncak PnL", cid, exc)
 
 
 def _partial_claim(claim, sale):

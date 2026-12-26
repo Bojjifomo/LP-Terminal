@@ -162,6 +162,18 @@ def main(shots: Path | None) -> int:
             ok(page.evaluate("[trailFirst({ trailStart: 10, trailDrop: 3 }, 10), trailFirst({}, 10)]") == ["", ""], "no warning when TP comes first")
             page.evaluate("() => { autoRule.status = 'done'; openAuto(autoRow); }")
             ok(page.evaluate("['#aTp', '#aTrDrop', '#aBe'].map(s => document.querySelector(s).value)") == ["", "", ""], "a finished rule is not filled in again")
+            # a closed position says when and why, also when nothing is open any more
+            page.evaluate("""() => { closeModal(); const now = Date.now() / 1000; setView("portfolio");
+                state.pf = { rows: [], auto: { rules: {}, global: {} }, closed: [
+                  { ts: now - 60, symbol: "LONGNAMECOIN", how: "closeswap", auto: true, why: "breakeven stop: PnL -0.35% ≤ 0% (pernah +4.50% ≥ +4%)", pnlPct: -0.35 },
+                  { ts: now - 200, symbol: "ABC", how: "closeswap", auto: false, pnlPct: 1.07 }] }; renderPortfolio(); }""")
+            note = page.inner_text("#pfClosed")
+            ok("ditutup otomatis: breakeven stop" in note and "dari tombol Close + swap" in note and "−0,35%" in note, f"closed note {note}")
+            look("closed", "#pfClosed")
+            page.evaluate("() => { state.pf.closed = []; renderPortfolio(); }")
+            ok(page.locator("#pfClosed").is_hidden(), "no note without a recent close")
+            page.evaluate("setView('pools')")
+            page.wait_for_timeout(700)                   # the chosen view is saved for the next page
             print(f"{w}x{h}", "PASS" if not fails else fails)
             failed |= bool(fails)
             page.close()
