@@ -287,7 +287,8 @@ def _fetch_portfolio_live(cid: str, w: str, cfg: dict, force: bool = True) -> di
             "leftovers": pf.get("leftovers") or [],
         }
     except Exception as exc:
-        preflight.observe(cid, exc)
+        if getattr(exc, "rpc", True):                    # Meteora's data API being busy is no RPC fault
+            preflight.observe(cid, exc)
         raise
     finally:
         feed.task_end(tkey)
@@ -915,7 +916,7 @@ def _dispatch(chain_id, action, params):
         return res
     except Exception as exc:
         backlog.exception(exc)
-        if not prac:
+        if not prac and getattr(exc, "rpc", True):
             preflight.observe(cid, exc)
         problems.record(f"trade {action}", exc, chain=cid)
         err = execution.unknown(action)
@@ -1009,6 +1010,36 @@ def _resolve_auto_wallet(chain_id: str) -> tuple[str, bool]:
     return w, has_key
 
 
+# Refusals that say something about the connection, not about the price.
+_NETWORK_REFUSALS = {"rpc_degraded", "rpc_429", "rpc_circuit_open", "rpc_unsynced", "stale_decision",
+                     "stale_snapshot", "expired_before_signature"}
+
+
+def _auto_cycle(chain_id: str, store, pf: dict, snapshot: dict, say=None) -> list[dict]:
+    """One check of every rule. A network refusal keeps the time the price has already been out of
+    range: the rule tries again at the next check instead of waiting for the whole hold time again."""
+    held: dict[str, dict] = {}
+
+    def _exec(action, rule, row, decision):
+        act_map = {"exit": "closeswap", "reentry": "reenter", "flip": "flip", "claim": "claim"}
+        res = run_trade_action(chain_id, act_map.get(action, action), {
+            "id": row["id"], "pool": row.get("pool"), "symbol": row.get("symbol"),
+            "ids": [p["tokenId"] for p in row.get("positions") or [] if "tokenId" in p],
+            "to": decision.get("to"), "_auto": True,
+            "_convert": decision.get("swapToken"), "token": row.get("token"),
+        }, decision=snapshot)
+        if res.get("notReady") and not res.get("sent") and res.get("reason") in _NETWORK_REFUSALS and rule.get("outSince"):
+            held[row["id"]] = {"outSince": rule["outSince"], "outSide": rule.get("outSide")}
+        return res
+
+    done = auto.run_once(store, pf.get("rows") or [], bool(pf.get("partial")), time.time(), _exec, say=say)
+    for gid, hold in held.items():
+        rule = store.view()["rules"].get(gid) or {}
+        if rule.get("status") == "armed" and not rule.get("outSince"):
+            store.patch(gid, hold)
+    return done
+
+
 def _chain_auto_loop(chain_id: str) -> None:
     store = STORES[chain_id]
     store.recover(time.time())
@@ -1038,18 +1069,8 @@ def _chain_auto_loop(chain_id: str) -> None:
                 decision_snapshot = {**pf, "t": min(read_started, stamp)
                                      if type(stamp) in (float, int) and 0 < stamp <= time.time() else 0}
 
-                def _exec(action, rule, row, decision):
-                    act_map = {"exit": "closeswap", "reentry": "reenter", "flip": "flip", "claim": "claim"}
-                    res = run_trade_action(chain_id, act_map.get(action, action), {
-                        "id": row["id"], "pool": row.get("pool"), "symbol": row.get("symbol"),
-                        "ids": [p["tokenId"] for p in row.get("positions") or [] if "tokenId" in p],
-                        "to": decision.get("to"), "_auto": True,
-                        "_convert": decision.get("swapToken"), "token": row.get("token"),
-                    }, decision=decision_snapshot)
-                    return res
-
-                auto.run_once(store, pf.get("rows") or [], bool(pf.get("partial")), time.time(), _exec,
-                              say=lambda txt: notify.send(f"[{ad.meta['short']}] {txt}"))
+                _auto_cycle(chain_id, store, pf, decision_snapshot,
+                            say=lambda txt: notify.send(f"[{ad.meta['short']}] {txt}"))
             finally:
                 feed.task_end(tkey)
         except Exception as exc:
