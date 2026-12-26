@@ -150,6 +150,18 @@ def main(shots: Path | None) -> int:
             page.click("#liveReview [data-dismiss]")
             page.wait_for_timeout(150)
             ok(not page.evaluate("cleanBtn.disabled"), "cancelled cleanup can be started again")
+            # auto rules: a trailing stop that can beat the TP is said, a finished rule shows nothing as on
+            page.evaluate("""() => { closeModal(); const row = { id: "r", symbol: "ABC", quoteSymbol: "SOL", positions: [{ tokenId: "1" }], posCount: 1, pnlPct: 1 };
+                const rule = { status: "armed", tp: 10, trailStart: 5, trailDrop: 2, beAt: 4, peakPnlPct: 1 };
+                state.pf = { rows: [row], auto: { rules: { r: rule }, global: {} } }; window.autoRow = row; window.autoRule = rule;
+                document.querySelector("#modalCard").innerHTML = autoCell(row); document.querySelector("#modal").classList.remove("hidden"); }""")
+            ok("trailing +5% / −2% bisa nutup duluan, dari sekitar +3%" in page.inner_text("#modalCard"), "trailing before TP is said")
+            ok(not page.evaluate(FIT, "#modalCard"), "auto row fits")
+            if shots:
+                page.screenshot(path=str(shots / f"open-auto-{w}.png"))
+            ok(page.evaluate("[trailFirst({ trailStart: 10, trailDrop: 3 }, 10), trailFirst({}, 10)]") == ["", ""], "no warning when TP comes first")
+            page.evaluate("() => { autoRule.status = 'done'; openAuto(autoRow); }")
+            ok(page.evaluate("['#aTp', '#aTrDrop', '#aBe'].map(s => document.querySelector(s).value)") == ["", "", ""], "a finished rule is not filled in again")
             print(f"{w}x{h}", "PASS" if not fails else fails)
             failed |= bool(fails)
             page.close()

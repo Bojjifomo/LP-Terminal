@@ -894,6 +894,9 @@ const flipPos = p => {
 const ACT_WORD = { hold: "diam", reentry: "re-entry", rebalance: "re-entry", close: "close + swap" };
 // Auto per position, as in DLMM Flip Terminal: three dropdowns on the row. Each one changes only its own
 // part of the rule (merge), so TP, re-entry and flip can be set independently.
+// A trailing stop that starts below the TP can close first. Said where the TP is set and shown.
+const trailFirst = (a, tp) => tp && a.trailDrop && (a.trailStart || 0) < tp ? `trailing +${a.trailStart || 0}% / −${a.trailDrop}% bisa nutup duluan, dari sekitar ${pctSigned((a.trailStart || 0) - a.trailDrop)}` : "";
+const pctSigned = v => `${v < 0 ? "−" : "+"}${Math.abs(+v.toFixed(2))}%`;
 function autoCell(p) {
   const a = autoOf(p.id) || {}, g = autoGlobal(), live = a.status && a.status !== "done";
   const ask = p.kind === "ask";
@@ -916,13 +919,13 @@ function autoCell(p) {
   if (a.status) {
     const m = esc(a.msg || "");
     const tinfo = a.trailDrop && a.peakPnlPct != null ? (a.trailStopPct != null ? ` · peak ${a.peakPnlPct >= 0 ? "+" : ""}${a.peakPnlPct}% / stop ${a.trailStopPct >= 0 ? "+" : ""}${a.trailStopPct}%` : ` · peak ${a.peakPnlPct >= 0 ? "+" : ""}${a.peakPnlPct}% (aktif +${a.trailStart || 0}%)`) : "";
-    if (a.status === "armed") st = g.paused ? `<span class="tp warn">⏸ auto dijeda (semua)</span>` : `<span class="tp on">🎯 nyala${a.tp && p.pnlPct != null ? ` · TP kurang ${(a.tp - p.pnlPct).toFixed(2)}%` : ""}${tinfo}${m ? " · " + m : ""}</span>`;
+    if (a.status === "armed") st = g.paused ? `<span class="tp warn">⏸ auto dijeda (semua)</span>` : `<span class="tp on">🎯 nyala${a.tp && p.pnlPct != null ? ` · TP kurang ${(a.tp - p.pnlPct).toFixed(2)}%` : ""}${tinfo}${trailFirst(a, a.tp) ? ` · ⚠ ${trailFirst(a, a.tp)}` : ""}${m ? " · " + m : ""}</span>`;
     else if (a.status === "running") st = `<span class="tp warn">⏳ lagi jalan: ${m}</span>`;
     else if (a.status === "done") st = `<span class="tp pos">✓ ${m}</span>`;
     else if (a.status === "failed") st = `<span class="tp neg">✗ ${m}</span> <button class="btn mini" data-act="resume" data-id="${p.id}">coba lagi</button>`;
     else if (a.status === "attention") st = `<span class="tp neg">⚠ ${m}</span> <button class="btn mini" data-act="resume" data-id="${p.id}">sudah dicek, lanjutkan</button>`;
   }
-  const extra = a.sl || a.beAt || (a.below && a.below !== "hold") ? `<span class="achip">${[a.sl && `SL ${a.sl}%`, a.beAt && `BE +${a.beAt}%`, a.below && a.below !== "hold" && `↓ ${ACT_WORD[a.below]}`].filter(Boolean).join(" · ")}</span>` : "";
+  const extra = live && (a.sl || a.beAt || (a.below && a.below !== "hold")) ? `<span class="achip">${[a.sl && `SL ${a.sl}%`, a.beAt && `BE +${a.beAt}%`, a.below && a.below !== "hold" && `↓ ${ACT_WORD[a.below]}`].filter(Boolean).join(" · ")}</span>` : "";
   const claimPresets = [
     ["off", "claim: off"],
     ["claim_swap:10:8:6:1", "💰 claim+swap ≥$10 · tok≥$8 · 6j"],
@@ -972,7 +975,8 @@ async function setAutoSel(sel) {
   let ask = "";
   if (kind === "tp") {
     body.tp = +v || "";
-    ask = +v ? `Nyalain AUTO TP ${posName(p)} di PnL +${v}%?\n\nKalau PnL posisi ini sampai +${v}%, server close semua NFT-nya + jual token ke ${swapTo(p)} pakai key di .env, tanpa nanya lagi.` : "";
+    const a = autoOf(p.id) || {}, early = a.status !== "done" && trailFirst(a, +v);
+    ask = +v ? `Nyalain AUTO TP ${posName(p)} di PnL +${v}%?\n\nKalau PnL posisi ini sampai +${v}%, server close semua NFT-nya + jual token ke ${swapTo(p)} pakai key di .env, tanpa nanya lagi.${early ? `\n\n⚠ ${early[0].toUpperCase()}${early.slice(1)}. Mau murni TP? Set trailing ke off.` : ""}` : "";
   } else if (kind === "trail") {
     if (!v) {
       body.trailStart = ""; body.trailDrop = "";
@@ -1062,7 +1066,7 @@ async function openAutoSettings() {
 }
 function openAuto(p) {
   if (!guard()) return;
-  const a = autoOf(p.id) || {}, g = autoGlobal();
+  const kept = autoOf(p.id) || {}, a = kept.status === "done" ? { status: "done", msg: kept.msg } : kept, g = autoGlobal();   // finished: every part is off
   const norm = v => v === "rebalance" ? "reentry" : (v || "hold");
   const sel = (id, cur) => `<select id="${id}">${["hold", "reentry", "close"].map(v =>
     `<option value="${v}" ${v === norm(cur) ? "selected" : ""}>${v === "hold" ? "diam (nggak ngapa-ngapain)" : v === "reentry" ? "re-entry: tutup + buka lagi range yang sama di harga itu" : "close + swap ke " + esc(swapTo(p))}</option>`).join("")}</select>`;

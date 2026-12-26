@@ -1453,16 +1453,17 @@ class Handler(BaseHTTPRequestHandler):
                 name = str(body.get("preset") or "").strip().lower()
                 if name not in AUTO_PRESETS:
                     return self._json({"ok": False, "error": f"preset tidak dikenal: {name}"}, 400)
+                _live_rule(STORES[ch], gid)
                 preset_rule = {k: v for k, v in AUTO_PRESETS[name].items() if k != "label"}
                 STORES[ch].set_rule(gid, preset_rule, {"pool": body.get("pool"), "symbol": body.get("symbol")}, time.time())
                 return self._json({"ok": True, "preset": name, "auto": STORES[ch].view()})
             if u.path == "/api/auto/rule":
                 gid = str(body["id"])
                 store = STORES[ch]
+                cur = _live_rule(store, gid)
                 if body.get("merge"):
                     keys = ("tp", "sl", "trailStart", "trailDrop", "beAt", "above", "below", "flip",
                             "claimMode", "claimMinUsd", "claimMaxTokenUsd", "claimEveryHours", "claimOnAbove")
-                    cur = store.view()["rules"].get(gid) or {}
                     keep = {k: cur.get(k) for k in keys if cur.get(k) is not None}
                     if cur.get("sl") is not None:
                         keep["sl"] = abs(cur["sl"])
@@ -1496,6 +1497,19 @@ class Handler(BaseHTTPRequestHandler):
             traceback.print_exc()
             return self._json({"ok": False, "error": str(exc)[:300]}, 502)
         return self._send(404, b"not found", "text/plain")
+
+
+def _live_rule(store, gid: str) -> dict:
+    """The rule a change builds on, or {} when it already finished.
+
+    Solana rules are keyed by pool, so a new position there meets the finished rule of the one before. Its parts
+    show as off, so they must not come back, and its PnL peak would trip the new trailing stop at once.
+    """
+    cur = store.view()["rules"].get(gid) or {}
+    if cur.get("status") != "done":
+        return cur
+    store.patch(gid, {"peakPnlPct": None, "trailStopPct": None})
+    return {}
 
 
 def _chain_pool_loop(chain_id: str) -> None:
