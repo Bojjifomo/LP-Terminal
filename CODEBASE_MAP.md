@@ -132,7 +132,7 @@
 | `lp_terminal/cli.py` | 88 | CLI entrypoint for LP Terminal (`python3 -m lp_terminal web`). | `load_env`, `practice_mode`, `load_chain_config`, `main` |
 | `lp_terminal/engines.py` | 1866 | Real on-chain engine bridges for Elysium, Robinhood Chain, and Solana DLMM. | `ensure_elysium`, `ensure_rh`, `record_rh_flip`, `normalize_rh_portfolio`, `ladder_plan`, `execute_elysium`, `execute_rh`, `ensure_solana` |
 | `lp_terminal/import_env.py` | 182 | Import existing .env files from elysium_terminal, rh_terminal, and dlmm_terminal into LP-Terminal. | `parse_env`, `find_sources`, `build_merged`, `import_all`, `main` |
-| `lp_terminal/web.py` | 1553 | Unified Multi-Chain Web Server for LP Terminal (Elysium · Robinhood Chain · Solana DLMM). | `init_runtime`, `get_watchlist`, `toggle_watchlist`, `is_allowed_address`, `get_pools`, `get_portfolio`, `get_overview`, `run_trade_action` |
+| `lp_terminal/web.py` | 1567 | Unified Multi-Chain Web Server for LP Terminal (Elysium · Robinhood Chain · Solana DLMM). | `init_runtime`, `get_watchlist`, `toggle_watchlist`, `is_allowed_address`, `get_pools`, `get_portfolio`, `get_overview`, `run_trade_action` |
 | `lp_terminal/adapters/__init__.py` | 1 | Chain adapters for LP Terminal (EVM: Elysium + RH; Solana: Meteora DLMM). | – |
 | `lp_terminal/adapters/base.py` | 233 | Common helpers and abstract interface for every chain adapter. | `ssl_context`, `http_json`, `rank_ping`, `ping_payload`, `mark_clones`, `run_node`, `BaseAdapter` |
 | `lp_terminal/adapters/evm/__init__.py` | 1 | EVM adapter package (shared by Elysium & Robinhood Chain). | – |
@@ -191,12 +191,13 @@
 | `lp_terminal/tests/test_ink_usdc.py` | 35 | Ink quote, label and slow-read wording. | `InkUsdc` |
 | `lp_terminal/tests/test_solana_swap.py` | 63 | Solana swap share, SOL quote, wallet token list. | `SolanaSwap` |
 | `lp_terminal/tests/test_range_guard.py` | 74 | Narrow range rule and its server check. | `Rule`, `Server` |
+| `lp_terminal/tests/test_auto_leftover.py` | 64 | A finished auto rule never comes back with a new one. | `Leftover` |
 | `lp_terminal/tests/test_rh_swap.py` | 47 | RH swap share as an exact amount, or nothing sold. | `RhSwap` |
 | `lp_terminal/tests/check_swap_layout.py` | 89 | Swap dialog on every chain in a real browser. | `main` |
-| `lp_terminal/tests/check_open_layout.py` | 165 | The open form and the last confirmation always show the range. | `main` |
+| `lp_terminal/tests/check_open_layout.py` | 177 | The open form and the last confirmation always show the range. | `main` |
 | `lp_terminal/tests/check_ink_layout.py` | 116 | Browser check of the Ink chain at 390x844 and 1280x800. | `pool`, `seed`, `main` |
 | `lp_terminal/tests/check_backlog_layout.py` | 141 | Browser check of the backlog dialog at 390x844 and 1280x800. | `seed`, `main` |
-| `lp_terminal/web/app.js` | 2674 | Elysium Terminal web: Uniswap v4 + v3 on Elysium. Entry check, PING, watchlist, ladder zap, portfolio. | `showFatal`, `nice`, `spark`, `getJson`, `safeRow`, `loadPools`, `runSearch`, `loadWatch` |
+| `lp_terminal/web/app.js` | 2678 | Elysium Terminal web: Uniswap v4 + v3 on Elysium. Entry check, PING, watchlist, ladder zap, portfolio. | `showFatal`, `nice`, `spark`, `getJson`, `safeRow`, `loadPools`, `runSearch`, `loadWatch` |
 | `lp_terminal/web/index.html` | 216 | – | – |
 | `lp_terminal/web/paper_arena.js` | 200 | Arena view: leaderboard, race inspector, launch and settings. | `window.PaperArena` |
 | `lp_terminal/web/payoff_sim.js` | 157 | Payoff simulator and Apply TA Range in the pool detail. | `window.PayoffSim` |
