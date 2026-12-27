@@ -188,7 +188,7 @@
 | `lp_terminal/tests/test_backlog.py` | 248 | Backlog keeps the cause, hides secrets, clears daily, never changes a trade. | `Cause`, `Isolation`, `Secrets`, `Daily`, `Http` |
 | `lp_terminal/tests/test_ink.py` | 238 | Ink registry, pool facts, trades, gate, alerts and tape, offline. | `Registry`, `PoolFacts`, `Trades`, `GateAndAlerts`, `Tape` |
 | `lp_terminal/tests/test_ink.mjs` | 84 | Ink ladder maths, hook and route refusals, native proceeds. | – |
-| `lp_terminal/tests/test_ink_swap.mjs` | 140 | Ink swaps end in USDC (local chain), and reads move to the next RPC node when one fails. | `world` |
+| `lp_terminal/tests/test_ink_swap.mjs` | 183 | Ink swaps end in USDC (local chain), and reads move to the next RPC node when one fails. | `world` |
 | `lp_terminal/tests/test_ink_usdc.py` | 35 | Ink quote, label and slow-read wording. | `InkUsdc` |
 | `lp_terminal/tests/test_solana_swap.py` | 63 | Solana swap share, SOL quote, wallet token list. | `SolanaSwap` |
 | `lp_terminal/tests/test_range_guard.py` | 74 | Narrow range rule and its server check. | `Rule`, `Server` |
@@ -200,7 +200,7 @@
 | `lp_terminal/tests/check_open_layout.py` | 189 | The open form and the last confirmation always show the range. | `main` |
 | `lp_terminal/tests/check_ink_layout.py` | 116 | Browser check of the Ink chain at 390x844 and 1280x800. | `pool`, `seed`, `main` |
 | `lp_terminal/tests/check_backlog_layout.py` | 141 | Browser check of the backlog dialog at 390x844 and 1280x800. | `seed`, `main` |
-| `lp_terminal/web/app.js` | 2679 | Elysium Terminal web: Uniswap v4 + v3 on Elysium. Entry check, PING, watchlist, ladder zap, portfolio. | `showFatal`, `nice`, `spark`, `getJson`, `safeRow`, `loadPools`, `runSearch`, `loadWatch` |
+| `lp_terminal/web/app.js` | 2680 | Elysium Terminal web: Uniswap v4 + v3 on Elysium. Entry check, PING, watchlist, ladder zap, portfolio. | `showFatal`, `nice`, `spark`, `getJson`, `safeRow`, `loadPools`, `runSearch`, `loadWatch` |
 | `lp_terminal/web/index.html` | 216 | – | – |
 | `lp_terminal/web/paper_arena.js` | 200 | Arena view: leaderboard, race inspector, launch and settings. | `window.PaperArena` |
 | `lp_terminal/web/payoff_sim.js` | 157 | Payoff simulator and Apply TA Range in the pool detail. | `window.PayoffSim` |
@@ -259,7 +259,7 @@
 | `ink_terminal/engine.py` | 455 | Pool scan, search, portfolio history, trades. `lp_terminal/web.py` calls this for chain `ink` | `pools`, `search`, `portfolio`, `plan`, `execute`, `InkAdapter` |
 | `ink_terminal/preflight.py` | 69 | Pre-sign gate with Ink's own probe, sharing the circuit breaker of `core/preflight.py` | `gate`, `probe` |
 | `ink_terminal/alerts.py` | 35 | Telegram alert for uncertain Ink trades (`core/notify.py` only accepts the first four chains) | `critical` |
-| `ink_terminal/executor/ink.mjs` | 453 | Signs: open, tight-open, close, claim, closeswap, reenter, flip, swap, cleanup. Reads: plan, portfolio, balances. `--dry-run` never signs | `run` |
+| `ink_terminal/executor/ink.mjs` | 505 | Signs: open, tight-open, close, claim, closeswap, reenter, flip, swap, cleanup. Reads: plan, portfolio, balances. `--dry-run` never signs | `run` |
 | `ink_terminal/executor/lib.mjs` | 304 | Pinned addresses, ABIs, ladder and tick maths, route check | `buildLadder`, `mirrorRanges`, `poolMeta`, `checkRoute` |
 | `ink_terminal/executor/preflight.mjs` | 11 | Read-only price probe before the first signature | – |
 

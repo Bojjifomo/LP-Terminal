@@ -299,6 +299,6 @@ export function checkRoute(summary, router, tokenIn, tokenOut, amount, maxLossPc
   if (String(router).toLowerCase() !== KYBER_ROUTER || String(summary.tokenIn).toLowerCase() !== kyberAddr(tokenIn).toLowerCase() ||
       String(summary.tokenOut).toLowerCase() !== kyberAddr(tokenOut).toLowerCase() || BigInt(summary.amountIn) !== amount) throw Error("Unexpected quote");
   const a = Number(summary.amountInUsd), b = Number(summary.amountOutUsd);
-  if (!(a > 0 && b > 0)) throw refuse("Quote tanpa harga pasar, jadi batas rugi nggak bisa dicek.");
+  if (!(a > 0 && b > 0)) throw Object.assign(refuse("Quote tanpa harga pasar, jadi batas rugi nggak bisa dicek."), { unpriced: true });
   if (b < a * (1 - maxLossPct / 100)) throw refuse(`Route rugi ${((1 - b / a) * 100).toFixed(1)}% dari harga pasar, di atas batas ${maxLossPct}%.`);
 }
