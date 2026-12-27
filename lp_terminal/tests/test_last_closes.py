@@ -40,7 +40,8 @@ class Peak(Base):
         self.assertEqual(calls, ["reentry"])
         auto.run_once(self.store, [{**ROW, "pnlPct": -0.35}], False, now + hold + 65, execute)
         rule = self.store.view()["rules"][ID]
-        self.assertEqual((calls, rule["status"], rule["tp"], rule["beAt"], rule["peakPnlPct"]), (["reentry"], "armed", 10, 4, -0.35))
+        self.assertEqual((calls, rule["status"]), (["reentry"], "done"))
+        self.assertNotIn("peakPnlPct", rule)
 
     def test_when_the_peak_is_kept(self):
         for action, result, kept in (("reenter", {"ok": False, "sent": False}, True), ("reenter", {"ok": True, "noop": True}, True),

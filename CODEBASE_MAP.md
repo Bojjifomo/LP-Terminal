@@ -132,7 +132,7 @@
 | `lp_terminal/cli.py` | 88 | CLI entrypoint for LP Terminal (`python3 -m lp_terminal web`). | `load_env`, `practice_mode`, `load_chain_config`, `main` |
 | `lp_terminal/engines.py` | 1899 | Real on-chain engine bridges for Elysium, Robinhood Chain, and Solana DLMM. | `ensure_elysium`, `ensure_rh`, `record_rh_flip`, `normalize_rh_portfolio`, `ladder_plan`, `execute_elysium`, `execute_rh`, `ensure_solana` |
 | `lp_terminal/import_env.py` | 182 | Import existing .env files from elysium_terminal, rh_terminal, and dlmm_terminal into LP-Terminal. | `parse_env`, `find_sources`, `build_merged`, `import_all`, `main` |
-| `lp_terminal/web.py` | 1616 | Unified Multi-Chain Web Server for LP Terminal (Elysium · Robinhood Chain · Solana DLMM). | `init_runtime`, `get_watchlist`, `toggle_watchlist`, `is_allowed_address`, `get_pools`, `get_portfolio`, `get_overview`, `run_trade_action` |
+| `lp_terminal/web.py` | 1620 | Unified Multi-Chain Web Server for LP Terminal (Elysium · Robinhood Chain · Solana DLMM). | `init_runtime`, `get_watchlist`, `toggle_watchlist`, `is_allowed_address`, `get_pools`, `get_portfolio`, `get_overview`, `run_trade_action` |
 | `lp_terminal/adapters/__init__.py` | 1 | Chain adapters for LP Terminal (EVM: Elysium + RH; Solana: Meteora DLMM). | – |
 | `lp_terminal/adapters/base.py` | 233 | Common helpers and abstract interface for every chain adapter. | `ssl_context`, `http_json`, `rank_ping`, `ping_payload`, `mark_clones`, `run_node`, `BaseAdapter` |
 | `lp_terminal/adapters/evm/__init__.py` | 1 | EVM adapter package (shared by Elysium & Robinhood Chain). | – |
@@ -143,7 +143,7 @@
 | `lp_terminal/adapters/solana/adapter.py` | 224 | Solana Meteora DLMM Adapter (pools via Meteora API, quotes via Jupiter -> USDC). | `SolanaAdapter` |
 | `lp_terminal/adapters/solana/jupiter.py` | 32 | Jupiter swap quotes for Solana tokens -> USDC. | `quote` |
 | `lp_terminal/core/__init__.py` | 1 | Shared chain-agnostic core modules for LP Terminal. | – |
-| `lp_terminal/core/auto.py` | 587 | Auto rules per position: take profit, stop loss, and what to do when the price leaves the range. | `clean_global`, `clean_rule`, `is_empty`, `next_to_price`, `decide_claim`, `decide`, `Store`, `run_once` |
+| `lp_terminal/core/auto.py` | 666 | Auto rules per position: take profit, stop loss, and what to do when the price leaves the range. | `clean_global`, `clean_rule`, `is_empty`, `next_to_price`, `decide_claim`, `decide`, `Store`, `run_once` |
 | `lp_terminal/core/backlog.py` | 466 | Today's record of every action, executor output, timing and error, scrubbed of secrets and deleted at midnight. Never raises into a trade. | `scrub`, `begin`, `step`, `exception`, `watch`, `end`, `tap`, `error`, `report` |
 | `lp_terminal/core/chains.py` | 236 | Chain registry for LP Terminal: Elysium (EVM), Robinhood Chain (EVM), and Solana (Meteora DLMM). | `get_chain` |
 | `lp_terminal/core/edge_lab.py` | 128 | LOTO expectancy and held-out stop/max-hold replay. Real journal and paper races load separately. | `real_trades`, `paper_trades`, `replay`, `analyse`, `view`, `sample_view` |
@@ -173,7 +173,7 @@
 | `lp_terminal/executors/evm/wallet.mjs` | 6 | Prints the trading wallet's address. Never prints the key. | – |
 | `lp_terminal/executors/solana/cli.mjs` | 90 | Solana DLMM + Jupiter executor CLI for LP Terminal. | `main` |
 | `lp_terminal/tests/__init__.py` | 0 | – | – |
-| `lp_terminal/tests/test_lp_terminal.py` | 500 | Unit and HTTP integration tests for LP Terminal (core + adapters + web API). | `TestCore`, `TestWebServer` |
+| `lp_terminal/tests/test_lp_terminal.py` | 519 | Unit and HTTP integration tests for LP Terminal (core + adapters + web API). | `TestCore`, `TestWebServer` |
 | `lp_terminal/tests/test_claim.py` | 100 | Grouped Solana fee claims, skipped slices, partial outcomes and Auto. | `TestClaim` |
 | `lp_terminal/tests/test_risk_roadmap.py` | 123 | Unit & endpoint tests for lp_terminal.core.risk_roadmap and journal/web integrations. | `TestRiskRoadmap` |
 | `lp_terminal/tests/test_ta_range.py` | 322 | TA formulas, candle cache, and range placement checked against the shipped planners of all four chains. | `bar`, `Indicators`, `Ladders`, `SignConvention`, `Clock`, `Feed` |
@@ -193,7 +193,8 @@
 | `lp_terminal/tests/test_solana_swap.py` | 63 | Solana swap share, SOL quote, wallet token list. | `SolanaSwap` |
 | `lp_terminal/tests/test_range_guard.py` | 74 | Narrow range rule and its server check. | `Rule`, `Server` |
 | `lp_terminal/tests/test_auto_leftover.py` | 64 | A finished auto rule never comes back with a new one. | `Leftover` |
-| `lp_terminal/tests/test_last_closes.py` | 84 | PnL peak after a re-entry, and the closed note. | `Peak`, `Closes` |
+| `lp_terminal/tests/test_last_closes.py` | 85 | No old PnL peak after a re-entry, and the closed note. | `Peak`, `Closes` |
+| `lp_terminal/tests/test_new_position.py` | 127 | Every new position starts with all auto rules off. | `NewPosition` |
 | `lp_terminal/tests/test_reentry_network.py` | 131 | Re-entry through RPC and data API hiccups. | `Hiccup`, `Hold`, `DataApi` |
 | `lp_terminal/tests/test_rh_swap.py` | 47 | RH swap share as an exact amount, or nothing sold. | `RhSwap` |
 | `lp_terminal/tests/check_swap_layout.py` | 89 | Swap dialog on every chain in a real browser. | `main` |

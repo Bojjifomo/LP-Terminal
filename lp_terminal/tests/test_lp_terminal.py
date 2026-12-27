@@ -413,7 +413,7 @@ class TestWebServer(unittest.TestCase):
         self.assertIn("+2.0%", auto.decide(rule, near, g, 1100.0)["reason"])
         self.assertEqual(auto.decide(rule, far, g, 1100.0)["action"], "reentry")
 
-        # 2) run_once re-arms rule on newId across chains & never gets stuck in 'running'
+        # 2) the rule goes to newId across chains, turned off, & never gets stuck in 'running'
         with tempfile.TemporaryDirectory() as td:
             st = auto.Store(Path(td))
             st.set_global({"holdSec": 0, "reentryAbovePct": 5.0, "respectEntryCheck": False})
@@ -425,16 +425,16 @@ class TestWebServer(unittest.TestCase):
             self.assertTrue(done[0]["ok"])
             rules = st.view()["rules"]
             self.assertNotIn("bnb-pcs-v3-10", rules)
-            self.assertEqual(rules["bnb-pcs-v3-11"]["status"], "armed")
+            self.assertEqual(rules["bnb-pcs-v3-11"]["status"], "done")
             self.assertEqual(rules["bnb-pcs-v3-11"]["count"], 1)
 
-            # Double-move safety: even if execute pre-moved old->new, auto.run_once still re-arms new
+            # Double-move safety: even if execute pre-moved old->new, auto.run_once still turns it off
             st.set_rule("v4-1", {"above": "reentry"}, {"pool": "0xe", "symbol": "HYPE"}, 1000.0)
             def _pre_move(a, r, rw, d):
                 st.move("v4-1", "v4-2", {"lastFire": 2000.0})
                 return {"ok": True, "dryRun": False, "newId": "v4-2"}
             auto.run_once(st, [{"id": "v4-1", "state": "above", "abovePct": 8.0, "valueUsd": 300.0}], False, 2000.0, _pre_move)
-            self.assertEqual(st.view()["rules"]["v4-2"]["status"], "armed")
+            self.assertEqual(st.view()["rules"]["v4-2"]["status"], "done")
 
         # 3) _resolve_auto_wallet finds Solana wallet even with only DLMM_PRIVATE_KEY
         import dlmm_terminal.node as d_node

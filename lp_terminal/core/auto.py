@@ -26,6 +26,10 @@ Bid-ask flip (from DLMM Flip Terminal), per rule: off / alert / auto.
   alert = say so once and show the button; auto = send it. An ask left below the price for
   staleAskHours is reported once (no fees down there).
 
+A rule belongs to the position it was set on. A re-entry, a flip, or a new position in the same pool
+starts with everything off, also when it was opened outside this terminal: the PnL of the new position
+starts at zero, so an old take profit could close it while the whole trade is still at a loss.
+
 A step that fails before anything was sent is retried after the cooldown, three times.
 A cycle that stopped half way (close went through, swap or mint did not) is never retried:
 the rule goes to "attention" and waits for you.
@@ -45,6 +49,8 @@ FLIP_MODES = ("off", "alert", "auto")
 _ALIAS = {"rebalance": "reentry"}      # rules saved before re-entry replaced the two-sided rebalance
 CLAIM_MODES = ("off", "claim", "claim_swap")
 MAX_FAILS = 3
+GROW_SEC = 180          # a ladder can show up slice by slice right after its rule was set
+NEW_OFF = "Posisi baru, semua auto dimatiin. Nyalain lagi kalau mau."
 
 DEFAULT_GLOBAL = {
     "paused": False,
@@ -151,6 +157,10 @@ def is_empty(rule: dict) -> bool:
 
 def _day(now: float) -> str:
     return datetime.datetime.fromtimestamp(now, datetime.timezone.utc).strftime("%Y-%m-%d")
+
+
+def position_ids(row: dict) -> list[str]:
+    return sorted({str(p["tokenId"]) for p in row.get("positions") or [] if isinstance(p, dict) and p.get("tokenId")})
 
 
 def next_to_price(row: dict) -> bool:
@@ -424,7 +434,7 @@ class Store:
             return d["rules"][gid]
 
     def move(self, old: str, new: str, patch: dict) -> None:
-        """A re-entry burns the NFTs and mints new ones. The rule follows the new position."""
+        """A re-entry burns the NFTs and mints new ones. The daily counts follow it, the caller turns the rule off."""
         with self._lock:
             d = self._read()
             rule = d["rules"].pop(old, None)
@@ -439,6 +449,32 @@ class Store:
                 rule.pop(k, None)
             d["rules"][new] = rule
             self._write(d)
+
+    def turn_off(self, gid: str, msg: str = NEW_OFF) -> bool:
+        """The position this rule was set on is gone and a new one took its place."""
+        with self._lock:
+            rule = self._read()["rules"].get(gid)
+            if rule is None or rule.get("status") == "done":
+                return False
+            self.patch(gid, {"status": "done", "msg": msg, "fails": 0, **dict.fromkeys(
+                ("pos", "outSince", "outSide", "askOutSince", "staleNotified", "flipReady", "flipNotified", "peakPnlPct", "trailStopPct"))})
+            return True
+
+    def same_position(self, gid: str, rule: dict, row: dict, partial: bool, now: float) -> dict | None:
+        """The rule with the positions it guards written down, or None when this row holds a new one."""
+        ids, known = position_ids(row), rule.get("pos")
+        new = set(ids) - set(known or [])
+        if not ids or (known and not new):
+            return rule
+        growing = known and set(ids) & set(known) and now - float(rule.get("armedAt") or 0) < GROW_SEC
+        if known and not growing:
+            return None
+        if partial:                                       # not all positions were read: write them down next time
+            return rule
+        with self._lock:
+            if self._read()["rules"].get(gid) != rule:    # changed meanwhile: the next check decides
+                return rule
+            return self.patch(gid, {"pos": sorted(set(ids) | set(known or []))})
 
     def adopt_legacy(self, rows: list[dict], now: float) -> int:
         """Old per-pool take profits become one rule per position in that pool."""
@@ -522,6 +558,16 @@ def _run_once(store: Store, rows: list[dict], partial: bool, now: float, execute
             if not partial:
                 store.patch(gid, {"status": "done", "msg": "posisi sudah nggak ada", "checkedAt": now})
             continue
+        same = store.same_position(gid, rule, row, partial, now)
+        if same is None:
+            with store._lock:
+                if store.view()["rules"].get(gid) != rule or not store.turn_off(gid):
+                    continue
+            store.log({"ts": now, "id": gid, "symbol": row.get("symbol"), "kind": "off", "reason": NEW_OFF})
+            say(f"🔕 {row.get('symbol') or gid}: {NEW_OFF}")
+            done.append({"id": gid, "ok": True, "action": "off", "msg": NEW_OFF})
+            continue
+        rule = same
         d = decide(rule, row, g, now)
         d["patch"]["msg"] = "" if d["action"] != "none" else d["reason"]
         with store._lock:
@@ -601,7 +647,8 @@ def _run_once(store: Store, rows: list[dict], partial: bool, now: float, execute
         else:
             n = int(rule.get("count") or 0) + 1
             msg = f"flip ke {d.get('to')} #{n} selesai" if d["action"] == "flip" else f"re-entry #{n} selesai"
-            patch = {**fired, "status": "armed", "msg": msg, "fails": 0, "count": n, "flipReady": None, "flipNotified": None}
+            msg = f"{msg}. {NEW_OFF}"
+            patch = {**fired, "count": n}
             if not res.get("newId"):
                 store.patch(gid, {**fired, "status":"attention","msg":"Verify new position"})
                 notify.critical(store.dir.name, gid, {**res, "requiresAttention": True, "stage": "verify"})
@@ -610,7 +657,8 @@ def _run_once(store: Store, rows: list[dict], partial: bool, now: float, execute
             if res.get("newId") and res["newId"] != gid:
                 store.move(gid, res["newId"], patch)
             else:
-                store.patch(gid, {**patch, "outSince": None})
+                store.patch(gid, patch)
+            store.turn_off(res["newId"], msg)
         store.log({"ts": now, "id": gid, "symbol": sym, "kind": "simulated" if dry else "done", "action": d["action"],
                    "newId": res.get("newId"), "hash": res.get("hash")})
         say(f"✅ AUTO {sym}: {msg}")
