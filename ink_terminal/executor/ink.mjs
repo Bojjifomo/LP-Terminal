@@ -211,30 +211,70 @@ const kyber = async (path, init) => {
   return j.data;
 };
 
+// Pools of these kinds could always be sold through. KyberSwap also offers others (hooked v4 pools, for one)
+// that quote a little better and then refuse the trade, so those are the ones to leave out.
+const PLAIN = new Set(["uniswapv3", "uniswap-v4", "aero-cl"]);
+const refused = e => e?.code === "CALL_EXCEPTION" && !e.sent && !e.hash;       // the node simulated it and said no: nothing was signed
+
 async function swap(tokenIn, tokenOut, amount, slippage, maxLoss, signer, dry, floor = 0n) {
   if (!(amount > 0n)) throw Error("Dust");
   if (tokenIn === tokenOut) throw refuse("Token asal dan tujuan sama.");
   const bps = Number(limit(slippage));
   limit(maxLoss, 50);
   if (!dry) await approve(tokenIn, L.KYBER_ROUTER, amount, signer, "KyberSwap");
-  const started = Date.now();
-  const q = await kyber(`routes?tokenIn=${L.kyberAddr(tokenIn)}&tokenOut=${L.kyberAddr(tokenOut)}&amountIn=${amount}`);
-  const s = q.routeSummary;
-  L.checkRoute(s, q.routerAddress, tokenIn, tokenOut, amount, maxLoss);
-  const worst = floorAmount(BigInt(s.amountOut), slippage);
-  if (worst < floor) throw Error("Slippage route di bawah batas pool");
-  if (dry) return { ok: true, dryRun: true, amountOut: s.amountOut, amountOutUsd: Number(s.amountOutUsd) };
-  const b = await kyber("route/build", { method: "POST", body: JSON.stringify({ routeSummary: s, sender: signer.address, recipient: signer.address, slippageTolerance: bps, deadline: Math.floor(Date.now() / 1000) + 60 }) });
-  // The build step re-prices the route by a few units. Accept 0.1% drift, never below the pool-based floor.
-  const least = floorAmount(BigInt(b.amountOut), slippage), drift = worst * 999n / 1000n;
-  checkQuote(started, q.routerAddress, b.routerAddress, least, drift > floor ? drift : floor || 1n);
-  const value = tokenIn === ZERO ? amount : 0n;
-  if (BigInt(b.transactionValue || 0) !== value) throw Error("Unexpected quote value");
-  progress("Kirim swap KyberSwap…");
-  const tx = await signer.sendTransaction({ to: L.KYBER_ROUTER, data: b.data, value });
-  const rc = await receipt(tx, "ink"), got = await proceeds(rc, tokenOut, signer.address, signer.provider);
-  if (got < least) throw Error("Short swap proceeds");
-  return { ok: true, tx: tx.hash, amountOut: got, amountOutUsd: Number(s.amountOutUsd), gasUsd: Number(s.gasUsd) || null };
+  const quote = async (extra = "") => {
+    const started = Date.now();
+    const q = await kyber(`routes?tokenIn=${L.kyberAddr(tokenIn)}&tokenOut=${L.kyberAddr(tokenOut)}&amountIn=${amount}${extra}`), s = q.routeSummary;
+    L.checkRoute(s, q.routerAddress, tokenIn, tokenOut, amount, maxLoss);
+    const worst = floorAmount(BigInt(s.amountOut), slippage);
+    if (worst < floor) throw Error("Slippage route di bawah batas pool");
+    return { started, router: q.routerAddress, s, worst };
+  };
+  const send = async ({ started, router, s, worst }) => {
+    const b = await kyber("route/build", { method: "POST", body: JSON.stringify({ routeSummary: s, sender: signer.address, recipient: signer.address, slippageTolerance: bps, deadline: Math.floor(Date.now() / 1000) + 60 }) });
+    // The build step re-prices the route by a few units. Accept 0.1% drift, never below the pool-based floor.
+    const least = floorAmount(BigInt(b.amountOut), slippage), drift = worst * 999n / 1000n;
+    checkQuote(started, router, b.routerAddress, least, drift > floor ? drift : floor || 1n);
+    const value = tokenIn === ZERO ? amount : 0n;
+    if (BigInt(b.transactionValue || 0) !== value) throw Error("Unexpected quote value");
+    progress("Kirim swap KyberSwap…");
+    return { tx: await signer.sendTransaction({ to: L.KYBER_ROUTER, data: b.data, value }), least, s };
+  };
+  // The best route first. When the chain refuses it, ask again without each unusual kind of pool it used,
+  // then with plain pools only, and take the best of those that passes. Every one meets the same limits.
+  const others = async s => {
+    const odd = [...new Set((s.route || []).flat().map(x => String(x.exchange)))].filter(x => /^[\w.-]+$/.test(x) && !PLAIN.has(x)).slice(0, 4);
+    const asks = [...odd.map(x => `&excludedSources=${x}`), ...(odd.length > 1 ? [`&excludedSources=${odd.join(",")}`] : []),
+      `&includedSources=${[...PLAIN].join(",")}`, "&onlyDirectPools=true"];
+    const found = (await Promise.allSettled(asks.map(quote))).filter(r => r.status === "fulfilled").map(r => r.value);
+    const seen = new Set(), key = r => JSON.stringify((r.s.route || []).flat().map(x => x.pool));
+    return found.sort((a, b) => BigInt(a.s.amountOut) < BigInt(b.s.amountOut) ? 1 : -1).filter(r => !seen.has(key(r)) && seen.add(key(r)));
+  };
+  let first = null;
+  for (const pause of [0, 1500, 3000]) {
+    if (pause) await sleep(pause);
+    let sent = null, best;
+    try {
+      best = await quote();
+      if (dry) return { ok: true, dryRun: true, amountOut: best.s.amountOut, amountOutUsd: Number(best.s.amountOutUsd) };
+      sent = await send(best);
+    } catch (e) {
+      if (!refused(e) && !e.unpriced) throw e;
+      first ||= e;
+      if (refused(e)) {
+        progress("Rute ini ditolak, cari rute lain…");
+        for (const next of await others(best.s)) {
+          try { sent = await send(next); break; } catch (e2) { if (e2.sent || e2.hash) throw e2; }
+        }
+      }
+    }
+    if (!sent) continue;
+    const { tx, least, s } = sent;
+    const rc = await receipt(tx, "ink"), got = await proceeds(rc, tokenOut, signer.address, signer.provider);
+    if (got < least) throw Object.assign(Error("Short swap proceeds"), { sent: true, hash: tx.hash });
+    return { ok: true, tx: tx.hash, amountOut: got, amountOutUsd: Number(s.amountOutUsd), gasUsd: Number(s.gasUsd) || null };
+  }
+  throw first.say ? first : refuse("Semua rute swap ditolak waktu dicek. Tunggu sebentar lalu coba lagi.");
 }
 
 // ------------------------------------------------------------ portfolio ----
@@ -360,7 +400,7 @@ export async function run(a) {
   const simulated = extra => ({ ok: true, dryRun: true, practice: true, ...extra, note: `Simulasi ${action} di Ink lolos` });
 
   if (action === "swap" || action === "cleanup") {
-    const list = action === "swap" ? [{ token: a.token, raw: a.raw, pct: Number(a.pct ?? 100) }] : JSON.parse(a.tokens || "[]"), sold = [];
+    const list = action === "swap" ? [{ token: a.token, raw: a.raw, pct: Number(a.pct ?? 100) }] : JSON.parse(a.tokens || "[]"), sold = [], left = [];
     for (const t of list) {
       const token = String(t.token || "").toLowerCase();
       if (!ethers.isAddress(token)) throw refuse("Alamat token tidak valid.");
@@ -370,11 +410,18 @@ export async function run(a) {
       if (token === ZERO && amount > free) amount = free;
       if (amount <= 0n && action === "cleanup") continue;
       if (amount <= 0n || amount > have) throw refuse("Saldo token nggak cukup.");
-      const r = await swap(token, L.USDC, amount, slippage, maxLoss, signer, dry);
+      let r;
+      try { r = await swap(token, L.USDC, amount, slippage, maxLoss, signer, dry); } catch (e) {
+        if (action === "swap" || e.sent || e.hash) throw e;
+        left.push({ symbol: String(t.symbol || token.slice(0, 8)), e });              // nothing was sold here: the other tokens still can be
+        continue;
+      }
       if (action === "swap") return dry ? simulated(r) : r;
       sold.push({ token, symbol: t.symbol, ...r });
     }
-    return { ok: true, dryRun: dry, sold, noop: !dry && !sold.length, sent: sold.length > 0 && !dry };
+    if (left.length && !sold.length) throw left[0].e;
+    const note = left.length ? { left: left.map(x => x.symbol), note: `Belum kejual: ${left.map(x => x.symbol).join(", ")}. Tokennya masih di wallet.` } : {};
+    return { ok: true, dryRun: dry, sold, ...note, noop: !dry && !sold.length, sent: sold.length > 0 && !dry };
   }
 
   const meta = await L.poolMeta(a.pool, provider, a.key), opens = ["open", "tight-open", "reenter", "flip"].includes(action);
@@ -420,7 +467,12 @@ export async function run(a) {
     const spot = await L.readSlot0(meta.pool, provider);
     checkTick(meta.tick, spot.tick);
     const floor = minimum(got.base, !meta.quoteIs0, spot.sqrtPriceX96, meta.fee / 1e6, maxLoss);
-    sale = await swap(meta.base, target, got.base, slippage, maxLoss, signer, false, target === meta.quote ? floor : L.usdcFloor(floor, meta.quoteDec, outUsd));
+    try {
+      sale = await swap(meta.base, target, got.base, slippage, maxLoss, signer, false, target === meta.quote ? floor : L.usdcFloor(floor, meta.quoteDec, outUsd));
+    } catch (e) {
+      if (!e.sent && !e.hash) e.kept = meta.baseSymbol;                               // closed, and certain that the sale was not sent
+      throw e;
+    }
     txs.push(sale.tx);
   }
   if (action === "closeswap") return { ...done, swap: sale };
@@ -446,7 +498,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     process.exitCode = out.ok ? 0 : 1;
   } catch (e) {
     if (reads) show({ ok: false, sent: false, retryable: true, error: e.say || /429/.test(e.message) && "RPC 429. Tunggu sebentar." || `Baca chain gagal: ${String(e.shortMessage || e.message).slice(0, 140)}` });
-    else { const r = executionFailure(e); show(e.say && r.sent === false ? { ...r, error: e.say + " Belum dikirim." } : r); }
+    else { const r = executionFailure(e); show(e.say && r.sent === false ? { ...r, error: e.say + " Belum dikirim." } : e.kept ? { ...r, error: `Posisi udah ditutup, tapi ${e.kept} belum kejual dan masih di wallet. ${e.say || ""} Jual lewat Swap.`.replace("  ", " ") } : r); }
     process.exitCode = 1;
   }
   process.exit();

@@ -25,7 +25,7 @@ const erc = new ethers.Interface(L.ERC20_ABI), pm = new ethers.Interface(L.V4_PM
 function world() {
   const key = { currency0: L.USDT0, currency1: T, fee: 3000, tickSpacing: 60, hooks: L.ZERO }, pool = L.v4PoolId(key), keyArr = [L.USDT0, T, 3000, 60, L.ZERO];
   const tick = 276324, sqrt = BigInt(Math.floor(1.0001 ** (tick / 2) * 2 ** 96)), u24 = x => BigInt.asUintN(24, BigInt(x));
-  const bal = { [T]: 7n * E18, [L.USDT0]: 5n, [L.USDC]: 9n }, asked = [], receipts = {};
+  const bal = { ["0xee" + "22".repeat(19)]: E18, [T]: 7n * E18, [L.USDT0]: 5n, [L.USDC]: 9n }, asked = [], receipts = {};
   let block = 100, nonce = 0;
   const log = (address, to, v) => ({ address, topics: [ethers.id("Transfer(address,address,uint256)"), ethers.zeroPadValue(L.V4_PM, 32), ethers.zeroPadValue(to, 32)], data: ethers.toBeHex(v, 32) });
   handle = (method, [a]) => {
@@ -37,7 +37,9 @@ function world() {
         symbol: () => ["TT"], decimals: () => [18], balanceOf: () => [bal[to]], allowance: () => [1n << 200n] }[f.name]();
       return { result: i.encodeFunctionResult(f.name, v) };
     }
+    if (method === "eth_estimateGas" && blocked.has(a.data)) return { error: { code: 3, message: "execution reverted: Call failed", data: "0x" } };
     if (method === "eth_sendRawTransaction") {
+      sends.push(ethers.Transaction.from(a).data);
       const tx = ethers.Transaction.from(a), swap = tx.to.toLowerCase() === L.KYBER_ROUTER, out = asked.at(-1), logs = [];
       const pay = (t, v) => { bal[t] += v; logs.push(log(t, ME, v)); };
       if (swap) pay(out, 50000000n); else { pay(T, 50n * E18); pay(L.USDT0, 100000000n); }
@@ -51,19 +53,21 @@ function world() {
       eth_gasPrice: "0x1", eth_maxPriorityFeePerGas: "0x1", eth_getTransactionReceipt: receipts[a] || null,
       eth_getBlockByNumber: { number: ethers.toQuantity(block), hash: ethers.toBeHex(block, 32), parentHash: ethers.toBeHex(1, 32), timestamp: "0x1", nonce: "0x0000000000000000", difficulty: "0x0", gasLimit: "0x1", gasUsed: "0x1", miner: ME, extraData: "0x", baseFeePerGas: "0x1", transactions: [] } }[method] ?? null };
   };
-  let amountOut = "50000000";
+  let amountOut = "50000000", unpriced = 0, routes = () => null;
+  const blocked = new Set(), sends = [];
   globalThis.fetch = async (url, init) => {
     const u = new URL(url);
     let data;
-    if (init?.method === "POST") data = { routerAddress: L.KYBER_ROUTER, amountOut, transactionValue: "0", data: "0x1234" };
+    if (init?.method === "POST") { const { routeSummary: s } = JSON.parse(init.body); data = { routerAddress: L.KYBER_ROUTER, amountOut: s.amountOut, transactionValue: "0", data: s.tag || "0x1234" }; }
     else {
       const q = Object.fromEntries(u.searchParams);
       asked.push(q.tokenOut);
-      data = { routerAddress: L.KYBER_ROUTER, routeSummary: { ...q, amountInUsd: "50", amountOutUsd: "50", amountOut, gasUsd: "0" } };
+      const priced = q.tokenIn !== T || unpriced-- <= 0;
+      data = { routerAddress: L.KYBER_ROUTER, routeSummary: { ...q, amountInUsd: priced ? "50" : "0", amountOutUsd: "50", amountOut, gasUsd: "0", ...routes(q) } };
     }
     return { status: 200, json: async () => ({ code: 0, data }) };
   };
-  return { pool, asked, bal, pays: v => { amountOut = v; } };
+  return { pool, asked, bal, blocked, sends, pays: v => { amountOut = v; }, unpriced: n => { unpriced = n; }, routes: f => { routes = f; } };
 }
 
 test("swap and cleanup end in USDC", async () => {
@@ -85,6 +89,45 @@ test("the pool-based minimum still guards the USDC sale", async () => {
   const w = world();
   w.pays("40000000");                                                             // Kyber claims fair value, the pool says 20% less
   await assert.rejects(run({ action: "closeswap", pool: w.pool, ids: "1" }), /di bawah batas pool/);
+});
+
+// 2026-12-27: the best route went through calamari-fee pools, and the chain refused it every time.
+const hop = (exchange, pool) => ({ exchange, pool });
+const kyberLike = q => q.excludedSources === "calamari-fee" ? { tag: "0x02", amountOut: "49900000", route: [[hop("uniswap-v4", "0xb")]] }
+  : q.includedSources ? { tag: "0x03", amountOut: "49800000", route: [[hop("uniswapv3", "0xc")]] }
+  : q.onlyDirectPools ? { tag: "0x04", amountOut: "49000000", route: [[hop("uniswapv3", "0xd")]] }
+  : { tag: "0x01", amountOut: "50000000", route: [[hop("calamari-fee", "0xa"), hop("uniswap-v4", "0xb")]] };
+
+test("a refused route is replaced by the best one that passes", async () => {
+  for (const [no, used] of [[["0x01"], "0x02"], [["0x01", "0x02"], "0x03"]]) {
+    const w = world();
+    w.routes(kyberLike);
+    no.forEach(x => w.blocked.add(x));
+    const r = await run({ action: "closeswap", pool: w.pool, ids: "1" });
+    assert.deepEqual([r.ok, w.sends.length, w.sends[1]], [true, 2, used]);
+  }
+});
+
+test("another route never gets around the pool-based minimum", async () => {
+  const w = world();
+  w.routes(q => ({ ...kyberLike(q), ...(Object.keys(q).length > 3 ? { amountOut: "40000000" } : {}) }));
+  w.blocked.add("0x01");
+  await assert.rejects(run({ action: "closeswap", pool: w.pool, ids: "1" }), e => e.kept === "TT" && /Semua rute swap ditolak/.test(e.say));
+  assert.equal(w.sends.length, 1);                                               // only the close itself
+});
+
+test("a quote without a market price is asked again", async () => {
+  const w = world();
+  w.unpriced(1);
+  assert.equal((await run({ action: "swap", token: T })).ok, true);
+  assert.equal(w.sends.length, 1);
+});
+
+test("one token without a route does not stop the cleanup", async () => {
+  const w = world();
+  w.unpriced(99);
+  const r = await run({ action: "cleanup", tokens: JSON.stringify([{ token: T, symbol: "TT" }, { token: L.WETH, symbol: "WETH" }, { token: "0xee" + "22".repeat(19), symbol: "EE" }]) });
+  assert.deepEqual([r.ok, r.sold.map(x => x.symbol), r.left], [true, ["EE"], ["TT"]]);
 });
 
 test("re-entry still sells to the quote it reopens with", async () => {

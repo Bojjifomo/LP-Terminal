@@ -839,7 +839,8 @@ async function cleanupWallet(btn) {
   activity.kick();
   try {
     const s = await trade.call("/api/trade/cleanup", {}, confirmMsg.replace(/ Lanjut\?$/, ""));
-    const lines = (s.tokens || []).map(t => `${tokLbl(t)}: ${t.status || t.cls || "ok"}`);
+    const lines = (s.tokens || s.sold || []).map(t => `${tokLbl(t)}: ${t.status || t.cls || "ok"}`);
+    if (s.left && s.note) lines.push(s.note);
     if (s.closed) lines.push(`Closed ${s.closed} empty account (+${Number(s.rentSol || 0).toFixed(4)} SOL rent)`);
     alert(s.ok ? (s.dryRun ? "PRACTICE: simulasi.\n\n" : "Cleanup selesai.\n\n") + (lines.join("\n") || "Nggak ada sisa token.") : "Gagal: " + (s.error || "?"));
     loadPortfolio(true);
