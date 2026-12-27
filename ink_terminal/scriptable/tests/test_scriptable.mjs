@@ -1,0 +1,243 @@
+// "Ink Portfolio" (iPhone) against a made-up Ink chain, no network. Its maths and addresses are
+// checked against the terminal's own executor/lib.mjs.
+// Run: node ink_terminal/scriptable/tests/test_scriptable.mjs  (needs lp_terminal/executors/evm/node_modules)
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { runScript as run, tableText, widgetHtml } from "../../../elysium_terminal/scriptable/tests/shim.mjs";
+import * as L from "../../executor/lib.mjs";
+
+const FILE = join(dirname(fileURLToPath(import.meta.url)), "..", "Ink Portfolio.js"), SRC = readFileSync(FILE, "utf8");
+const ME = "0x" + "ab".repeat(20), OTHER = "22".repeat(20), TKN = "0x" + "11".repeat(20), POOL3 = "0x" + "33".repeat(20);
+const runScript = async (opts = {}) => {
+  globalThis.__INK_NO_MAIN__ = !!opts.expose;
+  try { return await run(FILE, { name: "Ink Portfolio", ...opts }); } finally { globalThis.__INK_NO_MAIN__ = false; }
+};
+const NAMES = ["RPCS", "V3_DEXS", "V4_PM", "V4_SV", "MULTICALL3", "USDT0", "USDC", "USDG", "WETH", "ETH_POOLS", "sel", "keccakHex", "word", "addrWord", "amountsOf", "ethFrom",
+  "sideOf", "ownerScanCode", "validWallet", "rangeChanges", "depositOf", "money"];
+const x = (await runScript({ expose: NAMES, fetchImpl: () => { throw new Error("network"); } })).exposed;
+const { sel, word, addrWord } = x;
+const close = (a, b, rel = 1e-9) => assert.ok(Math.abs(a - b) <= Math.abs(b) * rel + 1e-9, `${a} != ${b}`);
+let n = 0;
+const test = async (name, fn) => { await fn(); n++; console.log("ok", name); };
+
+// ------------------------------------------------ enough EVM for the ownerOf loop
+function evm(hex, ownerOf) {
+  const b = Buffer.from(hex.slice(2), "hex"), mem = Buffer.alloc(1 << 16), s = [], M = (1n << 256n) - 1n;
+  const pop = () => { assert.ok(s.length, "stack underflow"); return s.pop(); }, rd = (o, l) => BigInt("0x" + mem.toString("hex", o, o + l)), wr = (o, v) => mem.write(word(v), o, "hex");
+  for (let pc = 0; ; pc++) {
+    const op = b[pc];
+    if (op >= 0x60 && op <= 0x7f) { const l = op - 0x5f; s.push(BigInt("0x" + b.toString("hex", pc + 1, pc + 1 + l))); pc += l; }
+    else if (op >= 0x80 && op <= 0x8f) { assert.ok(s.length >= op - 0x7f); s.push(s[s.length - (op - 0x7f)]); }
+    else if (op === 0x90) { const a = pop(), c = pop(); s.push(a, c); }
+    else if (op === 0x01) s.push((pop() + pop()) & M);
+    else if (op === 0x03) { const a = pop(); s.push((a - pop()) & M); }
+    else if (op === 0x10) { const a = pop(); s.push(a < pop() ? 1n : 0n); }
+    else if (op === 0x14) s.push(pop() === pop() ? 1n : 0n);
+    else if (op === 0x15) s.push(pop() ? 0n : 1n);
+    else if (op === 0x50) pop();
+    else if (op === 0x51) s.push(rd(Number(pop()), 32));
+    else if (op === 0x52) { const o = Number(pop()); wr(o, pop()); }
+    else if (op === 0x57) { const d = Number(pop()); if (pop()) { assert.equal(b[d], 0x5b, "bad jump"); pc = d; } }
+    else if (op === 0x5a) s.push(1n);
+    else if (op === 0xfa) {
+      pop(); const to = pop(), i = Number(pop()), l = pop(), o = Number(pop()); pop();
+      assert.equal(word(to), addrWord(x.V4_PM)); assert.equal(l, 36n); assert.equal(rd(i, 4), BigInt("0x" + sel("ownerOf(uint256)")));
+      const own = ownerOf(rd(i + 4, 32));
+      if (own) wr(o, BigInt("0x" + own));
+      s.push(own ? 1n : 0n);
+    } else if (op === 0xf3) { const o = Number(pop()); return "0x" + mem.toString("hex", o, o + Number(pop())); }
+    else assert.equal(op, 0x5b, "opcode " + op.toString(16));
+    assert.ok(s.length < 1000, "stack grows");
+  }
+}
+
+// ------------------------------------------------ a small Ink
+// Token TKN (18) / USDC (6). v4 ladder of two NFTs minted at block 500, one Aerodrome NFT at 700.
+const T0 = -276324, HEAD = 100000, NEXT = 40000;                 // TKN = $1 at tick -276324
+const KEY = [TKN, x.USDC, 10000, 200, "0x" + "00".repeat(20)];
+const keyWords = addrWord(KEY[0]) + addrWord(KEY[1]) + word(KEY[2]) + word(KEY[3]) + addrWord(KEY[4]), POOL4 = "0x" + x.keccakHex(keyWords);
+const liq = 10n ** 15n;
+function chain(over = {}) {
+  const c = {
+    tick: T0 - 700, ethTick: 202500, ethTick2: 202500, broken: new Set(), down: false, calls: [],
+    v4: { 150: { lo: T0 - 1000, hi: T0 - 600, at: 500 }, 151: { lo: T0 - 600, hi: T0 - 200, at: 500 } },
+    v3: { 77: { lo: T0 - 1000, hi: T0 - 200, at: 700 } }, usdc: 5n, ...over };
+  const w = (...v) => v.map(word).join("");
+  const read = (to, data, block) => {
+    const s = data.slice(0, 8), a = data.slice(8), is = sig => s === sel(sig), id = () => String(BigInt("0x" + a.slice(0, 64)));
+    if (c.broken.has(to + ":" + s) || c.broken.has(to + ":" + s + ":" + a.slice(0, 64))) return null;
+    if (is("getBlockNumber()")) return w(HEAD);
+    if (is("getCurrentBlockTimestamp()")) return w(Math.floor(Date.now() / 1000) - 36000);
+    if (is("getEthBalance(address)")) return w(10n ** 17n);
+    if (is("symbol()")) return w(32, 3) + Buffer.from("TKN").toString("hex").padEnd(64, "0");
+    if (is("decimals()")) return w(18);
+    if (is("totalSupply()")) return w(10n ** 24n);
+    if (is("fee()")) return w(3000);
+    if (is("slot0()") || is("getSlot0(bytes32)")) {
+      const pool = to === x.V4_SV ? "0x" + a.slice(0, 64) : to;
+      if (pool === x.ETH_POOLS[0]) return w(1, c.ethTick, 0, 0);
+      if (pool === x.ETH_POOLS[1]) return w(1, c.ethTick2, 0, 0);
+      return w(1, block < HEAD ? T0 : c.tick, 0, 10000);         // opened at $1, price moved since
+    }
+    if (is("balanceOf(address)")) {
+      if (to === x.V4_PM) return w(Object.keys(c.v4).length);
+      if (to === x.V3_DEXS[1].npm) return w(Object.keys(c.v3).length);
+      if (to === x.USDC) return w(c.usdc * 1000000n);
+      if (to === TKN) return w(3n * 10n ** 18n);
+      return w(0);
+    }
+    if (is("nextTokenId()")) return w(block < 500 ? 100 : block < HEAD ? 160 : NEXT);
+    if (is("tokenOfOwnerByIndex(address,uint256)")) return w(Object.keys(c.v3)[Number(BigInt("0x" + a.slice(64)))]);
+    if (is("ownerOf(uint256)")) {
+      const p = (to === x.V4_PM ? c.v4 : c.v3)[id()];
+      return p ? (block >= p.at ? addrWord(ME) : null) : to === x.V4_PM ? addrWord(OTHER) : null;
+    }
+    if (is("positions(uint256)")) { const p = c.v3[id()]; return block < p.at ? null : w(0, 0) + addrWord(TKN) + addrWord(x.USDC) + w(200, p.lo, p.hi, liq, 0, 0, 0, 0); }
+    if (is("getPool(address,address,int24)")) return addrWord(POOL3);
+    if (is("getPoolAndPositionInfo(uint256)")) { const p = c.v4[id()], u = t => BigInt.asUintN(24, BigInt(t)); return keyWords + w(u(p.lo) << 8n | u(p.hi) << 32n); }
+    if (is("getPositionLiquidity(uint256)")) return w(c.liqAtMint && block < HEAD ? c.liqAtMint : liq);
+    if (is("getFeeGrowthInside(bytes32,int24,int24)")) return w(0, 5);                         // wrapped past zero
+    if (is("getPositionInfo(bytes32,address,int24,int24,bytes32)")) return w(liq, 0, (1n << 256n) - (2000000n << 128n) / liq);   // ≈ 2 USDC unclaimed
+    throw new Error("unexpected call " + s + " to " + to);
+  };
+  c.fetch = async (url, o) => {
+    const { method, params } = JSON.parse(o.body), send = b => ({ json: async () => b });
+    c.calls.push({ url, method, tx: params[0], tag: params[1] });
+    if (c.down === true || (c.down && url === c.down)) throw new Error("HTTP 429");
+    assert.equal(method, "eth_call");                           // reads only, ever
+    const { to, data, from } = params[0], block = params[1] === "latest" ? HEAD : Number(params[1]);
+    if (!to) return send({ result: evm(data, id => id >= NEXT ? null : c.v4[id] ? ME.slice(2) : id % 3n ? OTHER : null) });
+    if (to !== x.MULTICALL3) {
+      assert.equal(data.slice(2, 10), sel("collect((uint256,address,uint128,uint128))")); assert.equal(from, ME);
+      return c.broken.has("collect") ? send({ error: { message: "execution reverted" } }) : send({ result: "0x" + w(0, 1500000) });
+    }
+    const h = data.slice(10), at = b => Number(BigInt("0x" + h.slice(b * 2, b * 2 + 64))), base = at(32) + 32, out = [];
+    for (let i = 0; i < at(32 + 32); i++) {
+      const t = base + at(base + 32 * i), b = t + at(t + 32);
+      out.push(read("0x" + h.slice(t * 2 + 24, t * 2 + 64), h.slice((b + 32) * 2, (b + 32 + at(b)) * 2), block));
+    }
+    let offs = "", pos = 32 * out.length, body = "";
+    for (const r of out) { offs += word(pos); const d = r || "", enc = word(r === null ? 0 : 1) + word(64) + word(d.length / 2) + d.padEnd(Math.ceil(d.length / 64) * 64, "0"); body += enc; pos += enc.length / 2; }
+    return send({ result: "0x" + word(32) + word(out.length) + offs + body });
+  };
+  return c;
+}
+const keychain = { ink_portfolio_wallet: ME };
+const app = async (c, o = {}) => { const r = await runScript({ keychain, fetchImpl: c.fetch, ...o }); return { ...r, text: tableText(r.rec.tables[0]) }; };
+const widget = async (c, family, o = {}) => { const r = await runScript({ keychain, fetchImpl: c.fetch, runsInWidget: true, widgetFamily: family, ...o }); return { ...r, html: widgetHtml(r.rec.widget, family) }; };
+const loaded = async (c, o = {}) => { const r = await runScript({ fetchImpl: c.fetch, expose: ["load"], ...o }); return { ...r, d: await r.exposed.load(ME) }; };
+
+// ------------------------------------------------ tests
+await test("same addresses and maths as the terminal", () => {
+  assert.deepEqual([x.V4_PM, x.V4_SV, x.MULTICALL3, x.USDT0, x.USDC, x.USDG, x.WETH].map(a => a.toLowerCase()), [L.V4_PM, L.V4_SV, L.MULTICALL3, L.USDT0, L.USDC, L.USDG, L.WETH].map(a => a.toLowerCase()));
+  assert.deepEqual(Object.fromEntries(x.V3_DEXS.map(d => [d.factory, [d.key, d.npm, d.tier === "int24"]])), Object.fromEntries(Object.entries(L.V3_DEXS).map(([f, d]) => [f, [d.key, d.npm, d.slipstream]])));
+  const lib = readFileSync(join(dirname(FILE), "../executor/lib.mjs"), "utf8");
+  for (const p of [...x.ETH_POOLS, ...x.RPCS]) assert.ok(lib.includes(p), p);
+  assert.equal(POOL4, L.v4PoolId({ currency0: KEY[0], currency1: KEY[1], fee: KEY[2], tickSpacing: KEY[3], hooks: KEY[4] }));
+  for (const t of [-2000, -500, 0, 500, 2000]) assert.deepEqual(x.amountsOf(liq, t, -500, 500), L.amountsOf(liq, t, -500, 500));
+  for (const [a, b] of [[TKN, x.USDC], [x.WETH, x.USDT0], [x.USDC, x.USDT0], ["0x" + "00".repeat(20), TKN]]) assert.equal(x.sideOf({ token0: a, token1: b }).quoteIs0, L.quoteSide(a, b));
+  assert.equal(x.sideOf({ token0: TKN, token1: POOL3 }), null);
+});
+
+await test("cannot send anything and never takes a key", () => {
+  assert.doesNotMatch(SRC, /sendRawTransaction|eth_sign|eth_sendTransaction/);
+  assert.ok(x.validWallet(ME));
+  assert.ok(!x.validWallet("0x" + "a".repeat(64)));             // that is a private key's length
+});
+
+await test("ETH price needs two pools that agree", async () => {
+  close(x.ethFrom(202500, 202500), L.agreedPrice([1e12 / 1.0001 ** 202500, 1e12 / 1.0001 ** 202500]));
+  assert.equal(x.ethFrom(202500, 203500), null);
+  assert.equal(x.ethFrom(202500, null), null);
+  await assert.rejects(loaded(chain({ ethTick2: 203500 })), /nggak cocok/);
+});
+
+await test("portfolio: value, fees, deposit at the open, PnL, net worth", async () => {
+  const { d } = await loaded(chain());
+  assert.deepEqual(d.rows.map(r => [r.id, r.posCount, r.symbol, r.quoteSymbol]).sort(), [["aero-v3:" + POOL3, 1, "TKN", "USDC"], ["v4:" + POOL4, 2, "TKN", "USDC"]]);
+  const r = d.rows.find(r => r.posCount === 2), usdc = (lo, hi) => L.amountsOf(liq, T0, lo, hi)[1] / 1e6;
+  close(r.depositUsd, usdc(T0 - 1000, T0 - 600) + usdc(T0 - 600, T0 - 200));      // all USDC when it was opened
+  const [t0, u0] = L.amountsOf(liq, T0 - 700, T0 - 1000, T0 - 600), [t1] = L.amountsOf(liq, T0 - 700, T0 - 600, T0 - 200), px = 1.0001 ** (T0 - 700) * 1e12;
+  close(r.valueUsd, u0 / 1e6 + (t0 + t1) / 1e18 * px);
+  assert.ok(Math.abs(r.feesUsd - 4) < 1e-3, String(r.feesUsd));                   // 2 per NFT, fee growth wrapped
+  close(r.pnlUsd, r.valueUsd + r.feesUsd - r.depositUsd);
+  assert.ok(r.valueUsd < r.depositUsd);
+  assert.equal(r.state, "in"); assert.equal(r.inRangeCount, 1);
+  assert.ok(Math.abs(r.ageHours - 10) < 0.1);
+  assert.equal(r.lpFeePct, 1);
+  const a = d.rows.find(r => r.posCount === 1);
+  assert.equal(a.feesUsd, 1.5); assert.equal(a.lpFeePct, 0.3); assert.ok(a.depositUsd > 0);
+  assert.equal(d.stableUsd, 5);
+  close(d.leftoverUsd, 3 * px);                                                   // 3 TKN lying in the wallet
+  close(d.netWorthUsd, d.valueUsd + d.feesUsd + 5 + 0.1 * d.ethUsd + d.leftoverUsd);
+  assert.deepEqual(d.warnings, []);
+});
+
+await test("second read reuses the found NFTs and deposits", async () => {
+  const c = chain(), { docs, d } = await loaded(c);
+  const scans = c.calls.filter(q => !q.tx.to).length;
+  assert.equal(scans, 3);                                                         // 40,000 ids in three requests
+  c.calls.length = 0;
+  const again = await loaded(c, { docsDir: docs });
+  assert.ok(c.calls.every(q => q.tx.to && q.tag === "latest"));
+  close(again.d.pnlUsd, d.pnlUsd);
+  delete c.v4[150]; c.v4[39999] = { lo: T0 - 1000, hi: T0 - 600, at: 90000 };     // one closed, a new one opened
+  assert.deepEqual((await loaded(c, { docsDir: docs })).d.rows.find(r => r.id === "v4:" + POOL4).ids, ["151", "39999"]);
+});
+
+await test("unknown stays unknown", async () => {
+  const c = chain(); c.broken.add("collect");
+  const { d } = await loaded(c), a = d.rows.find(r => r.posCount === 1);
+  assert.equal(a.feesUsd, null); assert.equal(a.pnlUsd, null); assert.equal(d.pnlUsd, null); assert.equal(d.feesUsd, null);
+  assert.match(d.warnings.join(), /fee Aerodrome #77 nggak kebaca/);
+  const up = (await loaded(chain({ liqAtMint: liq / 2n }))).d.rows.find(r => r.posCount === 2);
+  assert.equal(up.depositUsd, null);                                              // liquidity was added later
+  const part = (await loaded(chain({ liqAtMint: liq * 2n }))).d.rows.find(r => r.posCount === 2);
+  assert.ok(part.depositUsd > 0);                                                 // partly closed: deposit of what is left
+});
+
+await test("a position that cannot be read is said out loud", async () => {
+  const c = chain(); c.broken.add(x.V4_PM + ":" + sel("getPoolAndPositionInfo(uint256)") + ":" + word(150));
+  const a = await app(c), w = await widget(c, "medium");
+  assert.match(a.text, /Belum lengkap, total di atas bisa kurang: Uniswap v4 #150 nggak kebaca/);
+  assert.match(w.html, /Belum lengkap/);
+});
+
+await test("one RPC down: the next one answers", async () => {
+  const c = chain({ down: x.RPCS[0] }), { d } = await loaded(c);
+  assert.equal(d.rows.length, 2);
+  assert.ok(c.calls.some(q => q.url === x.RPCS[1]));
+});
+
+await test("all RPCs down: last numbers marked STALE, never as fresh", async () => {
+  const c = chain(), ok = await widget(c, "large");
+  assert.match(ok.html, /Updated/);
+  c.down = true;
+  for (const f of ["small", "medium", "large"]) assert.match((await widget(c, f, { docsDir: ok.docs })).html, /STALE/, f);
+  const a = await app(c, { docsDir: ok.docs });
+  assert.match(a.text, /STALE/); assert.match(a.text, /Gagal baca: HTTP 429/); assert.match(a.text, /TKN · USDC/);
+  assert.match((await widget(c, "medium")).html, /Gagal: HTTP 429/);              // nothing saved yet
+});
+
+await test("range change: one notification per change", async () => {
+  const c = chain(), one = await widget(c, "small");
+  assert.equal(one.rec.notifications.length, 0);
+  c.tick = T0 + 100;
+  const two = await widget(c, "small", { docsDir: one.docs });
+  assert.deepEqual(two.rec.notifications.map(q => q.title), ["Ink · TKN: di atas range", "Ink · TKN: di atas range"]);
+  assert.equal((await widget(c, "small", { docsDir: one.docs })).rec.notifications.length, 0);
+});
+
+await test("app table, detail and every widget size", async () => {
+  const c = chain(), a = await app(c);
+  assert.match(a.text, /net worth/); assert.match(a.text, /TKN · USDC  ×2/); assert.doesNotMatch(a.text, /NaN|undefined|null|Infinity/);
+  await a.rec.tables[0].snapshot.find(r => r.cells[0].title.includes("×2")).onSelect();
+  assert.match(a.rec.alerts[0].message, /NFT #150, #151/); assert.doesNotMatch(a.rec.alerts[0].message, /NaN|undefined|null/);
+  for (const f of ["small", "medium", "large", "extraLarge"]) { const h = (await widget(c, f)).html; assert.match(h, /NET WORTH/); assert.doesNotMatch(h, /NaN|undefined|null|Infinity/); }
+  assert.match((await widget(chain({ v4: {}, v3: {} }), "medium")).html, /Nggak ada posisi LP terbuka/);
+  assert.match((await widget(c, "medium", { keychain: {} })).html, /isi alamat wallet/);
+});
+
+console.log(`\n${n} tests OK`);

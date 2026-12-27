@@ -37,6 +37,7 @@ jobs:
           npm install --prefix lp_terminal/executors/evm --ignore-scripts --no-audit --no-fund --no-package-lock
           node lp_terminal/tests/test_ink.mjs
           node lp_terminal/tests/test_ink_swap.mjs
+          node ink_terminal/scriptable/tests/test_scriptable.mjs
       - name: Check DLMM Pro simulator maths offline
         run: |
           npm ci --prefix dlmm_pro/executor --ignore-scripts --no-audit --no-fund

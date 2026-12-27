@@ -58,6 +58,7 @@ Isi `INK_WALLET` dan `INK_PRIVATE_KEY` di `.env`, lalu restart. `INK_RPC_URL` bo
 - Swap, cleanup, dan close + swap selalu jadi USDC. Re-entry tetap pakai token bayar pool-nya, karena langsung dibuka lagi.
 - Fee pool dibaca dari chain, jadi pool 0% tetap tampil 0%. Pool v4 yang hook-nya ikut campur waktu LP masuk atau keluar diblokir.
 - Reward gauge (AERO/VELO) belum didukung: posisi dapat fee swap biasa, dan NFT yang lagi di-stake di gauge nggak kebaca.
+- Widget iPhone baca doang: `ink_terminal/scriptable/` (cara pasang ada di README-nya).
 
 ## DLMM Pro (cuma pantau)
 
