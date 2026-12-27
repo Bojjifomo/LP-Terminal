@@ -828,15 +828,16 @@ def _run_trade_action(chain_id: str, action: str, params: dict, decision) -> dic
                 if key.startswith(chain_id + ":"):
                     del _PF_CACHE[key]
         _alert(chain_id, result.get("id") or params.get("id"), result)
-    _forget_peak(chain_id, action, params, result)
+    _new_position(chain_id, action, params, result)
     _arena_after_trade(chain_id, action, params, result, arena_ids)
     return result
 
 
-def _forget_peak(cid: str, action: str, params: dict, result: dict) -> None:
-    """A trailing or breakeven stop counts from the PnL peak of its own position, never of the one before.
+def _new_position(cid: str, action: str, params: dict, result: dict) -> None:
+    """A new position starts with every auto rule off, and never with the PnL peak of the one before.
 
-    Solana and RH key a rule by pool, so the id stays the same when a position is replaced. The rule is kept.
+    Solana and RH key a rule by pool, so the id stays the same when a position is replaced.
+    For its own trades the auto check does this itself, and keeps the rule when a half-done one needs a look.
     """
     try:
         if result.get("dryRun") or result.get("noop"):
@@ -845,10 +846,13 @@ def _forget_peak(cid: str, action: str, params: dict, result: dict) -> None:
         if not moved and not (result.get("ok") and action in ("open", "close", "closeswap")):
             return
         pool = str(params.get("pool") or "")
-        for gid in {str(params.get("id") or ""), *([f"sol-{pool[:10]}", f"rh-{pool[:10]}"] if pool else [])} - {""}:
+        for gid in {str(params.get("id") or ""), str(result.get("newId") or ""),
+                    *([f"sol-{pool[:10]}", f"rh-{pool[:10]}"] if pool else [])} - {""}:
             STORES[cid].patch(gid, {"peakPnlPct": None, "trailStopPct": None})
+            if not params.get("_auto") and (moved or action == "open"):
+                STORES[cid].turn_off(gid)
     except Exception as exc:                             # the trade itself is already done
-        backlog.error("reset puncak PnL", cid, exc)
+        backlog.error("matiin auto posisi baru", cid, exc)
 
 
 def _partial_claim(claim, sale):

@@ -820,7 +820,7 @@ const swapPos = p => act(p, "/api/trade/closeswap", positionRefs(p),
   s => s.dryRun ? "Close lolos; jual token baru jalan kalau live." : "closed + swapped");
 const reenterPos = p => act(p, "/api/trade/reenter", positionRefs(p),
   `RE-ENTRY ${posName(p)}\n1) Close (fee ikut)\n2) Jual token yang keluar ke ${p.quoteSymbol} (batal kalau > max loss di bawah harga pool)\n3) Buka lagi dengan bentuk yang sama: ${shapeWord(p)}, ${p.quoteSymbol} saja, tepat di bawah harga sekarang${swapCostNote(p)}\n\nTidak ada token yang dibeli. Lanjut?`,
-  s => s.noop ? "Range sudah tepat di bawah harga dengan bentuk yang sama: tidak ada yang diubah." : s.dryRun ? `Close lolos; range baru ${shapeWord(p)}, ${p.quoteSymbol} saja, baru jalan kalau live.` : "re-entry selesai, range sama di harga sekarang");
+  s => s.noop ? "Range sudah tepat di bawah harga dengan bentuk yang sama: tidak ada yang diubah." : s.dryRun ? `Close lolos; range baru ${shapeWord(p)}, ${p.quoteSymbol} saja, baru jalan kalau live.` : "re-entry selesai, range sama di harga sekarang. Auto buat posisi baru ini mati semua");
 const tokLbl = t => (t && (t.symbol || String(t.token || t.mint || "?").slice(0, 8))) || "?";
 async function cleanupWallet(btn) {
   if (!guard()) return;
@@ -996,10 +996,10 @@ async function setAutoSel(sel) {
     }
   } else if (kind === "above") {
     body.above = v;
-    ask = v === "reentry" ? `Nyalain AUTO RE-ENTRY ${posName(p)}?\n\nKalau harga naik keluar range (semua jadi ${p.quoteSymbol}) dan bertahan ≥ +${g.reentryAbovePct ?? 5}% di atas batas atas range selama ${g.holdSec}s, server close lalu buka bentuk yang sama lagi di harga sekarang (${p.quoteSymbol} saja), tanpa nanya.\n${g.respectEntryCheck === false ? "" : "Dia nunggu entry check pool lolos dulu (harga 1 jam ≤ +5%).\n"}Tetap nyala sesudahnya (jeda ${g.cooldownSec}s, maks ${g.maxPerDay}x/hari).` : "";
+    ask = v === "reentry" ? `Nyalain AUTO RE-ENTRY ${posName(p)}?\n\nKalau harga naik keluar range (semua jadi ${p.quoteSymbol}) dan bertahan ≥ +${g.reentryAbovePct ?? 5}% di atas batas atas range selama ${g.holdSec}s, server close lalu buka bentuk yang sama lagi di harga sekarang (${p.quoteSymbol} saja), tanpa nanya.\n${g.respectEntryCheck === false ? "" : "Dia nunggu entry check pool lolos dulu (harga 1 jam ≤ +5%).\n"}Jalan sekali: posisi barunya mulai dengan semua auto mati (TP, SL, dan lainnya).` : "";
   } else {
     body.flip = v;
-    ask = v !== "off" ? `Nyalain FLIP (${v}) buat ${posName(p)}?\n\nKalau harga turun nembus seluruh posisi (jadi token semua) selama ${g.holdSec}s, posisi ditutup dan tokennya dibuka lagi bentuk sama di ATAS harga (nggak dijual). Kalau harga naik nembus ask itu, balik jadi ${p.quoteSymbol} di BAWAH harga.\n${v === "auto" ? "AUTO: server langsung kirim tx pakai key di .env, tanpa nanya." : "ALERT: lu dikabarin, tombol 🔁 Flip muncul di baris ini."}` : "";
+    ask = v !== "off" ? `Nyalain FLIP (${v}) buat ${posName(p)}?\n\nKalau harga turun nembus seluruh posisi (jadi token semua) selama ${g.holdSec}s, posisi ditutup dan tokennya dibuka lagi bentuk sama di ATAS harga (nggak dijual). Kalau harga naik nembus ask itu, balik jadi ${p.quoteSymbol} di BAWAH harga.\n${v === "auto" ? "AUTO: server langsung kirim tx pakai key di .env, tanpa nanya." : "ALERT: lu dikabarin, tombol 🔁 Flip muncul di baris ini."}\nSesudah flip, posisi barunya mulai dengan semua auto mati.` : "";
   }
   if (ask && !practice() && !confirm(ask)) { renderPortfolio(); return; }
   try {
@@ -1095,7 +1095,7 @@ function openAuto(p) {
     ${a.peakPnlPct != null ? `<p class="muted">Puncak PnL tercatat: <b>${a.peakPnlPct >= 0 ? "+" : ""}${a.peakPnlPct}%</b>${a.trailStopPct != null ? ` · stop trailing saat ini di <b>${a.trailStopPct >= 0 ? "+" : ""}${a.trailStopPct}%</b>` : ""}</p>` : ""}
     <p class="muted">Re-entry = close, jual token ke ${esc(p.quoteSymbol)}, lalu buka lagi bentuk yang sama (${esc(shapeWord(p))}) pakai ${esc(p.quoteSymbol)} saja, tepat di bawah harga saat itu. Tidak ada token yang dibeli.</p>
     <p class="muted">TP / SL / Trailing / Breakeven = close + swap langsung ke ${esc(swapTo(p))}. Aksi range nunggu harga di luar <b>${g.holdSec}s</b>, jeda antar aksi <b>${g.cooldownSec}s</b>, maks <b>${g.maxPerDay}×</b>/hari, cuma kalau nilai posisi ≤ <b>${fmtUsd(g.maxNotionalUsd)}</b>. Ubah batas ini di ⚙ Auto (bar Portfolio).</p>
-    <p class="warn">${practice() ? "PRACTICE MODE: auto cuma mensimulasikan, tidak ada yang dikirim." : "LIVE: kalau syaratnya kena, server mengirim transaksi pakai key di .env tanpa nanya lagi."} Re-entry = close, jual, buka lagi, berurutan. Kalau berhenti di tengah, rule dijeda dan nunggu lu.</p>
+    <p class="warn">${practice() ? "PRACTICE MODE: auto cuma mensimulasikan, tidak ada yang dikirim." : "LIVE: kalau syaratnya kena, server mengirim transaksi pakai key di .env tanpa nanya lagi."} Re-entry = close, jual, buka lagi, berurutan. Kalau berhenti di tengah, rule dijeda dan nunggu lu. Posisi baru (re-entry, flip, atau buka sendiri) selalu mulai dengan semua auto mati.</p>
     <div class="acts"><button class="btn go" id="aSave">Simpan</button><button class="btn" id="aOff">Matikan semua</button><span class="spacer"></span><button class="btn" id="aClose">Tutup</button></div>
     <div class="res" id="aMsg"></div>`;
   $("#modal").classList.remove("hidden");
