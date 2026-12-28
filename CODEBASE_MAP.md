@@ -263,6 +263,9 @@
 | `ink_terminal/executor/ink.mjs` | 505 | Signs: open, tight-open, close, claim, closeswap, reenter, flip, swap, cleanup. Reads: plan, portfolio, balances. `--dry-run` never signs | `run` |
 | `ink_terminal/executor/lib.mjs` | 304 | Pinned addresses, ABIs, ladder and tick maths, route check | `buildLadder`, `mirrorRanges`, `poolMeta`, `checkRoute` |
 | `ink_terminal/executor/preflight.mjs` | 11 | Read-only price probe before the first signature | – |
+| `ink_terminal/scriptable/Ink Portfolio.js` | 840 | Read-only iPhone widget: Ink portfolio straight from the public RPCs, deposit read at the mint block | `load`, `readPositions`, `readHistory`, `ownerScanCode`, `buildWidget`, `showTable` |
+| `ink_terminal/scriptable/README.md` | 29 | Install steps and what each number means | – |
+| `ink_terminal/scriptable/tests/test_scriptable.mjs` | 243 | Offline tests on a made-up Ink; borrows the Scriptable shim from `elysium_terminal` | `chain`, `evm` |
 
 Ink's `top` is a distance BELOW spot, like Elysium and RH. `chains.CHAIN_ORDER` stays the original four; loop over `chains.ALL_CHAINS` for every chain.
 

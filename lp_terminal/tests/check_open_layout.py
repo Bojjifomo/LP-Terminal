@@ -59,6 +59,7 @@ def main(shots: Path | None) -> int:
             page.route("**/api/trade/open*", refuse)
             page.goto(f"http://127.0.0.1:{srv.server_port}/")
             page.wait_for_selector(".pcard" if w < 761 else "#pools tr[data-pool]")
+            page.wait_for_function("() => trade.info")     # a late /api/config would undo the settings below
             # live wording, but nothing can be sent: the trade route above always refuses
             page.evaluate("""() => { trade.ready = () => true; trade.why = () => ""; window.practice = () => false; window.quoteFunds = async () => null;
                 trade.info = { ...trade.info, practice: false, wallet: "0x1", local: true }; window.syncDesk = async () => ({ practice: false, items: [] }); window.locked = () => ""; }""")
