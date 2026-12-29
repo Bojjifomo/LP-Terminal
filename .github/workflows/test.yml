@@ -61,3 +61,4 @@ jobs:
           python lp_terminal/tests/check_open_layout.py
           python lp_terminal/tests/check_stop_layout.py
           python lp_terminal/tests/check_phone_layout.py
+          python lp_terminal/tests/check_review_layout.py
