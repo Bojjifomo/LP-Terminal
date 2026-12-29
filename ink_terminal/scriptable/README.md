@@ -20,6 +20,17 @@
 - **Belum lengkap**: ada posisi yang gagal dibaca, total bisa kurang. Alasannya ada di app.
 - **STALE**: RPC Ink nggak kejawab, yang tampil angka terakhir jam segitu.
 
+## Profit
+
+Di app, tekan **📊 Profit**. Pertama kali dia baca semua transaksi wallet lu di Ink (±10 detik buat 100-an transaksi), abis itu cuma yang baru.
+
+- **Udah jadi** = trade yang udah selesai: LP ditutup dan tokennya udah dijual. **Masih jalan** = uang yang masih di LP, dihitung pakai nilai sekarang.
+- Dihitung dari uang yang beneran keluar dan balik ke wallet, jadi fee (termasuk yang udah di-claim), rugi harga, slippage swap, dan gas udah masuk semua. Setor dan tarik uang nggak dihitung profit.
+- Bisa dilihat 7 hari, 30 hari, atau semua: win rate, per hari, per koin, dan riwayat tiap trade. Tap satu trade buat rinciannya.
+- Re-entry dihitung trade baru. Buka-tutup yang hasilnya nyaris nol masuk **impas**, bukan rugi.
+- ETH pakai harga waktu transaksinya.
+- Abis dibuka sekali di app, widget **large** nampilin profit 7 hari terakhir.
+
 iOS yang nentuin kapan widget refresh, biasanya tiap 10–15 menit. Buka di app (⟳) buat yang paling baru. Waktu pertama kali dibuka lebih lama karena nyari NFT dan deposit; abis itu disimpan di HP.
 
 ## Tes

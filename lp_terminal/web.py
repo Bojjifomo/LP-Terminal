@@ -27,7 +27,7 @@ from pathlib import Path
 from . import __version__, engines
 from dlmm_pro import api as dlmm_pro
 from ink_terminal import alerts as ink_alerts, engine as ink, preflight as ink_preflight
-from .core import cashbook, execution, cockpit, limits, pending_open, preflight, problems, rpc_switch, solana_recovery
+from .core import cashbook, closed_history, execution, cockpit, limits, pending_open, preflight, problems, rpc_switch, solana_recovery
 from .core import wallet_copy, wire_signal
 from .adapters.evm.adapter import EvmAdapter
 from .adapters.solana.adapter import SolanaAdapter
@@ -862,6 +862,16 @@ def _cash_seen(cid: str, wallet: str, pf: dict) -> None:
         backlog.error("cek posisi yang ditutup di luar", cid, exc)
 
 
+def _closed_positions(scope: str, refresh: bool = False) -> tuple[list[dict], list[dict]]:
+    """Closed positions for Review and its CSV. New ones are looked up in the background."""
+    ids = [c for c in chains.ALL_CHAINS if scope in ("all", c)]
+    wallets = {c: str(ADAPTERS[c].wallet_from_env() or "").strip() for c in ids}
+    if refresh and not engines._offline():
+        for cid, wallet in wallets.items():
+            closed_history.refresh(DATA, cid, wallet)
+    return closed_history.rows(DATA, wallets)
+
+
 def _cash_loop() -> None:
     while True:
         time.sleep(30)
@@ -1476,8 +1486,8 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/review":
                 days = float(q.get("days") or 0) or None
                 scope = q.get("scope") or ch
-                rows = [{k: v for k, v in r.items() if k != "pricePath"} for r in journal.load(DATA, scope)]
-                return self._json(journal.review(rows, days))
+                rows, sources = _closed_positions(scope, refresh=True)
+                return self._json({**journal.review(rows, days), "sources": sources})
             if u.path == "/api/wire":
                 return self._json(wire_signal.read() if not engines._offline() else {"ok": True, "signal": None})
             if u.path == "/api/net":
@@ -1503,7 +1513,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(edge_lab.sample_view(src) if q.get("sample") == "1"
                                   else edge_lab.view(DATA, src, q.get("strategy") or "you"))
             if u.path == "/api/journal.csv":
-                csv_bytes = journal.to_csv(journal.load(DATA, q.get("scope") or ch)).encode()
+                csv_bytes = journal.to_csv(_closed_positions(q.get("scope") or ch)[0]).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "text/csv; charset=utf-8")
                 self.send_header("Content-Disposition", f'attachment; filename="lp_terminal_journal_{ch}_{datetime.now():%Y%m%d}.csv"')

@@ -105,7 +105,7 @@
 | `lp_terminal/cli.py` | 88 | CLI entrypoint for LP Terminal (`python3 -m lp_terminal web`). | `load_env`, `practice_mode`, `load_chain_config`, `main` |
 | `lp_terminal/engines.py` | 1887 | Real on-chain engine bridges for Elysium, Robinhood Chain, and Solana DLMM. | `ensure_elysium`, `ensure_rh`, `record_rh_flip`, `normalize_rh_portfolio`, `ladder_plan`, `execute_elysium`, `execute_rh`, `ensure_solana` |
 | `lp_terminal/import_env.py` | 182 | Import existing .env files from elysium_terminal, rh_terminal, and dlmm_terminal into LP-Terminal. | `parse_env`, `find_sources`, `build_merged`, `import_all`, `main` |
-| `lp_terminal/web.py` | 1831 | Unified Multi-Chain Web Server for LP Terminal (Elysium · Robinhood Chain · Solana DLMM). | `init_runtime`, `get_watchlist`, `toggle_watchlist`, `is_allowed_address`, `get_pools`, `get_portfolio`, `get_overview`, `run_trade_action` |
+| `lp_terminal/web.py` | 1841 | Unified Multi-Chain Web Server for LP Terminal (Elysium · Robinhood Chain · Solana DLMM). | `init_runtime`, `get_watchlist`, `toggle_watchlist`, `is_allowed_address`, `get_pools`, `get_portfolio`, `get_overview`, `run_trade_action` |
 | `lp_terminal/adapters/__init__.py` | 1 | Chain adapters for LP Terminal (EVM: Elysium + RH; Solana: Meteora DLMM). | – |
 | `lp_terminal/adapters/base.py` | 233 | Common helpers and abstract interface for every chain adapter. | `ssl_context`, `http_json`, `rank_ping`, `ping_payload`, `mark_clones`, `run_node`, `BaseAdapter` |
 | `lp_terminal/adapters/evm/__init__.py` | 1 | EVM adapter package (shared by Elysium & Robinhood Chain). | – |
@@ -146,7 +146,7 @@
 | `lp_terminal/core/edge_lab.py` | 128 | LOTO expectancy and held-out stop/max-hold replay. Real journal and paper races load separately. | `real_trades`, `paper_trades`, `replay`, `analyse`, `view`, `sample_view` |
 | `lp_terminal/core/feed.py` | 133 | Live multi-chain activity feed (persisted to data/activity_log.jsonl). | `init`, `task_start`, `task_update`, `task_end`, `start`, `step`, `finish`, `clear` |
 | `lp_terminal/core/filters.py` | 147 | Entry check for one pool: gates (must pass), flags (warnings), and the verdict. | `best_fee_pct_day`, `fee_pace_24h`, `vol_mcap_24h`, `vol_mcap_fit`, `evaluate`, `max_position_usd`, `planned_size_usd` |
-| `lp_terminal/core/journal.py` | 98 | Unified multi-chain trade journal & review analytics (data/journal.jsonl). | `record`, `load`, `review`, `to_csv` |
+| `lp_terminal/core/journal.py` | 100 | Unified multi-chain trade journal & review analytics (data/journal.jsonl). | `record`, `load`, `review`, `to_csv` |
 | `lp_terminal/core/narrative.py` | 61 | Narrative research via local Claude Code CLI (`claude -p`), cached 6h per chain+token. | `find_claude`, `cached`, `research` |
 | `lp_terminal/core/notify.py` | 23 | Multi-chain Telegram notification helper (optional, uses TELEGRAM_BOT_TOKEN & TELEGRAM_CHAT_ID). | `send` |
 | `lp_terminal/core/paper_arena.py` | 672 | Shadow paper races (your setup vs five TA ladders), leaderboard, and capped price paths of real positions. No keys, no RPC writes. | `atomic_write`, `read_json`, `load_history`, `thin`, `num`, `pool_facts`, `active_liquidity`, `strategies_for` |
@@ -209,8 +209,8 @@
 | `lp_terminal/tests/check_open_layout.py` | 189 | The open form and the last confirmation always show the range. | `main` |
 | `lp_terminal/tests/check_ink_layout.py` | 116 | Browser check of the Ink chain at 390x844 and 1280x800. | `pool`, `seed`, `main` |
 | `lp_terminal/tests/check_backlog_layout.py` | 141 | Browser check of the backlog dialog at 390x844 and 1280x800. | `seed`, `main` |
-| `lp_terminal/web/app.js` | 2680 | Elysium Terminal web: Uniswap v4 + v3 on Elysium. Entry check, PING, watchlist, ladder zap, portfolio. | `showFatal`, `nice`, `spark`, `getJson`, `safeRow`, `loadPools`, `runSearch`, `loadWatch` |
-| `lp_terminal/web/index.html` | 216 | – | – |
+| `lp_terminal/web/app.js` | 2757 | Elysium Terminal web: Uniswap v4 + v3 on Elysium. Entry check, PING, watchlist, ladder zap, portfolio. | `showFatal`, `nice`, `spark`, `getJson`, `safeRow`, `loadPools`, `runSearch`, `loadWatch` |
+| `lp_terminal/web/index.html` | 240 | – | – |
 | `lp_terminal/web/paper_arena.js` | 200 | Arena view: leaderboard, race inspector, launch and settings. | `window.PaperArena` |
 | `lp_terminal/web/payoff_sim.js` | 157 | Payoff simulator and Apply TA Range in the pool detail. | `window.PayoffSim` |
 | `lp_terminal/web/range_bench.js` | 65 | Measured ranges inside the open-LP form. | `window.RangeBench` |
@@ -255,9 +255,9 @@
 | `ink_terminal/executor/ink.mjs` | 505 | Signs: open, tight-open, close, claim, closeswap, reenter, flip, swap, cleanup. Reads: plan, portfolio, balances. `--dry-run` never signs | `run` |
 | `ink_terminal/executor/lib.mjs` | 304 | Pinned addresses, ABIs, ladder and tick maths, route check | `buildLadder`, `mirrorRanges`, `poolMeta`, `checkRoute` |
 | `ink_terminal/executor/preflight.mjs` | 11 | Read-only price probe before the first signature | – |
-| `ink_terminal/scriptable/Ink Portfolio.js` | 840 | Read-only iPhone widget: Ink portfolio straight from the public RPCs, deposit read at the mint block | `load`, `readPositions`, `readHistory`, `ownerScanCode`, `buildWidget`, `showTable` |
-| `ink_terminal/scriptable/README.md` | 29 | Install steps and what each number means | – |
-| `ink_terminal/scriptable/tests/test_scriptable.mjs` | 243 | Offline tests on a made-up Ink; borrows the Scriptable shim from `elysium_terminal` | `chain`, `evm` |
+| `ink_terminal/scriptable/Ink Portfolio.js` | 1189 | Read-only iPhone widget: Ink portfolio straight from the public RPCs, deposit read at the mint block, realised profit from every transaction the wallet sent | `load`, `readPositions`, `readHistory`, `syncProfit`, `tradesOf`, `analyse`, `ownerScanCode`, `buildWidget`, `showTable` |
+| `ink_terminal/scriptable/README.md` | 40 | Install steps and what each number means | – |
+| `ink_terminal/scriptable/tests/test_scriptable.mjs` | 342 | Offline tests on a made-up Ink; borrows the Scriptable shim from `elysium_terminal` | `chain`, `evm` |
 
 Ink's `top` is a distance BELOW spot, like Elysium and RH. `chains.CHAIN_ORDER` stays the original four; loop over `chains.ALL_CHAINS` for every chain.
 
@@ -307,6 +307,9 @@ Watch-only DLMM Pro section inside Solana. Not a chain: it is not in `chains.ALL
 
 - `lp_terminal/core/cashbook.py` — what a position really made, from the balance change of each own transaction (`note` after a trade, `settle` in a background loop, `seen`/`find_outside` for closes in another app, `journeys`/`view` for the screen). Files: `data/cash_ops.jsonl`, `cash_tx.json`, `cash_seen.json`. `journal.py` and Review keep the marks from before a close.
 - `lp_terminal/core/limits.py` — the owner's limits over all chains (`data/limits.json`): money in positions, loss per day. Opens, re-entries and flips wait, closes never do.
+- `lp_terminal/core/closed_history.py` — where 📊 Review gets its closed positions: the chain for Ink, Elysium and Robinhood (`evm_history.py`), Meteora for Solana, `cashbook.journeys` plus the older journal rows for BNB. Reads in the background into `data/<chain>/history-<wallet>.json`.
+- `lp_terminal/core/evm_history.py` — every LP trade of a wallet on Ink, Elysium or Robinhood from its own transactions, one `Chain` entry per chain (`sync`, `trades`, `closed_rows`). Same method as the Profit screen of the Scriptable widget.
+- `lp_terminal/web/review_source.js` — the source note, the list of trades and the refresh of Review. `lp_terminal/tests/test_closed_history.py`, `check_review_layout.py` — their tests.
 - `lp_terminal/web/net_journal.js` — the Catatan tab. `lp_terminal/tests/test_cashbook.py` — offline tests of all three.
 
 ### Open form extras, other wallets, staking
