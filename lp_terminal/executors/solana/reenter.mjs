@@ -37,7 +37,8 @@ const fail = (error, extra) => {
 };
 process.once("uncaughtException",e=>{
   if (phase==="prepare") fail(e);
-  fail("Periksa posisi dan saldo setelah "+phase);
+  const why=unsent(e,phase).error.replace(/\. Belum dikirim\.$/,"");    // a known reason, never the raw RPC text
+  fail(`Periksa posisi dan saldo setelah ${phase} (${why})`);
 });
 function child(script,args) {
   try {
@@ -211,19 +212,27 @@ const available=reopenBudget(net,balance,target.slices);
 const ask=arg("sol")?Number(arg("sol")):Number(available/1000000n)/1000;
 if (!(ask>=0.01 && Number.isSafeInteger(Math.round(ask*1e9)) && BigInt(Math.round(ask*1e9))<=available))
   fail("SOL hasil close tidak cukup untuk deposit, rent dan biaya",{closed,swap,sent:true,status:"partial"});
-await dlmm.refetchStates();
-const freshAfterClose = await dlmm.getActiveBin();
-checkPrice(active.binId, freshAfterClose.binId, lb.binStep, 3);
-const opened = child("open_ladder.mjs", [
-  "--reference-bin", String(freshAfterClose.binId),
-  "--pool", pool,
-  "--sol", String(ask),
-  "--slices", String(reopenSlices),
-  "--bottom", String(reopenRange),
-  "--top", String(reopenTop),
-  "--strategy", reopenStrategy,
-  "--split",
-]);
+// The old positions are closed and their token is sold. Stopping here because the price moved since the click
+// would only leave the SOL idle, so the ladder opens at the price of now. open_ladder still refuses a jump
+// during its own first slice. A refusal in which nothing was signed is planned again from a new price.
+let opened;
+for (let round=1; round<=3; round++) {
+  if (round>1) await new Promise(r=>setTimeout(r,1500*(round-1)));
+  await dlmm.refetchStates();
+  const freshAfterClose = await dlmm.getActiveBin();
+  opened = child("open_ladder.mjs", [
+    "--reference-bin", String(freshAfterClose.binId),
+    "--pool", pool,
+    "--sol", String(ask),
+    "--slices", String(reopenSlices),
+    "--bottom", String(reopenRange),
+    "--top", String(reopenTop),
+    "--strategy", reopenStrategy,
+    "--split",
+  ]);
+  if (!(opened?.ok===false && opened.sent===false && opened.retryable===true && !opened.requiresAttention
+      && ["price_moved","expired","rpc_unavailable"].includes(opened.status))) break;
+}
 const landed = (opened?.results || []).filter(x => x && x.ok).length;
 out({ ok: !!opened?.ok, mode: "reenter", matchedBins: matchOld ? oldTotalBins : undefined, closed, swap, sent:true, solBack: back, reopenSol: ask, opened, landedSlices: landed,
   ...(opened?.ok ? {} : { step: "reopen", error: (landed ? `re-opened ${landed} slice(s) only: ` : "re-open belum terverifikasi: ") + (opened?.error || "?") }),
