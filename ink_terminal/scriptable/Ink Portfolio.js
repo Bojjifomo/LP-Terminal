@@ -11,6 +11,9 @@
 //   - Uniswap v4 + v3, Aerodrome Slipstream, Velodrome Slipstream.
 //   - Deposit = isi posisi di block waktu dibuka, dibaca dari chain.
 //     PnL = nilai + fee belum claim − deposit. Fee yang udah di-claim nggak ikut.
+//   - 📊 Profit (di app): untung/rugi yang udah jadi per hari, per koin, per trade,
+//     win rate, dan asalnya (fee, harga + swap, gas). Dihitung dari semua transaksi
+//     wallet ini di chain. Abis dibuka sekali, widget large ikut nampilin 7 hari.
 //   - Kalau RPC Ink mati: angka terakhir tetap tampil, ditandain STALE.
 //
 //  PASANG:
@@ -32,7 +35,7 @@ if (config.runsInWidget) {   // fallback kalau script crash sebelum widget asli 
 }
 
 // ============================== SETTINGS ====================================
-const VERSION = "1.0 (Des 2026)";
+const VERSION = "1.1 (Des 2026)";
 const SETTINGS = {
   NOTIFY_RANGE: true,     // notifikasi kalau posisi keluar / masuk range
   ALERT_PNL_PCT: -10,     // tanda merah kalau PnL ≤ ini (null = mati)
@@ -108,6 +111,8 @@ const keccakText = t => keccakBytes(Array.from(unescape(encodeURIComponent(t)), 
 const SEL_CACHE = {};
 const sel = sig => SEL_CACHE[sig] || (SEL_CACHE[sig] = keccakText(sig).slice(0, 8));
 
+const topicOf = sig => "0x" + keccakText(sig);
+
 // ----------------------------- ABI helpers ----------------------------------
 const TWO256 = 1n << 256n;
 const word = v => { let b = BigInt(v); if (b < 0n) b += TWO256; return b.toString(16).padStart(64, "0"); };
@@ -162,28 +167,28 @@ async function rpc(method, params) {
 const tagOf = block => block === undefined ? "latest" : "0x" + Number(block).toString(16);
 
 // Multicall3.tryAggregate(false, (address,bytes)[]) → [returndata hex | null]
+function packCalls(calls, block) {
+  const bodies = calls.map(([to, data]) => {
+    const len = data.length / 2;
+    return addrWord(to) + word(64) + word(len) + data.padEnd(Math.ceil(len / 32) * 64, "0");
+  });
+  let offs = "", pos = 32 * calls.length;
+  for (const b of bodies) { offs += word(pos); pos += b.length / 2; }
+  return [{ to: MULTICALL3, data: "0x" + sel("tryAggregate(bool,(address,bytes)[])") + word(0) + word(64) + word(calls.length) + offs + bodies.join("") }, tagOf(block)];
+}
+function unpackCalls(ret, count) {
+  const h = ret.slice(2), at = byte => num(uint(h.slice(byte * 2, byte * 2 + 64))), arr = at(0), got = [];
+  if (at(arr) !== count) throw new Error("Jawaban RPC Ink nggak lengkap");
+  for (let k = 0; k < count; k++) {
+    const t = arr + 32 + at(arr + 32 + 32 * k), b = t + at(t + 32), len = at(b);
+    got.push(at(t) && len ? h.slice((b + 32) * 2, (b + 32 + len) * 2) : null);   // no code at that address: also null
+  }
+  return got;
+}
 async function multicall(calls, block, chunk = 120) {
   const parts = [];
   for (let i = 0; i < calls.length; i += chunk) parts.push(calls.slice(i, i + chunk));
-  const out = await Promise.all(parts.map(async part => {
-    const bodies = part.map(([to, data]) => {
-      const len = data.length / 2;
-      return addrWord(to) + word(64) + word(len) + data.padEnd(Math.ceil(len / 32) * 64, "0");
-    });
-    let offs = "", pos = 32 * part.length;
-    for (const b of bodies) { offs += word(pos); pos += b.length / 2; }
-    const data = "0x" + sel("tryAggregate(bool,(address,bytes)[])") + word(0) + word(64) + word(part.length) + offs + bodies.join("");
-    const h = (await rpc("eth_call", [{ to: MULTICALL3, data }, tagOf(block)])).slice(2);
-    const at = byte => num(uint(h.slice(byte * 2, byte * 2 + 64)));
-    const arr = at(0), got = [];
-    if (at(arr) !== part.length) throw new Error("Jawaban RPC Ink nggak lengkap");
-    for (let k = 0; k < part.length; k++) {
-      const t = arr + 32 + at(arr + 32 + 32 * k), b = t + at(t + 32), len = at(b);
-      got.push(at(t) && len ? h.slice((b + 32) * 2, (b + 32 + len) * 2) : null);   // no code at that address: also null
-    }
-    return got;
-  }));
-  return [].concat(...out);
+  return [].concat(...await Promise.all(parts.map(async p => unpackCalls(await rpc("eth_call", packCalls(p, block)), p.length))));
 }
 const call = (to, sig, ...args) => [to, sel(sig) + args.join("")];
 const first = h => h ? uint(words(h)[0]) : null;
@@ -216,6 +221,8 @@ function sideOf(k) {
   if (!a && !b) return null;
   return a > b ? { quoteIs0: true, quote: k.token0, base: k.token1 } : { quoteIs0: false, quote: k.token1, base: k.token0 };
 }
+// What a profit is counted per: the token that is not money. A pool of two money tokens is its own "coin".
+const coinOf = k => { const s = sideOf(k); return !s ? null : QUOTE_RANK[s.base] ? k.pool : s.base; };
 function pricer(k, meta, eth) {   // tick → USD per base token
   const s = sideOf(k), d0 = meta[k.token0].decimals, d1 = meta[k.token1].decimals;
   const qUsd = QUOTE_RANK[s.quote] >= 3 ? 1 : eth;
@@ -397,11 +404,13 @@ async function load(wallet, onEarly) {
   const slot = Object.fromEntries(pools.map((p, i) => [p, r[i]])), supply = Object.fromEntries(bases.map((a, i) => [a, first(r[pools.length + i])]));
   const at = pools.length + bases.length, fee = Object.fromEntries(feePools.map((p, i) => [p, first(r[at + i])]));
   let leftoverUsd = 0;
+  const leftBy = {};
   left.forEach((a, i) => {
     const amount = first(r[at + feePools.length + 2 * i]), tick = tickOf(r[at + feePools.length + 2 * i + 1]), h = s.held[a];
     if (!amount) return;
     if (tick === null || !s.meta[a]) return warn(`sisa ${s.meta[a] ? s.meta[a].symbol : a.slice(0, 8)} belum kebaca harganya`);
-    leftoverUsd += Number(amount) / 10 ** s.meta[a].decimals * pricer(h, s.meta, eth).px(tick);
+    leftBy[a] = Number(amount) / 10 ** s.meta[a].decimals * pricer(h, s.meta, eth).px(tick);
+    leftoverUsd += leftBy[a];
   });
 
   const build = () => {
@@ -411,7 +420,7 @@ async function load(wallet, onEarly) {
       const pool = list[0].pool, lpFee = pool.length === 66 ? uint(words(slot[pool])[3]) & 0xFFFFFFn : fee[pool];
       return rowOf(list, tickOf(slot[pool]), lpFee === null || lpFee === undefined ? null : Number(lpFee) / 1e4, supply[sideOf(list[0]).base], s.meta, eth, s.born || {});
     }).sort((a, b) => b.valueUsd - a.valueUsd);
-    return totals({ wallet, at: Date.now(), rows, balances, ethUsd: eth, leftoverUsd, warnings });
+    return totals({ wallet, at: Date.now(), rows, balances, ethUsd: eth, leftoverUsd, leftBy, warnings });
   };
   for (const p of pools) if (!slot[p]) warn(`harga pool ${p.slice(0, 10)}… nggak kebaca`);
   if (onEarly) onEarly(build());
@@ -443,7 +452,7 @@ function rowOf(list, tick, lpFeePct, supply, meta, eth, bornAll) {
   const pnlUsd = depositUsd === null || feesUsd === null ? null : valueUsd + feesUsd - depositUsd;
   const cap = p => supply ? Number(supply) / 10 ** dec * p : null, ageHours = openedAt ? (Date.now() - openedAt) / 3.6e6 : null;
   return {
-    id: p0.dex.key + ":" + p0.pool, ids: list.map(p => p.id).sort((a, b) => a - b), pool: p0.pool, venue: p0.dex.name, symbol: meta[pr.base].symbol, quoteSymbol: meta[pr.quote].symbol, lpFeePct,
+    id: p0.dex.key + ":" + p0.pool, coin: coinOf(p0), ids: list.map(p => p.id).sort((a, b) => a - b), pool: p0.pool, venue: p0.dex.name, symbol: meta[pr.base].symbol, quoteSymbol: meta[pr.quote].symbol, lpFeePct,
     posCount: list.length, inRangeCount, state: inRangeCount || (tick >= lo && tick < hi) ? "in" : below === list.length ? "below" : "above",
     tick, tickLower: lo, tickUpper: hi, rangePct: (price - min) / (max - min) * 100, widthPct: (max - min) / min * 100,
     valueUsd, feesUsd, depositUsd, pnlUsd, pnlPct: pnlUsd === null ? null : pnlUsd / depositUsd * 100, openedAt, ageHours,
@@ -467,6 +476,232 @@ function totals(d) {
   d.inRange = d.rows.filter(r => r.state === "in").length;
   d.nfts = d.rows.reduce((a, r) => a + r.posCount, 0);
   return d;
+}
+
+// ----------------------------- profit ------------------------------------------
+// Every transaction this wallet ever sent, found by where its nonce goes up. Per coin the money that
+// really left and came back is added up, so fees, price loss, swap slippage and gas are all in it.
+const V4_POOL_MANAGER = "0x360e68faccca8ca495c1b759fd9eee466db9fb32";
+const TRANSFER = topicOf("Transfer(address,address,uint256)"), MODIFY = topicOf("ModifyLiquidity(bytes32,address,int24,int24,int256,bytes32)");
+const INCREASE = topicOf("IncreaseLiquidity(uint256,uint128,uint256,uint256)"), DECREASE = topicOf("DecreaseLiquidity(uint256,uint128,uint256,uint256)"), COLLECT = topicOf("Collect(uint256,address,uint256,uint256)");
+const profitFile = wallet => store("ink-profit-" + wallet.slice(2, 12) + ".json");
+const STABLE = a => QUOTE_RANK[a] >= 3, isEth = a => a === ZERO || a === WETH;
+
+// Many reads in one request. Only the first RPC takes big batches; the second takes small ones.
+// Both have a speed limit, so a refusal waits a moment before the next try.
+const pause = ms => typeof Timer === "undefined" ? Promise.resolve() : new Promise(done => Timer.schedule(ms, false, done));
+async function batch(list) {
+  const out = [];
+  for (let i = 0; i < list.length;) {
+    let last, done = false;
+    for (const [url, size, wait] of [[RPCS[0], 100, 0], [RPCS[0], 100, 1000], [RPCS[0], 50, 2500], [RPCS[1], 15, 1100], [RPCS[1], 15, 2000]]) {
+      if (wait) await pause(wait);
+      const part = list.slice(i, i + size);
+      try {
+        RPC_CALLS++;
+        const req = new Request(url);
+        req.timeoutInterval = config.runsInWidget ? 8 : 20;
+        req.headers = { "Accept": "application/json", "Content-Type": "application/json" };
+        req.method = "POST";
+        req.body = JSON.stringify(part.map(([method, params], id) => ({ jsonrpc: "2.0", id, method, params })));
+        const j = await req.loadJSON();
+        if (!Array.isArray(j) || j.length !== part.length) throw new Error((j && (j.message || (j.error && j.error.message))) || "Riwayat Ink nggak kebaca");
+        const got = new Array(part.length);
+        for (const x of j) { if (x.error || x.result === undefined || x.result === null) throw new Error((x.error && x.error.message) || "Riwayat Ink nggak kebaca"); got[x.id] = x.result; }
+        out.push(...got); i += part.length; done = true;
+        break;
+      } catch (e) { last = e; }
+    }
+    if (!done) throw last;
+  }
+  return out;
+}
+async function multicallAt(jobs) {   // [{ block, calls }] → one answer list per job
+  const got = await batch(jobs.map(j => ["eth_call", packCalls(j.calls, j.block)]));
+  return got.map((g, i) => unpackCalls(g, jobs[i].calls.length));
+}
+
+async function sentBlocks(wallet, from, nonce, head, headNonce) {
+  const found = [];
+  let open = headNonce > nonce ? [[from, nonce, head, headNonce]] : [];
+  while (open.length) {
+    const next = [], ask = [];
+    for (const g of open) {
+      const [lo, , hi] = g;
+      if (hi - lo <= 1) { found.push(hi); continue; }
+      ask.push([g, [...new Set([1, 2, 3].map(i => lo + Math.floor((hi - lo) * i / 4)))].filter(b => b > lo && b < hi)]);
+    }
+    const got = (await batch(ask.flatMap(([, at]) => at.map(b => ["eth_getTransactionCount", [wallet, tagOf(b)]])))).map(x => parseInt(x, 16));
+    let k = 0;
+    for (const [[lo, a, hi, b], at] of ask) {
+      let p = lo, n = a;
+      for (const [q, m] of [...at.map(x => [x, got[k++]]), [hi, b]]) { if (m > n) next.push([p, n, q, m]); p = q; n = m; }
+    }
+    open = next;
+  }
+  return found.sort((a, b) => a - b);
+}
+
+async function syncProfit(wallet, note = () => { }) {
+  const file = profitFile(wallet), p = file.read({ v: 1, block: 0, nonce: 0, txs: [], nft: {}, meta: {}, skipped: 0 });
+  const h = await rpc("eth_blockNumber", []);
+  // A few blocks back, so a second RPC that lags a little still has them.
+  const head = parseInt(h, 16) - 3, headNonce = parseInt((await batch([["eth_getTransactionCount", [wallet, tagOf(head)]]]))[0], 16);
+  if (headNonce > p.nonce) {
+    note(`nyari ${headNonce - p.nonce} transaksi…`);
+    const blocks = await sentBlocks(wallet, p.block, p.nonce, head, headNonce);
+    for (let i = 0; i < blocks.length; i += 60) {      // saved per part: closing the app does not start over
+      note(`baca transaksi ${i + 1}–${Math.min(blocks.length, i + 60)} dari ${blocks.length}…`);
+      const part = blocks.slice(i, i + 60);
+      await readTxs(wallet, p, part);
+      p.block = part[part.length - 1];
+      p.nonce = parseInt((await batch([["eth_getTransactionCount", [wallet, tagOf(p.block)]]]))[0], 16);
+      file.write(p);
+    }
+  }
+  p.block = Math.max(p.block, head);
+  p.at = Date.now();
+  file.write(p);
+  return p;
+}
+
+async function readTxs(wallet, p, blocks) {
+  const me = "0x" + addrWord(wallet), lower = x => String(x).toLowerCase();
+  const raw = await batch(blocks.flatMap(b => [
+    ["eth_getLogs", [{ fromBlock: tagOf(b), toBlock: tagOf(b), topics: [TRANSFER, null, me] }]],
+    ["eth_getLogs", [{ fromBlock: tagOf(b), toBlock: tagOf(b), topics: [TRANSFER, me] }]],
+    ["eth_getBalance", [wallet, tagOf(b - 1)]], ["eth_getBalance", [wallet, tagOf(b)]]]));
+  const at = blocks.map((b, i) => ({ b, hashes: [...new Set([...raw[4 * i], ...raw[4 * i + 1]].map(l => l.transactionHash))], eth: uint(raw[4 * i + 3].slice(2)) - uint(raw[4 * i + 2].slice(2)) }));
+  // An ETH-only step leaves no Transfer log. Approvals do not either, but they move no ETH worth naming.
+  const quiet = at.filter(x => !x.hashes.length && (x.eth > 10n ** 14n || x.eth < -(10n ** 14n)));
+  (await batch(quiet.map(x => ["eth_getBlockByNumber", [tagOf(x.b), true]]))).forEach((blk, i) => { quiet[i].hashes = blk.transactions.filter(t => lower(t.from) === wallet).map(t => t.hash); });
+  const asked = at.flatMap(x => x.hashes.map(h => [x, h])), receipts = await batch(asked.map(([, h]) => ["eth_getTransactionReceipt", [h]]));
+  const txs = [];
+  receipts.forEach((r, i) => {
+    const x = asked[i][0];
+    if (lower(r.from) !== wallet || r.status !== "0x1") return;      // someone else's transfer to us is not a trade
+    const gas = uint(r.gasUsed.slice(2)) * uint(r.effectiveGasPrice.slice(2)) + uint((r.l1Fee || "0x0").slice(2));
+    const t = { h: r.transactionHash, b: x.b, gas, flow: {}, liq: {}, got: {}, pool: {} };
+    for (const l of r.logs) {
+      const a = lower(l.address), top = l.topics.map(lower), w = words(l.data), dex = V3_DEXS.find(d => d.npm === a);
+      if (top[0] === TRANSFER && top.length === 3) {
+        if (top[2] === me) t.flow[a] = (t.flow[a] || 0n) + uint(w[0]);
+        if (top[1] === me) t.flow[a] = (t.flow[a] || 0n) - uint(w[0]);
+      } else if (a === V4_POOL_MANAGER && top[0] === MODIFY && wordAddr(top[2].slice(2)) === V4_PM) {
+        const k = "v4:" + uint(w[3]);
+        t.liq[k] = (t.liq[k] || 0n) + int(w[2]);
+        t.pool[k] = { pool: top[1], lo: num(int(w[0], 24)), hi: num(int(w[1], 24)) };
+      } else if (dex && [INCREASE, DECREASE, COLLECT].includes(top[0])) {
+        const k = dex.key + ":" + uint(top[1].slice(2)), g = t.got[k] = t.got[k] || [0n, 0n], sign = top[0] === COLLECT ? 1n : top[0] === DECREASE ? -1n : 0n;
+        t.liq[k] = (t.liq[k] || 0n) + (top[0] === INCREASE ? uint(w[0]) : top[0] === DECREASE ? -uint(w[0]) : 0n);
+        g[0] += sign * uint(w[1]); g[1] += sign * uint(w[2]);          // collected minus taken out = the fees
+      }
+    }
+    txs.push(t);
+  });
+  for (const x of at) {      // ETH that moved in this block, gas put back
+    const mine = txs.filter(t => t.b === x.b), moved = x.eth + mine.reduce((a, t) => a + t.gas, 0n);
+    const target = mine.length < 2 ? mine[0] : mine.find(t => !Object.keys(t.flow).some(STABLE)) || mine[0];
+    if (target && (moved > 10n ** 12n || moved < -(10n ** 12n))) target.flow[ZERO] = (target.flow[ZERO] || 0n) + moved;
+  }
+
+  // Which pool each NFT belongs to.
+  const fresh = [...new Map(txs.flatMap(t => Object.keys(t.liq).filter(k => !p.nft[k]).map(k => [k, t]))).entries()];
+  const v4 = fresh.filter(([k]) => k.startsWith("v4:")), v3 = fresh.filter(([k]) => !k.startsWith("v4:"));
+  const keys = await multicall(v4.map(([k, t]) => call(V4_PM, "poolKeys(bytes25)", t.pool[k].pool.slice(2, 52).padEnd(64, "0"))));
+  v4.forEach(([k, t], i) => { if (keys[i]) { const w = words(keys[i]); p.nft[k] = { ...t.pool[k], token0: wordAddr(w[0]), token1: wordAddr(w[1]) }; } });
+  const dexOf = k => V3_DEXS.find(d => d.key === k.split(":")[0]), idOf = k => word(k.split(":")[1]);
+  const pos = await multicallAt(v3.flatMap(([k, t]) => [t.b - 1, t.b].map(block => ({ block, calls: [call(dexOf(k).npm, "positions(uint256)", idOf(k))] }))));
+  const seen = v3.map(([k], i) => { const h = pos[2 * i][0] || pos[2 * i + 1][0], w = h && words(h); return w && { k, token0: wordAddr(w[2]), token1: wordAddr(w[3]), tier: w[4], lo: num(int(w[5], 24)), hi: num(int(w[6], 24)) }; }).filter(Boolean);
+  const pools = await multicall(seen.map(x => call(dexOf(x.k).factory, `getPool(address,address,${dexOf(x.k).tier})`, addrWord(x.token0), addrWord(x.token1), x.tier)));
+  seen.forEach((x, i) => { if (pools[i]) p.nft[x.k] = { pool: wordAddr(words(pools[i])[0]), lo: x.lo, hi: x.hi, token0: x.token0, token1: x.token1 }; });
+
+  const jobs = [];
+  for (const t of txs) {
+    const nfts = Object.keys(t.liq), coins = new Set([...nfts.map(k => p.nft[k] && coinOf(p.nft[k])), ...Object.keys(t.flow).filter(a => !QUOTE_RANK[a] && t.flow[a])]);
+    if (!coins.size) continue;                                        // money in, money out, wrap: no trade
+    if (coins.size > 1 || coins.has(null) || coins.has(undefined)) { p.skipped++; continue; }
+    t.coin = [...coins][0];
+    const from = p.nft[nfts[0]] || Object.values(p.nft).filter(x => coinOf(x) === t.coin).pop();
+    t.k = from || null;
+    t.old = nfts.filter(k => k.startsWith("v4:") && p.nft[k]);
+    jobs.push(t);
+  }
+  await readTokens(jobs.flatMap(t => t.k ? [t.k.token0, t.k.token1] : [t.coin]), p.meta);
+  const now = await multicallAt(jobs.map(t => ({ block: t.b, calls: [call(MULTICALL3, "getCurrentBlockTimestamp()"), slotCall(ETH_POOLS[0]), slotCall(ETH_POOLS[1]), ...(t.k ? [slotCall(t.k.pool)] : [])] })));
+  // v4 pays fees together with the deposit, so what was owed is read one block earlier.
+  const before = await multicallAt(jobs.map(t => ({ block: t.b - 1, calls: [call(MULTICALL3, "getCurrentBlockTimestamp()"), ...t.old.flatMap(k => {
+    const x = p.nft[k], ticks = [word(x.lo), word(x.hi)];
+    return [call(V4_SV, "getFeeGrowthInside(bytes32,int24,int24)", x.pool.slice(2), ...ticks), call(V4_SV, "getPositionInfo(bytes32,address,int24,int24,bytes32)", x.pool.slice(2), addrWord(V4_PM), ...ticks, idOf(k))];
+  })] })));
+  jobs.forEach((t, i) => {
+    const eth = ethFrom(tickOf(now[i][1]), tickOf(now[i][2])), tick = t.k ? tickOf(now[i][3]) : null;
+    const known = t.k && tick !== null && p.meta[t.k.token0] && p.meta[t.k.token1] && eth ? pricer(t.k, p.meta, eth) : null;
+    let cash = 0, ok = true;
+    for (const [a, v] of Object.entries(t.flow)) {
+      if (STABLE(a)) cash += Number(v) / 1e6;
+      else if (isEth(a)) { if (eth) cash += Number(v) / 1e18 * eth; else if (v) ok = false; }
+    }
+    if (!ok) { p.skipped++; return; }
+    let fee = 0;
+    t.old.forEach((k, j) => {
+      const g = before[i][1 + 2 * j], q = before[i][2 + 2 * j];
+      if (!g || !q || !known) return;
+      const a = words(g).map(uint), b = words(q).map(uint);
+      fee += known.usd(mod256(a[0] - b[1]) * b[0] >> 128n, mod256(a[1] - b[2]) * b[0] >> 128n, tick);
+    });
+    for (const g of Object.values(t.got)) if (known) fee += known.usd(g[0], g[1], tick);
+    const dec = (p.meta[t.coin] || {}).decimals, units = Number(t.flow[t.coin] || 0n);
+    p.txs.push({ h: t.h, b: t.b, t: num(first(now[i][0])) * 1000, coin: t.coin, cash, gas: eth ? Number(t.gas) / 1e18 * eth : 0, fee, tok: dec === undefined ? units : units / 10 ** dec,
+      px: known && !QUOTE_RANK[t.coin] && p.meta[t.coin] ? known.px(tick) : null, liq: Object.fromEntries(Object.entries(t.liq).filter(([, v]) => v).map(([k, v]) => [k, v.toString()])) });
+  });
+  p.txs.sort((a, b) => a.b - b.b);
+}
+
+// One trade: from the first money into a coin until its LP is closed and its token is sold.
+// A few tokens left over do not keep it open; selling them later still counts for that trade.
+function tradesOf(p) {
+  const open = {}, last = {}, out = [];
+  for (const x of p.txs) {
+    let t = open[x.coin];
+    const adds = Object.values(x.liq).some(v => BigInt(v) > 0n);
+    if (!t && !adds && last[x.coin] && x.tok <= 0) { const q = last[x.coin]; q.cash += x.cash - x.gas; q.gas += x.gas; q.txs.push(x); continue; }
+    if (!t) { t = open[x.coin] = { coin: x.coin, from: x.t, cash: 0, gas: 0, fee: 0, tok: 0, tokMax: 0, spent: 0, live: {}, txs: [], nfts: new Set() }; out.push(t); }
+    t.cash += x.cash - x.gas; t.gas += x.gas; t.fee += x.fee; t.tok += x.tok; t.txs.push(x);
+    t.spent = Math.max(t.spent, -t.cash); t.tokMax = Math.max(t.tokMax, t.tok);
+    for (const [k, v] of Object.entries(x.liq)) { t.nfts.add(k); t.live[k] = (BigInt(t.live[k] || 0) + BigInt(v)).toString(); if (BigInt(t.live[k]) <= 0n) delete t.live[k]; }
+    const small = t.tok <= t.tokMax * 0.01 || (x.px !== null && t.tok * x.px < Math.max(1, t.spent * 0.02));
+    if (!Object.keys(t.live).length && small) { t.to = x.t; last[x.coin] = t; delete open[x.coin]; }
+  }
+  return out;
+}
+
+const dayOf = ms => { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d.getTime(); };
+function analyse(p, data, days) {
+  const cutoff = days ? dayOf(dayOf(Date.now()) - (days - 1) * 86400000 + 43200000) : 0, name = c => (p.meta[c] || {}).symbol || (() => { const k = Object.values(p.nft).find(x => x.pool === c); return k ? p.meta[k.token0].symbol + "/" + p.meta[k.token1].symbol : c.slice(0, 8); })();
+  const all = tradesOf(p).map(t => ({ ...t, name: name(t.coin), nfts: [...t.nfts] })), closed = all.filter(t => t.to && t.to >= cutoff), sum = (l, f) => l.reduce((a, x) => a + f(x), 0);
+  // Open trades: money so far plus what the LP, its fees and the token are worth now.
+  const open = all.filter(t => !t.to).map(t => {
+    const rows = data.rows.filter(r => r.coin === t.coin), fees = rows.some(r => r.feesUsd === null) ? null : sum(rows, r => r.feesUsd);
+    const missing = data.warnings.length > 0 || fees === null || (!rows.length && Object.keys(t.live).length > 0) || (t.tok > t.tokMax * 0.01 && !QUOTE_RANK[t.coin] && data.leftBy[t.coin] === undefined && t.coin.length === 42 && !rows.length);
+    const worth = missing ? null : sum(rows, r => r.valueUsd) + fees + (data.leftBy[t.coin] || 0);
+    return { ...t, worth, profit: worth === null ? null : t.cash + worth, fee: fees === null ? null : t.fee + fees };
+  });
+  // Opened and closed again without a move is neither a win nor a loss.
+  const flat = t => Math.abs(t.cash) < Math.max(0.05, t.spent * 0.0005), wins = closed.filter(t => t.cash > 0 && !flat(t)), losses = closed.filter(t => t.cash < 0 && !flat(t)), byDay = {}, byCoin = {};
+  for (const t of closed) {
+    const d = byDay[dayOf(t.to)] = byDay[dayOf(t.to)] || { at: dayOf(t.to), pnl: 0, n: 0 };
+    d.pnl += t.cash; d.n++;
+    const c = byCoin[t.coin] = byCoin[t.coin] || { name: t.name, pnl: 0, fee: 0, n: 0, wins: 0, losses: 0 };
+    c.pnl += t.cash; c.fee += t.fee; c.n++; c.wins += wins.includes(t) ? 1 : 0; c.losses += losses.includes(t) ? 1 : 0;
+  }
+  const real = sum(closed, t => t.cash), fee = sum(closed, t => t.fee), gas = sum(closed, t => t.gas), openPnl = open.some(t => t.profit === null) ? null : sum(open, t => t.profit);
+  const left = sum(Object.keys(data.leftBy).filter(c => !open.some(t => t.coin === c) && all.some(t => t.coin === c)), c => data.leftBy[c]);
+  return { closed: closed.sort((a, b) => b.to - a.to), open, real, fee, gas, other: real - fee + gas, openPnl, left, wins: wins.length, losses: losses.length, even: closed.length - wins.length - losses.length,
+    foreign: data.rows.filter(r => !open.some(t => t.coin === r.coin)).map(r => r.symbol),
+    avgWin: wins.length ? sum(wins, t => t.cash) / wins.length : null, avgLoss: losses.length ? sum(losses, t => t.cash) / losses.length : null,
+    hours: closed.length ? sum(closed, t => (t.to - t.from) / 3.6e6) / closed.length : null,
+    days: Object.values(byDay).sort((a, b) => b.at - a.at), coins: Object.values(byCoin).sort((a, b) => b.pnl - a.pnl), skipped: p.skipped, since: p.txs.length ? p.txs[0].t : null };
 }
 
 // What changed since the last run, for notifications: out of range, back in.
@@ -584,7 +819,7 @@ async function askWallet(current) {
 // ----------------------------- widget ---------------------------------------
 const money = (v, sign = false) => {
   if (v === null || v === undefined || !isFinite(v)) return "--";
-  const a = Math.abs(v), s = v < 0 ? "-" : sign && v > 0 ? "+" : "";
+  const a = Math.abs(v), s = a < 0.005 ? "" : v < 0 ? "-" : sign ? "+" : "";
   return "$" + s + a.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 };
 const ageText = h => h === null || h === undefined ? "--" : h < 1 ? Math.round(h * 60) + "m" : h < 24 ? h.toFixed(1) + "h" : (h / 24).toFixed(1) + "d";
@@ -630,7 +865,7 @@ const idleLines = d => [
 const allIn = d => d.inRange === d.rows.length ? "green" : "amber";
 const emptyText = d => d.warnings.length ? "Posisi belum kebaca semua, buka di app." : "Nggak ada posisi LP terbuka.";
 
-function buildWidget(data) {
+function buildWidget(data, profit) {
   const fam = config.widgetFamily || "medium", big = fam === "large" || fam === "extraLarge";
   const w = widgetBase(), [fresh, freshColor] = freshness(data);
   w.url = "scriptable:///run/" + encodeURIComponent(Script.name());
@@ -696,7 +931,7 @@ function buildWidget(data) {
     s.addImage(rangeBar(p, W.bar, 12)).imageSize = new Size(W.bar, 12);
     cell(s, W.pct, rangeLabel(p), fs - 1, STATE_COLOR[p.state]);
   };
-  const n = fam === "extraLarge" ? 10 : big ? 9 : 2;
+  const n = (fam === "extraLarge" ? 10 : big ? 9 : 2) - (big && profit ? 3 : 0);
   if (big && data.rows.length) {
     const W = fam === "extraLarge" ? { sym: 90, val: 78, pnl: 64, fee: 56, fpd: 52, age: 40, bar: 70, pct: 40 } : { sym: 66, val: 56, pnl: 46, fee: 40, fpd: 38, age: 28, bar: 28, pct: 28 };
     const hr = w.addStack();
@@ -709,6 +944,20 @@ function buildWidget(data) {
   } else for (const p of data.rows.slice(0, n)) { line(p, 11, { sym: 70, val: 70, pnl: 62, bar: 48, pct: 32 }); w.addSpacer(3); }
   if (big && data.rows.length > n) addText(w, `+${data.rows.length - n} pool lagi: buka di app`, 9, "faint");
   w.addSpacer();
+  if (big && profit) {
+    const h2 = w.addStack(); h2.centerAlignContent();
+    addText(h2, "PROFIT JADI · 7 HARI", 9, "pink", "bold"); h2.addSpacer();
+    addText(h2, `${money(profit.real, true)} · win ${profit.win}${Date.now() - profit.at > 3 * 3.6e6 ? " · per " + clock(profit.at) : ""}`, 11, signColor(profit.real), "bold");
+    w.addSpacer(4);
+    const dr = w.addStack(), width = fam === "extraLarge" ? 102 : 48;
+    for (let i = 6; i >= 0; i--) {
+      const at = dayOf(dayOf(Date.now()) - i * 86400000 + 43200000), d = profit.days.find(x => x.at === at), c = dr.addStack();
+      c.layoutVertically(); c.size = new Size(width, 0);
+      addText(c, dayName(at), 8, "faint", "medium");
+      addText(c, d ? (d.pnl < 0 ? "-" : "+") + Math.abs(d.pnl).toFixed(Math.abs(d.pnl) >= 100 ? 0 : 1) : "–", 12, d ? signColor(d.pnl) : "faint", "bold");
+    }
+    w.addSpacer(6);
+  }
   if (big || data.rows.length < 2) addText(w, data.stale ? "RPC Ink nggak kejawab, ini angka terakhir. Dicoba lagi sebentar." : `All values USD · Ink · ${data.rows.length} pool / ${data.nfts} NFT · baca doang ${VERSION.split(" ")[0]}`, 9, data.stale ? "red" : "faint");
   return w;
 }
@@ -754,8 +1003,9 @@ async function showTable(wallet) {
       plain(`${q.usdc.toFixed(2)} USDC · ${q.usdt0.toFixed(2)} USDT0${q.usdg >= 0.005 ? " · " + q.usdg.toFixed(2) + " USDG" : ""} · ${q.eth.toFixed(4)} ETH${q.weth >= 0.00005 ? " · " + q.weth.toFixed(4) + " WETH" : ""} · ETH $${data.ethUsd.toFixed(0)}`, 34, "muted", 12);
     }
     const b = new UITableRow(); b.height = 44;
-    const btn = (label, fn) => { const x = b.addButton(label); x.widthWeight = 50; x.onTap = fn; };
+    const btn = (label, fn) => { const x = b.addButton(label); x.widthWeight = 33; x.onTap = fn; };
     btn("⟳ Refresh", () => reload());
+    btn("📊 Profit", () => { if (data) showProfit(wallet, data); });
     btn("Ganti wallet", async () => { if (loading) return; const v = await askWallet(wallet); if (v) { wallet = v; data = null; reload(); } });
     t.addRow(b);
     if (err) plain(`Gagal baca: ${String(err.message || err).slice(0, 160)}${data ? ". Yang di bawah angka terakhir jam " + hhmm(data.at) + "." : ""}`, 70, "red", 13);
@@ -812,7 +1062,106 @@ async function positionDetail(r) {
   else if (i === 1) Pasteboard.copy(r.pool);
 }
 
+// ----------------------------- profit screen --------------------------------
+const PERIODS = [[7, "7 hari"], [30, "30 hari"], [0, "Semua"]];
+const signColor = v => v === null || v === undefined ? "muted" : Math.abs(v) < 0.005 ? "muted" : v > 0 ? "green" : "red";
+const dayName = ms => { const d = new Date(ms); return ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"][d.getDay()] + " " + d.getDate() + "/" + (d.getMonth() + 1); };
+const clock = ms => dayName(ms) + " " + hhmm(ms);
+const winText = a => { const n = a.wins + a.losses; return n ? Math.round(a.wins / n * 100) + "%" : "--"; };
+const countText = a => `${a.wins} untung · ${a.losses} rugi${a.even ? " · " + a.even + " impas" : ""}`;
+
+async function showProfit(wallet, data) {
+  const t = new UITable();
+  t.showSeparators = true;
+  let p = profitFile(wallet).read(null), busy = null, err = null, days = 7, all = false;
+  const row = (cells, height = 50, tap) => {   // [title, subtitle, color, size, weight, right]
+    const r = new UITableRow(); r.height = height; r.dismissOnSelect = false;
+    for (const [title, sub, color, size, wgt, right] of cells) {
+      const c = r.addText(title, sub || undefined);
+      c.titleColor = col(color || "text"); c.titleFont = Font.mediumSystemFont(size || 14); c.subtitleColor = col("muted"); c.subtitleFont = Font.systemFont(11); c.widthWeight = wgt || 50;
+      if (right) c.rightAligned();
+    }
+    if (tap) r.onSelect = tap;
+    t.addRow(r);
+  };
+  const title = text => row([[text, "", "faint", 12, 100]], 34);
+  function render() {
+    t.removeAllRows();
+    const ready = p && p.at;
+    row([["📊 Profit Ink", busy || (ready ? `dihitung ${clock(p.at)}${data.stale ? " · posisi pakai angka lama" : ""}` : "belum kehitung"), "text", 18, 100]], 60);
+    if (err) row([[`Gagal update: ${String(err.message || err).slice(0, 140)}${ready ? ". Yang di bawah hitungan terakhir." : ". Coba lagi."}`, "", "red", 13, 100]], 64);
+    const b = new UITableRow(); b.height = 44;
+    for (const [n, label] of PERIODS) { const x = b.addButton((days === n ? "● " : "") + label); x.widthWeight = 25; x.onTap = () => { days = n; all = false; render(); }; }
+    const re = b.addButton("⟳"); re.widthWeight = 15; re.onTap = () => update();
+    t.addRow(b);
+    if (ready) body(analyse(p, data, days));
+    t.reload();
+  }
+  function body(a) {
+    row([[money(a.real, true), `udah jadi · ${days ? days + " hari terakhir" : "dari awal"}`, signColor(a.real), 22, 50],
+      [money(a.openPnl, true), `masih jalan · ${a.open.length} koin${a.left >= 0.005 ? " · sisa token " + money(a.left) : ""}`, signColor(a.openPnl), 16, 50, true]], 62);
+    row([[winText(a), "win rate", "text", 16, 22], [countText(a), `rata-rata untung ${money(a.avgWin, true)} · rugi ${money(a.avgLoss, true)}`, "text", 13, 78, true]], 54);
+    row([[money(a.fee, true), "dari fee", signColor(a.fee), 15, 33], [money(a.other, true), "harga + swap", signColor(a.other), 15, 34], [money(-a.gas, true), "gas", "muted", 15, 33, true]], 54);
+    if (a.skipped) row([[`${a.skipped} transaksi nggak bisa dihitung (campur beberapa koin), jadi totalnya bisa meleset.`, "", "amber", 12, 100]], 50);
+    if (a.foreign.length) row([[`${a.foreign.join(", ")}: posisinya nggak dibuka dari wallet ini, jadi nggak ikut dihitung.`, "", "amber", 12, 100]], 50);
+    if (!a.closed.length && !a.open.length) return row([["Belum ada trade di Ink.", "", "muted", 14, 100]]);
+    if (a.days.length) {
+      title("PER HARI");
+      const top = Math.max(...a.days.map(d => Math.abs(d.pnl)), 0.01);
+      for (const d of a.days.slice(0, 31)) row([[dayName(d.at), `${d.n} trade`, "text", 14, 24], ["▇".repeat(Math.max(1, Math.round(Math.abs(d.pnl) / top * 10))), "", signColor(d.pnl), 12, 44], [money(d.pnl, true), "", signColor(d.pnl), 14, 32, true]], 44);
+    }
+    if (a.coins.length) {
+      title("PER KOIN");
+      for (const c of a.coins) row([[c.name, `${c.n} trade · ${c.wins} untung · ${c.losses} rugi`, "text", 14, 60], [money(c.pnl, true), `fee ${money(c.fee)}`, signColor(c.pnl), 14, 40, true]], 48);
+    }
+    if (a.open.length) {
+      title("MASIH JALAN");
+      for (const x of a.open) row([[x.name, `sejak ${clock(x.from)} · fee ${money(x.fee)}`, "text", 14, 60], [money(x.profit, true), x.profit === null ? "nilai belum kebaca" : fmtPct(x.profit / x.spent * 100), signColor(x.profit), 14, 40, true]], 48, () => tradeDetail(x));
+    }
+    if (a.closed.length) {
+      title(`RIWAYAT · ${a.closed.length} TRADE`);
+      for (const x of a.closed.slice(0, all ? 300 : 10)) row([[x.name, `${clock(x.to)} · ${ageText((x.to - x.from) / 3.6e6)} · modal ${money(x.spent)}`, "text", 14, 62], [money(x.cash, true), fmtPct(x.cash / x.spent * 100, 2), signColor(x.cash), 14, 38, true]], 48, () => tradeDetail(x));
+      if (!all && a.closed.length > 10) { const m = new UITableRow(); m.height = 44; const x = m.addButton(`Tampilkan semua ${a.closed.length}`); x.onTap = () => { all = true; render(); }; t.addRow(m); }
+    }
+    row([["Dihitung dari uang yang beneran keluar dan balik ke wallet, udah dipotong gas. ETH pakai harga waktu transaksi.", "", "faint", 10, 100]], 50);
+  }
+  async function update() {
+    if (busy) return;
+    err = null; busy = "ngecek transaksi baru…"; render();
+    try { p = await syncProfit(wallet, x => { busy = x; render(); }); }
+    catch (e) { err = e; }
+    busy = null; render();
+  }
+  render();
+  const shown = t.present(false);
+  await update();
+  await shown;
+}
+
+async function tradeDetail(x) {
+  const al = new Alert(), end = x.to || Date.now(), result = x.to ? x.cash : x.profit;
+  al.title = `${x.name} · ${money(result, true)}`;
+  al.message = [
+    `${clock(x.from)} → ${x.to ? clock(x.to) : "masih jalan"} (${ageText((end - x.from) / 3.6e6)})`,
+    `modal ${money(x.spent)} · hasil ${money(result, true)}${result === null ? "" : " (" + fmtPct(result / x.spent * 100, 2) + ")"}`,
+    `fee ${money(x.fee, true)}`,
+    `harga + swap ${money(result === null || x.fee === null ? null : result - x.fee + x.gas, true)}`,
+    `gas ${money(-x.gas, true)}`,
+    `${x.nfts.length} NFT · ${x.txs.length} transaksi`,
+  ].join("\n");
+  al.addAction("Transaksi terakhir");
+  al.addCancelAction("Tutup");
+  if (await al.presentSheet() === 0) Safari.open("https://explorer.inkonchain.com/tx/" + x.txs[x.txs.length - 1].h);
+}
+
 // ----------------------------- main -----------------------------------------
+// The widget only follows a profit history that the app has built once.
+async function weekProfit(wallet, data, sync) {
+  let p = profitFile(wallet).read(null);
+  if (!p || !p.at) return null;
+  if (sync) try { p = await syncProfit(wallet); } catch (e) { }
+  try { const a = analyse(p, data, 7); return { real: a.real, win: winText(a), at: p.at, days: a.days }; } catch (e) { return null; }
+}
 const lastGood = wallet => { const d = fileOf(wallet).read({}).last; return d ? { ...d, stale: true } : null; };
 async function main() {
   const param = String(args.widgetParameter || (args.queryParameters || {}).wallet || "").trim();
@@ -826,8 +1175,8 @@ async function main() {
       addText(w, "Buka script ini sekali di app Scriptable buat isi alamat wallet.", 11, "muted").lineLimit = 4;
       w.url = "scriptable:///run/" + encodeURIComponent(Script.name());
     } else {
-      try { const data = await load(wallet); await notifyChanges(data); w = buildWidget(data); }
-      catch (e) { const old = lastGood(wallet); w = old ? buildWidget(old) : errorWidget("Ink Portfolio", e); }
+      try { const t0 = Date.now(), data = await load(wallet); await notifyChanges(data); w = buildWidget(data, await weekProfit(wallet, data, Date.now() - t0 < 8000)); }
+      catch (e) { const old = lastGood(wallet); w = old ? buildWidget(old, await weekProfit(wallet, old, false)) : errorWidget("Ink Portfolio", e); }
     }
     Script.setWidget(w);
   } else {

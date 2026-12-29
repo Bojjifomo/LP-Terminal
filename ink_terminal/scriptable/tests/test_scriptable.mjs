@@ -15,7 +15,7 @@ const runScript = async (opts = {}) => {
   try { return await run(FILE, { name: "Ink Portfolio", ...opts }); } finally { globalThis.__INK_NO_MAIN__ = false; }
 };
 const NAMES = ["RPCS", "V3_DEXS", "V4_PM", "V4_SV", "MULTICALL3", "USDT0", "USDC", "USDG", "WETH", "ETH_POOLS", "sel", "keccakHex", "word", "addrWord", "amountsOf", "ethFrom",
-  "sideOf", "ownerScanCode", "validWallet", "rangeChanges", "depositOf", "money"];
+  "sideOf", "ownerScanCode", "validWallet", "rangeChanges", "depositOf", "money", "tradesOf", "analyse"];
 const x = (await runScript({ expose: NAMES, fetchImpl: () => { throw new Error("network"); } })).exposed;
 const { sel, word, addrWord } = x;
 const close = (a, b, rel = 1e-9) => assert.ok(Math.abs(a - b) <= Math.abs(b) * rel + 1e-9, `${a} != ${b}`);
@@ -98,14 +98,34 @@ function chain(over = {}) {
     if (is("getPool(address,address,int24)")) return addrWord(POOL3);
     if (is("getPoolAndPositionInfo(uint256)")) { const p = c.v4[id()], u = t => BigInt.asUintN(24, BigInt(t)); return keyWords + w(u(p.lo) << 8n | u(p.hi) << 32n); }
     if (is("getPositionLiquidity(uint256)")) return w(c.liqAtMint && block < HEAD ? c.liqAtMint : liq);
+    if (is("poolKeys(bytes25)")) { assert.equal("0x" + a.slice(0, 50), POOL4.slice(0, 52)); return keyWords; }
     if (is("getFeeGrowthInside(bytes32,int24,int24)")) return w(0, 5);                         // wrapped past zero
-    if (is("getPositionInfo(bytes32,address,int24,int24,bytes32)")) return w(liq, 0, (1n << 256n) - (2000000n << 128n) / liq);   // ≈ 2 USDC unclaimed
+    if (is("getPositionInfo(bytes32,address,int24,int24,bytes32)")) return w(block < 500 ? 0 : liq, 0, (1n << 256n) - (2000000n << 128n) / liq);   // ≈ 2 USDC unclaimed
     throw new Error("unexpected call " + s + " to " + to);
   };
   c.fetch = async (url, o) => {
-    const { method, params } = JSON.parse(o.body), send = b => ({ json: async () => b });
+    const body = JSON.parse(o.body);
+    if (!Array.isArray(body)) return c.one(url, body);
+    if (body.length > (url === x.RPCS[0] ? 100 : 15)) return { json: async () => ({ message: "batch too big" }) };
+    const out = [];
+    for (const q of body) out.push({ id: q.id, ...await (await c.one(url, q)).json() });
+    return { json: async () => out.reverse() };                 // answers may come in any order
+  };
+  c.one = async (url, { method, params }) => {
+    const send = b => ({ json: async () => b });
     c.calls.push({ url, method, tx: params[0], tag: params[1] });
     if (c.down === true || (c.down && url === c.down)) throw new Error("HTTP 429");
+    const past = c.past || [], upTo = b => past.filter(t => t.b <= (b === "latest" ? HEAD : Number(b)));
+    if (method === "eth_blockNumber") return send({ result: "0x" + HEAD.toString(16) });
+    if (method === "eth_getTransactionCount") return send({ result: "0x" + upTo(params[1]).filter(t => t.from === ME).length.toString(16) });
+    if (method === "eth_getBalance") return send({ result: "0x" + upTo(params[1]).reduce((a, t) => a + (t.from === ME ? (t.eth || 0n) - 2000000n : 0n), 10n ** 18n).toString(16) });
+    if (method === "eth_getTransactionReceipt") { const t = past.find(t => t.h === params[0]); return send({ result: { from: t.from, status: "0x1", transactionHash: t.h, gasUsed: "0x186a0", effectiveGasPrice: "0xa", l1Fee: "0xf4240", logs: t.logs } }); }
+    if (method === "eth_getBlockByNumber") return send({ result: { transactions: past.filter(t => t.b === Number(params[0])).map(t => ({ from: t.from, hash: t.h })) } });
+    if (method === "eth_getLogs") {
+      const [{ fromBlock, toBlock, topics }] = params;
+      assert.equal(fromBlock, toBlock);
+      return send({ result: past.filter(t => t.b === Number(fromBlock)).flatMap(t => t.logs.map(l => ({ ...l, transactionHash: t.h }))).filter(l => topics.every((q, i) => q === null || q === l.topics[i])) });
+    }
     assert.equal(method, "eth_call");                           // reads only, ever
     const { to, data, from } = params[0], block = params[1] === "latest" ? HEAD : Number(params[1]);
     if (!to) return send({ result: evm(data, id => id >= NEXT ? null : c.v4[id] ? ME.slice(2) : id % 3n ? OTHER : null) });
@@ -238,6 +258,85 @@ await test("app table, detail and every widget size", async () => {
   for (const f of ["small", "medium", "large", "extraLarge"]) { const h = (await widget(c, f)).html; assert.match(h, /NET WORTH/); assert.doesNotMatch(h, /NaN|undefined|null|Infinity/); }
   assert.match((await widget(chain({ v4: {}, v3: {} }), "medium")).html, /Nggak ada posisi LP terbuka/);
   assert.match((await widget(c, "medium", { keychain: {} })).html, /isi alamat wallet/);
+});
+
+// ------------------------------------------------ profit
+const PM = "0x360e68faccca8ca495c1b759fd9eee466db9fb32", T = "0x" + x.keccakHex(Buffer.from("Transfer(address,address,uint256)").toString("hex")), MOD = "0x" + x.keccakHex(Buffer.from("ModifyLiquidity(bytes32,address,int24,int24,int256,bytes32)").toString("hex"));
+const pad = a => "0x" + addrWord(a), sent = (token, from, to, v) => ({ address: token, topics: [T, pad(from), pad(to)], data: "0x" + word(v) });
+const lp = (id, lo, hi, L) => ({ address: PM, topics: [MOD, POOL4, pad(x.V4_PM)], data: "0x" + word(lo) + word(hi) + word(L) + word(id) });
+const usd = v => BigInt(v * 1e6), tkn = v => BigInt(v) * 10n ** 18n, NFT = [150, T0 - 1000, T0 - 600];
+const story = () => [
+  { b: 499, from: ME, logs: [] },                                                                           // approve
+  { b: 500, from: ME, logs: [sent(x.USDC, ME, PM, usd(1000)), lp(...NFT, liq)] },                           // open
+  { b: 600, from: ME, logs: [sent(x.USDC, PM, ME, usd(600)), sent(TKN, PM, ME, tkn(420)), lp(...NFT, -liq)] },   // close
+  { b: 610, from: "0x" + OTHER, logs: [sent(x.USDC, "0x" + OTHER, ME, usd(5000))] },                        // money sent in: not profit
+  { b: 610, from: ME, logs: [sent(TKN, ME, PM, tkn(420)), sent(x.USDC, PM, ME, usd(450))] },                // sell the token
+  { b: 700, from: ME, eth: -(10n ** 17n), logs: [] },                                                       // ETH sent away: not a loss
+].map((t, i) => ({ ...t, h: "0x" + word(i + 1) }));
+const history = async (c, o = {}) => { const r = await runScript({ fetchImpl: c.fetch, expose: ["syncProfit", "analyse", "load", "showProfit"], ...o }); return { ...r, p: await r.exposed.syncProfit(ME) }; };
+const empty = { rows: [], warnings: [], leftBy: {} };
+
+await test("profit: open, close and sale become one trade, transfers in and out do not count", async () => {
+  const c = chain({ past: story(), v4: {}, v3: {} }), { p, docs } = await history(c), a = x.analyse(p, empty, 0);
+  assert.equal(p.nonce, 5); assert.equal(p.txs.length, 3); assert.equal(p.skipped, 0);
+  assert.equal(a.closed.length, 1); assert.equal(a.open.length, 0);
+  const t = a.closed[0], gas = 3 * 2e6 / 1e18 * x.ethFrom(202500, 202500);
+  close(t.cash, 50 - gas); close(t.gas, gas); close(t.spent, 1000, 1e-6); assert.equal(t.name, "TKN");
+  assert.ok(Math.abs(t.fee - 2) < 1e-3, String(t.fee));                                                     // owed one block before the close
+  close(a.fee + a.other - a.gas, a.real);                                                                   // the parts add up
+  assert.deepEqual([a.wins, a.losses, a.even], [1, 0, 0]);
+  // nothing new: no history is read again
+  c.calls.length = 0;
+  assert.equal((await history(c, { docsDir: docs })).p.txs.length, 3);
+  assert.ok(c.calls.every(q => q.method === "eth_blockNumber" || q.method === "eth_getTransactionCount"));
+});
+
+await test("profit: the second RPC takes over in small batches", async () => {
+  const { p } = await history(chain({ past: story(), v4: {}, v3: {}, down: x.RPCS[0] }));
+  assert.equal(p.txs.length, 3);
+  await assert.rejects(history(chain({ past: story(), down: true })), /429/);
+});
+
+const HOUR = 3.6e6, base = { nft: {}, meta: { [TKN]: { symbol: "TKN", decimals: 18 } }, skipped: 0 };
+const tx = (h, cash, tok, liq = {}, over = {}) => ({ h: "0x" + h, b: h, t: Date.now() - 48 * HOUR + h * HOUR, coin: TKN, cash, gas: 0, fee: 0, tok, px: 1, liq, ...over });
+await test("profit: re-entry makes a new trade, a late sale counts for the old one", () => {
+  const p = { ...base, txs: [tx(1, -100, 0, { "v4:1": "5" }), tx(2, 70, 40, { "v4:1": "-5" }), tx(3, 39.5, -39.5), tx(4, 0.5, -0.5), tx(5, -100, 0, { "v4:2": "5" })] };
+  const a = x.analyse(p, { ...empty, rows: [{ coin: TKN, symbol: "TKN", valueUsd: 90, feesUsd: 4 }] }, 0);
+  assert.equal(a.closed.length, 1); close(a.closed[0].cash, 10); assert.equal(a.closed[0].to, p.txs[2].t);
+  close(a.open[0].profit, -6); close(a.openPnl, -6); assert.deepEqual(a.foreign, []);
+});
+
+await test("profit: closed but the token is not sold yet is still running", () => {
+  const p = { ...base, txs: [tx(1, -100, 0, { "v4:1": "5" }), tx(2, 60, 40, { "v4:1": "-5" })] };
+  const a = x.analyse(p, { ...empty, leftBy: { [TKN]: 30 } }, 0);
+  assert.equal(a.closed.length, 0); close(a.open[0].profit, -10); assert.equal(a.left, 0);
+  assert.equal(x.analyse(p, empty, 0).openPnl, null);                                                       // its price is unknown: no number
+  assert.equal(x.analyse(p, { ...empty, leftBy: { [TKN]: 30 }, warnings: ["x"] }, 0).openPnl, null);
+});
+
+await test("profit: break-even is no loss, periods count by closing day", () => {
+  const pair = (h, out) => [tx(h, -100, 0, { ["v4:" + h]: "5" }), tx(h + 1, out, 0, { ["v4:" + h]: "-5" })];
+  const p = { ...base, txs: [...pair(1, 110), ...pair(3, 100), ...pair(5, 95)] }, a = x.analyse(p, empty, 7);
+  assert.deepEqual([a.wins, a.losses, a.even], [1, 1, 1]); close(a.real, 5); close(a.avgLoss, -5);
+  assert.equal(a.days.reduce((s, d) => s + d.n, 0), 3);
+  p.txs.forEach(t => { t.t -= 10 * 24 * HOUR; });
+  assert.equal(x.analyse(p, empty, 7).closed.length, 0); assert.equal(x.analyse(p, empty, 30).closed.length, 3);
+  assert.deepEqual(x.analyse(p, { ...empty, rows: [{ coin: "0xother", symbol: "ZZZ", valueUsd: 1, feesUsd: 0 }] }, 0).foreign, ["ZZZ"]);
+});
+
+await test("profit screen, and seven days in the large widget", async () => {
+  const c = chain({ past: story(), v4: {}, v3: {} }), r = await runScript({ fetchImpl: c.fetch, expose: ["load", "showProfit"] });
+  assert.doesNotMatch((await widget(c, "large", { docsDir: r.docs })).html, /PROFIT JADI/);                 // not built yet
+  await r.exposed.showProfit(ME, await r.exposed.load(ME));
+  const rows = r.rec.tables[0].snapshot, text = tableText(r.rec.tables[0]);
+  for (const q of [/\$\+50\.00/, /100%/, /PER HARI/, /PER KOIN/, /RIWAYAT · 1 TRADE/]) assert.match(text, q);
+  assert.doesNotMatch(text, /NaN|undefined|null|Infinity|-0\.00/);
+  await rows.find(q => q.onSelect).onSelect();
+  assert.match(r.rec.alerts[0].message, /modal \$1,000\.00/);
+  const w = await widget(c, "large", { docsDir: r.docs });
+  assert.match(w.html, /PROFIT JADI · 7 HARI/); assert.match(w.html, /\+50\.0/); assert.doesNotMatch(w.html, /NaN|undefined/);
+  c.down = true;
+  assert.match((await widget(c, "large", { docsDir: r.docs })).html, /STALE[\s\S]*PROFIT JADI/);
 });
 
 console.log(`\n${n} tests OK`);
