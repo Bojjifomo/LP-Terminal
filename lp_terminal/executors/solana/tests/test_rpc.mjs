@@ -1,7 +1,8 @@
 // Offline test for HTTP/2 GOAWAY / UND_ERR_INFO retry in rpc.mjs
 // Run: node lp_terminal/executors/solana/tests/test_rpc.mjs
 import assert from "node:assert/strict";
-import { isTransientFetchError, resilientFetch } from "../rpc.mjs";
+import http from "node:http";
+import { isTransientFetchError, resilientFetch, timedRead } from "../rpc.mjs";
 
 // 1) Exact error shape seen on Node.js v26.13.0 (HTTP/2 GOAWAY code 0 / UND_ERR_INFO)
 const goawayCause = Object.assign(new Error('HTTP/2: "GOAWAY" frame received with code 0'), { code: "UND_ERR_INFO" });
@@ -54,5 +55,36 @@ await assert.rejects(
   /bad JSON-RPC params/
 );
 assert.equal(nonTransCalls, 1);
+
+// 5) A read whose answer never comes, or stops halfway, is asked again on a new connection within its limit
+const lines = [];
+let asked = 0;
+const server = http.createServer((req, res) => {
+  lines.push(req.socket.remotePort);
+  asked++;
+  if (asked === 2) return;                                    // silent: the line is open, nothing comes
+  if (asked === 3) { res.writeHead(200, { "content-length": "100" }); res.write("{"); return; }
+  if (asked === 6) { res.writeHead(503); return res.end(); }
+  res.end('{"result":1}');
+});
+await new Promise(done => server.listen(0, "127.0.0.1", done));
+const url = `http://127.0.0.1:${server.address().port}`;
+const read = opts => timedRead(url, { method: "POST", body: "{}" }, 300, { sleepFn: async () => {}, ...opts });
+assert.deepEqual(await (await read()).json(), { result: 1 });
+const began = Date.now();
+assert.deepEqual(await (await read()).json(), { result: 1 });  // 2 silent, 3 stops halfway, 4 answers
+assert.ok(Date.now() - began < 2000);
+assert.equal(new Set(lines.slice(1, 4)).size, 3, "each try has its own connection");
+assert.equal((await read()).status, 200);                     // 5
+assert.equal((await read()).status, 200);                     // 6 is a 503, 7 answers
+
+// 6) It gives up after three tries with a word unsent() knows, and never retries a refusal of its own caller
+asked = 1;
+await assert.rejects(timedRead(url, { method: "POST" }, 60, { sleepFn: async () => { asked = 1; } }), /RPC timeout/);
+let once = 0;
+await assert.rejects(timedRead(url, {}, 300, { fetchImpl: async () => { once++; throw Error("bad params"); } }), /bad params/);
+assert.equal(once, 1);
+server.closeAllConnections();
+server.close();
 
 console.log("test_rpc.mjs: ALL PASSED");

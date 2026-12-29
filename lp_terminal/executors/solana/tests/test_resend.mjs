@@ -111,7 +111,7 @@ async function ladder(env) {
         ComputeBudgetProgram:{programId:"compute",setComputeUnitPrice:()=>({})}};
     `);
     stub("@meteora-ag/dlmm",`
-      let i=0;
+      let i=0, reads=0;
       const tx=(key,v)=>({instructions:[],compileMessage:()=>({header:{numRequiredSignatures:key?1:0},
           accountKeys:key?[{equals:value=>value===key}]:[]}),
         sign(){this.signature=new Uint8Array(64).fill(++i)},
@@ -119,7 +119,7 @@ async function ladder(env) {
       module.exports={StrategyType:{Spot:0},create:async()=>({
         lbPair:{binStep:100,tokenXMint:{toBase58:()=>"token"},
           tokenYMint:{toBase58:()=>"So11111111111111111111111111111111111111112"}},
-        getActiveBin:async()=>({binId:process.env.SCENE==="moved" && globalThis.sent>=2?-40:5}),refetchStates:async()=>{},
+        getActiveBin:async()=>({binId:process.env.SCENE==="moved" && globalThis.sent>=2?-40:process.env.SCENE==="up" && globalThis.sent>=1?25:process.env.SCENE==="early" && ++reads>1?25:5}),refetchStates:async()=>{},
         initializePositionAndAddLiquidityByStrategy:async p=>tx(p.positionPubKey,p.totalYAmount.v),
         createExtendedEmptyPosition:async(a,b,key)=>tx(key,0),
         addLiquidityByStrategyChunkable:async p=>[tx(null,p.totalYAmount.v)]
@@ -170,6 +170,15 @@ test("ladder",{concurrency:true},async t=>{
       assert.equal(data.status,"partial");
       assert.deepEqual(data.failedSlices.map(s=>s.slice),[2,3]);
       assert.equal(data.results[1].signature,undefined);
+    }),
+    t.test("a price that runs after the first slice does not leave half a ladder",async()=>{
+      const {data,sends}=await ladder({SCENE:"up"});
+      assert.equal(data.ok,true,JSON.stringify(data));
+      assert.equal(sends.length,3);
+    }),
+    t.test("a price that runs before the first slice still stops everything",async()=>{
+      const {data,sends}=await ladder({SCENE:"early"});
+      assert.deepEqual([data.ok,data.sent,data.status,sends.length],[false,false,"price_moved",0]);
     }),
     t.test("two resends per ladder at most",async()=>{
       const {data,sends}=await ladder({DROPS:"1,2,3"});

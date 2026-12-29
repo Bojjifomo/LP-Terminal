@@ -783,6 +783,25 @@ def _nothing_signed_yet() -> bool:
         return False
 
 
+def reenter_again(res: dict) -> bool:
+    """A clicked re-entry that ran out of time or price before anything was signed may start over, once, behind a new
+    gate: the click asked for the price of now. Clears the mark of the old gate. An RPC that is refusing stays refused."""
+    from .core.execution import child_env
+    trace = child_env({}).get("LP_EXEC_TRACE")
+    if not (trace and res.get("ok") is False and res.get("sent") is False and res.get("retryable") is True
+            and not res.get("requiresAttention") and not res.get("signatures")
+            and res.get("status") in ("expired", "price_moved", "rpc_unavailable")):
+        return False
+    mark = Path(trace + ".expired")
+    try:
+        if Path(trace).stat().st_size or Path(trace + ".tripped").exists() or (mark.exists() and mark.read_text() == "circuit"):
+            return False
+        mark.unlink(missing_ok=True)
+        return True
+    except OSError:
+        return False
+
+
 def _run_reenter(d_node, args: list[str], auto_: bool, on_step=None) -> dict:
     """reenter.mjs (close + swap, or re-entry), tried again when an RPC hiccup stopped it before sending.
 
