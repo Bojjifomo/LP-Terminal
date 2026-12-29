@@ -61,7 +61,7 @@ window.Phone = (function () {
     if (!box.firstChild) box.innerHTML = `<header class="ph-top"><h1>Catatan</h1></header><div id="notesMain"></div>
       <section class="ph-tools"><h2>Alat</h2><div>
         <button class="btn" data-click="reviewBtn">Review</button><button class="btn" data-click="riskBtn">Risiko</button><button class="btn" data-click="walletsBtn">Wallet lain</button>
-        <button class="btn" data-click="swapBtn">Swap</button><button class="btn" data-click="cleanupBtn">Cleanup</button><button class="btn" data-do="activity">Aktivitas</button>
+        <button class="btn" data-click="swapBtn">Swap</button><button class="btn" data-click="cleanupBtn">Cleanup</button><button class="btn" data-do="activity">Aktivitas</button><button class="btn" data-openalerts>Alert pool <span data-alertcount class="hidden"></span></button>
         <button class="btn" data-do="auto-settings">Batas auto</button><button class="btn" data-click="setBtn">Setelan</button><button class="btn" data-click="bellBtn">Notif browser</button>
         <button class="btn" data-click="keyBtn">Trading wallet</button><button class="btn" data-do="unit">Ganti $ / koin</button></div></section>`;
     window.NetJournal.show(el("notesMain"));

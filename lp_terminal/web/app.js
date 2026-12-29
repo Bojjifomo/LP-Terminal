@@ -2737,6 +2737,7 @@ document.querySelectorAll("#bottomnav button, #poolTabs button").forEach(b => b.
   paintWallet();
   $("#wallet").value = (trade.info && trade.info.wallet) || store.get("wallet", "") || (state.cfg && state.cfg.wallet) || "";
   try { setView(narrow() ? "home" : store.get("view", "pools")); } catch (e) { setView("pools"); }
+  window.PoolAlerts?.start();
   await pools;
   loadWatch();
   if ($("#wallet").value.trim()) loadPortfolio().then(() => window.Phone?.resume());
