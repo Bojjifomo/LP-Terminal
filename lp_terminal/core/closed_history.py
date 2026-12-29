@@ -1,9 +1,9 @@
 """Where 📊 Review gets its closed positions, per chain.
 
-  ink      every trade of the wallet, read from the chain (ink_terminal/history.py)
-  solana   every closed position, read from Meteora
-  others   the net journal (core/cashbook.py), which knows re-entries and closes made elsewhere, and the older
-           journal rows for what was closed before it existed
+  ink, elysium, rh   every trade of the wallet, read from the chain (core/evm_history.py)
+  solana             every closed position, read from Meteora
+  bnb                the net journal (core/cashbook.py), which knows re-entries and closes made elsewhere, and the older
+                     journal rows for what was closed before it existed. Also the others until their first read is done.
 The reads run in the background; Review always answers at once from what is on disk. Never signs.
 """
 from __future__ import annotations
@@ -13,16 +13,17 @@ import threading
 import time
 from pathlib import Path
 
-from . import cashbook, execution, journal
+from . import cashbook, evm_history, execution, journal
 
-FROM_CHAIN = ("ink", "solana")
+EVM = tuple(evm_history.CHAINS)
+FROM_CHAIN = (*EVM, "solana")
 AGAIN_SEC, SAME_CLOSE_SEC = 45, 120
 _lock = threading.Lock()
 _state: dict[tuple, dict] = {}                           # (folder, chain, wallet) -> {"running", "at", "error"}
 
 
 def _file(data, chain: str, wallet: str) -> Path:
-    return Path(data) / chain / f"history-{wallet[:12].lower() if chain == 'ink' else wallet[:12]}.json"
+    return Path(data) / chain / f"history-{wallet[:12].lower() if chain in EVM else wallet[:12]}.json"
 
 
 def _load(path: Path) -> dict:
@@ -83,9 +84,8 @@ def _sync_solana(wallet: str, book: dict, save) -> None:
 def _sync(data, chain: str, wallet: str) -> None:
     path = _file(data, chain, wallet)
     book = _load(path)
-    if chain == "ink":
-        from ink_terminal import history
-        history.sync(wallet, book, lambda b: _save(path, b))
+    if chain in EVM:
+        evm_history.sync(chain, wallet, book, lambda b: _save(path, b))
     else:
         _sync_solana(wallet, book, lambda b: _save(path, b))
 
@@ -148,9 +148,8 @@ def rows(data, wallets: dict[str, str]) -> tuple[list[dict], list[dict]]:
             book, s = _load(_file(data, chain, wallet)), _state.get((str(data), chain, wallet.lower())) or {}
             src.update(syncing=bool(s.get("running")), error=s.get("error"), at=book.get("at"))
             if book.get("at"):                           # a first read that is not finished would show half the trades as all
-                if chain == "ink":
-                    from ink_terminal import history
-                    got = history.closed_rows(book)
+                if chain in EVM:
+                    got = evm_history.closed_rows(chain, book)
                     src["skipped"] = book.get("skipped") or 0
                 else:
                     got = [r for p in book["pools"].values() for r in p["rows"]]

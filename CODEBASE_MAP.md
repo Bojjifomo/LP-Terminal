@@ -314,8 +314,8 @@ Watch-only DLMM Pro section inside Solana. Not a chain: it is not in `chains.ALL
 
 - `lp_terminal/core/cashbook.py` — what a position really made, from the balance change of each own transaction (`note` after a trade, `settle` in a background loop, `seen`/`find_outside` for closes in another app, `journeys`/`view` for the screen). Files: `data/cash_ops.jsonl`, `cash_tx.json`, `cash_seen.json`. `journal.py` and Review keep the marks from before a close.
 - `lp_terminal/core/limits.py` — the owner's limits over all chains (`data/limits.json`): money in positions, loss per day. Opens, re-entries and flips wait, closes never do.
-- `lp_terminal/core/closed_history.py` — where 📊 Review gets its closed positions: the chain for Ink (`ink_terminal/history.py`) and Solana (Meteora), `cashbook.journeys` plus the older journal rows for the other chains. Reads in the background into `data/<chain>/history-<wallet>.json`.
-- `ink_terminal/history.py` — every LP trade of a wallet on Ink from its own transactions (`sync`, `trades`, `closed_rows`). Same method as the Profit screen of the Scriptable widget.
+- `lp_terminal/core/closed_history.py` — where 📊 Review gets its closed positions: the chain for Ink, Elysium and Robinhood (`evm_history.py`), Meteora for Solana, `cashbook.journeys` plus the older journal rows for BNB. Reads in the background into `data/<chain>/history-<wallet>.json`.
+- `lp_terminal/core/evm_history.py` — every LP trade of a wallet on Ink, Elysium or Robinhood from its own transactions, one `Chain` entry per chain (`sync`, `trades`, `closed_rows`). Same method as the Profit screen of the Scriptable widget.
 - `lp_terminal/web/review_source.js` — the source note, the list of trades and the refresh of Review. `lp_terminal/tests/test_closed_history.py`, `check_review_layout.py` — their tests.
 - `lp_terminal/web/net_journal.js` — the Catatan tab. `lp_terminal/tests/test_cashbook.py` — offline tests of all three.
 

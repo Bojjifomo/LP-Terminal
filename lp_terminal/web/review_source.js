@@ -17,7 +17,7 @@ window.ReviewSource = (function () {
       const from = s.booksSince ? `Re-entry, flip, dan penutupan dari app lain ikut dihitung sejak ${date(s.booksSince)}` : "Re-entry, flip, dan penutupan dari app lain ikut dihitung mulai versi ini";
       bits.push(`${n}: dari catatan terminal. ${from}; yang sebelumnya cuma Close biasa. Re-entry dan flip digabung sama posisi awalnya.`);
     }
-    if (s.syncing) bits.push(s.kind === "chain" ? "Lagi ngecek trade baru…" : "Lagi baca riwayat lengkap dari chain, bisa sampai 1–2 menit. Angka di sini masih sementara.");
+    if (s.syncing) bits.push(s.kind === "chain" ? "Lagi ngecek trade baru…" : "Lagi baca riwayat lengkap dari chain, pertama kali bisa beberapa menit (Robinhood dan Elysium paling lama). Angka di sini masih sementara.");
     else if (s.error) bits.push(`Update terakhir gagal (${s.error}).`);
     return `<p class="${s.error || s.syncing && s.kind !== "chain" ? "warn" : "muted"}" role="status">${esc(bits.join(" "))}</p>`;
   }
