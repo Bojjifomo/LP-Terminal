@@ -171,12 +171,13 @@
 | `lp_terminal/executors/solana/keys.mjs` | 21 | The trading key, from the environment only (never from a request): | `loadSigner` |
 | `lp_terminal/executors/solana/ladder.mjs` | 34 | RH ladder plan, the same as MET.planLadder in "MET Pool". Pure: no RPC. | `planLadder` |
 | `lp_terminal/executors/solana/open_ladder.mjs` | 273 | Open a SOL-only ladder on a Meteora DLMM pool, RH style: `slices` positions of equal | `buildSlice`, `sendWithRetry` |
-| `lp_terminal/executors/solana/reenter.mjs` | 231 | Close ladder positions of one pool, sell the token that came out back to SOL, and (re-entry) open the | `child` |
+| `lp_terminal/executors/solana/reenter.mjs` | 240 | Close ladder positions of one pool, sell the token that came out back to SOL, and (re-entry) open the | `child` |
 | `lp_terminal/executors/solana/rpc.mjs` | 185 | One place that decides which RPC a script talks to, and counts every request, so the | `PUBLIC_RPC`, `isTransientFetchError`, `resilientFetch`, `timedRead`, `countingFetch`, `keyedUrl`, `tradeConnection`, `withReadConnection`, `rpcStats` |
 | `lp_terminal/executors/solana/sell.mjs` | 32 | Sell a token the wallet holds for SOL (Jupiter, else its Meteora DLMM pool), with the max-loss guard. | – |
 | `lp_terminal/executors/solana/swap.mjs` | 284 | Sell a token for SOL: Jupiter first, then straight into the token's Meteora DLMM SOL pool when | `WSOL`, `getJson`, `jupQuote`, `bestDlmmPool`, `dlmmQuote`, `dlmmPools`, `simErr`, `logSale` |
 | `lp_terminal/executors/solana/tests/test_claim.mjs` | 100 | Offline Meteora SDK fee checks and simulated claim transport. | `claim` |
 | `lp_terminal/executors/solana/tests/test_ladder.mjs` | 22 | node lp_terminal/executors/solana/tests/test_ladder.mjs — the RH ladder plan (no RPC). | – |
+| `lp_terminal/executors/solana/tests/test_reopen.mjs` | 86 | After the close and the sale, a moved price must not leave the SOL idle. | `run` |
 | `lp_terminal/executors/solana/tests/test_resend.mjs` | 184 | A dropped ladder slice is signed again only after `sliceFate` (recovery.mjs) proves it can never land. | `fate`, `ladder` |
 | `lp_terminal/executors/solana/tests/test_rpc.mjs` | 90 | Offline test for HTTP/2 GOAWAY / UND_ERR_INFO retry in rpc.mjs | – |
 | `lp_terminal/executors/solana/wallet.mjs` | 8 | Prints the trading wallet's address (never the key): {"ok":true,"pubkey":"..."} | – |

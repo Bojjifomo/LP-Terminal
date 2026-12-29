@@ -35,6 +35,7 @@ jobs:
           node lp_terminal/executors/solana/tests/test_recovery.mjs
           node lp_terminal/executors/solana/tests/test_execution_adversarial.mjs
           node lp_terminal/executors/solana/tests/test_resend.mjs
+          node lp_terminal/executors/solana/tests/test_reopen.mjs
           node lp_terminal/tests/test_desk.mjs
       - name: Check Ink executor maths offline
         run: |
