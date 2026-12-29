@@ -109,6 +109,15 @@ class Operations(unittest.TestCase):
             self.rejected(self.trade(chain),"rpc_circuit_open")
         self.dispatch.assert_not_called()
 
+    def test_degraded_names_the_cause_but_never_a_raw_message(self):
+        self.probe.side_effect=[{"error":"degraded","detail":"auth"},{"error":"degraded","detail":"https://rpc/?api-key=SECRET"}]
+        first=self.trade("solana")
+        self.assertEqual(first["reason"],"rpc_degraded")
+        self.assertIn("RPC menolak kuncinya",first["error"])
+        self.assertIn("RPC menolak kuncinya",self.trade("solana")["error"])
+        self.assertEqual(self.trade("rh")["error"],"Preflight: rpc_degraded")
+        self.dispatch.assert_not_called()
+
     def test_pause_during_probe(self):
         def pause(*_):
             web.set_auto_pause(True)
