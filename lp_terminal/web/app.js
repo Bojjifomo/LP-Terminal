@@ -2033,26 +2033,29 @@ async function openReview(days) {
       ${exp.investorATrap ? `<div class="neg" style="margin-top:4px">🚨 <b>INVESTOR-A TRAP:</b> Win rate tinggi (${exp.winRatePct}%) tapi tail loss memakan semua profit. Kencangkan stop-loss & kurangi size!</div>` : ""}
     </div>` : "";
   $("#modalCard").classList.add("wide");
-  $("#modalCard").innerHTML = `<h3>📊 Review &amp; Expectancy <span class="muted">posisi yang udah ditutup dari terminal ini</span></h3>
+  $("#modalCard").innerHTML = `<h3>📊 Review &amp; Expectancy <span class="muted">posisi yang udah ditutup</span></h3>
     <div class="acts">${[7, 30, 0].map(d => `<button class="btn ${d === days ? "on" : ""}" data-rdays="${d}">${d ? d + " hari" : "semua"}</button>`).join("")}
       <span class="spacer"></span><button class="btn" id="rRiskBtn">🧭 Risk Roadmap</button><a class="btn" href="/api/journal.csv" download>⬇ Jurnal CSV</a></div>
-    ${!totalN ? `<div class="empty">Belum ada posisi yang ditutup (live) sejak jurnal dimulai. Practice nggak dicatat.</div>` : `
+    ${ReviewSource.notes(r)}
+    ${!totalN ? `<div class="empty">Belum ada posisi yang ditutup di rentang ini. Practice nggak dicatat.</div>` : `
     <div class="tnums"><span><small>posisi</small><b>${totalN}</b></span><span><small>PnL total</small><b>${sign(r.pnlUsd)}</b></span>
-      <span><small>menang</small><b>${totalWins}/${totalN}${r.winRatePct != null ? ` (${r.winRatePct}%)` : ""}</b></span>
+      <span><small>menang</small><b>${totalWins}/${totalN - (r.even || 0)}${r.winRatePct != null ? ` (${r.winRatePct}%)` : ""}${r.even ? ` · ${r.even} impas` : ""}</b></span>
       <span><small>${r.withEntry != null ? "dengan entry check" : "avg %"}</small><b>${r.withEntry != null ? r.withEntry : (r.avgPct != null ? fmtPct(r.avgPct, 2, true) : "--")}</b></span></div>
     ${expHtml}
     <h4>Per koin</h4>
     <table class="rtable"><tr><th>koin</th><th class="r">posisi</th><th class="r">PnL</th><th class="r">${r.coins && r.coins[0] && r.coins[0].feesUsd != null ? "fee" : "avg %"}</th><th class="r">menang</th></tr>
-      ${(r.coins || []).map(c => `<tr><td>${c.chain ? `<span class="muted">${esc(c.chain)}</span> ` : ""}${esc(c.symbol)}</td><td class="r">${c.n}</td><td class="r">${sign(c.pnlUsd)}</td><td class="r">${c.feesUsd != null ? `<span class="pos">${mU(c.feesUsd)}</span>` : fmtPct(c.avgPct, 2, true)}</td><td class="r">${c.wins}/${c.n}</td></tr>`).join("")}</table>
+      ${(r.coins || []).map(c => `<tr><td>${c.chain ? `<span class="muted">${esc(c.chain)}</span> ` : ""}${esc(c.symbol)}</td><td class="r">${c.n}</td><td class="r">${sign(c.pnlUsd)}</td><td class="r">${c.feesUsd != null ? `<span class="pos">${mU(c.feesUsd)}</span>` : fmtPct(c.avgPct, 2, true)}</td><td class="r">${c.wins}/${c.n - (c.even || 0)}</td></tr>`).join("")}</table>
+    ${ReviewSource.trades(r)}
     <h4>Aturan filter <span class="muted">rata-rata PnL posisi yang kena aturan itu vs sisanya</span></h4>
     ${(r.rules || []).length ? `<table class="rtable"><tr><th>aturan saat entry</th><th class="r">kena</th><th class="r">rata-rata</th><th class="r">sisanya</th><th>tanpa ${esc(r.bestCoin || "koin terbaik")}</th></tr>
       ${r.rules.map(x => `<tr><td>${esc(ruleName(x.rule || x.flag || ""))}</td><td class="r">${x.n != null ? x.n : x.nWith}</td><td class="r">${x.avgPnlUsd != null ? sign(x.avgPnlUsd) : fmtPct(x.avgWith, 2, true)}</td><td class="r">${x.restAvgPnlUsd != null ? sign(x.restAvgPnlUsd) : (x.avgWithout != null ? fmtPct(x.avgWithout, 2, true) : "--")}</td>
         <td>${x.holdsWithoutBest == null ? `<span class="muted">kurang data</span>` : x.holdsWithoutBest ? "tetap sama" : `<span class="warn">kebalik</span>`}</td></tr>`).join("")}</table>`
       : `<div class="muted">Belum ada posisi yang dibuka dari terminal ini dengan entry check tercatat.</div>`}`}
-    <p class="muted">${esc(r.note || "")} Re-entry dan flip dihitung satu rangkaian dengan posisi awalnya. ${r.unknown ? r.unknown + " rangkaian tanpa angka PnL dilewati." : ""}</p>
+    <p class="muted">${esc(r.note || "")} ${r.unknown ? r.unknown + " posisi tanpa angka PnL dilewati." : ""}</p>
     <div class="acts"><span class="spacer"></span><button class="btn" id="rClose">Tutup</button></div>`;
   $("#modal").classList.remove("hidden");
   $("#rClose").onclick = closeModal;
+  ReviewSource.follow(r, days, openReview);
   if ($("#rRiskBtn")) $("#rRiskBtn").onclick = () => openRiskRoadmap();
   $("#modalCard").querySelectorAll("[data-rdays]").forEach(b => b.onclick = () => openReview(+b.dataset.rdays));
 }

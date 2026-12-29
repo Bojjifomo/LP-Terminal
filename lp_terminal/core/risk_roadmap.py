@@ -94,7 +94,7 @@ def size_position_with_stop(
 
 def journal_expectancy(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """Compute LP journal expectancy, payoff ratio, recovery math & Investor-A trap flag."""
-    valid: list[tuple[float | None, float | None]] = []
+    valid: list[tuple[float | None, float | None, bool]] = []
     for r in rows or []:
         if not isinstance(r, dict):
             continue
@@ -102,7 +102,7 @@ def journal_expectancy(rows: list[dict[str, Any]]) -> dict[str, Any]:
         pct = _to_float(r.get("pnlPct") if "pnlPct" in r else r.get("pnl_pct"))
         if usd is None and pct is None:
             continue
-        valid.append((usd, pct))
+        valid.append((usd, pct, bool(r.get("even"))))
 
     n = len(valid)
     if n == 0:
@@ -128,8 +128,8 @@ def journal_expectancy(rows: list[dict[str, Any]]) -> dict[str, Any]:
     wins = 0
     losses = 0
 
-    for usd, pct in valid:
-        metric = usd if usd is not None else (pct or 0.0)
+    for usd, pct, even in valid:
+        metric = 0.0 if even else usd if usd is not None else (pct or 0.0)
         if metric > 0:
             wins += 1
             if usd is not None:
@@ -143,7 +143,7 @@ def journal_expectancy(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
     win_rate = wins / n
     loss_rate = losses / n
-    win_rate_pct = round(win_rate * 100.0, 1)
+    win_rate_pct = round(wins / (wins + losses) * 100.0, 1) if wins + losses else 0.0
     avg_win_usd = round(sum(win_usds) / len(win_usds), 2) if win_usds else 0.0
     avg_loss_usd = round(sum(loss_usds) / len(loss_usds), 2) if loss_usds else 0.0
     payoff_ratio = round(avg_win_usd / avg_loss_usd, 2) if avg_loss_usd > 0 else None
@@ -156,7 +156,7 @@ def journal_expectancy(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
     investor_a_trap = bool(
         (win_rate_pct >= 65.0 and expectancy_usd < 0.0)
-        or (payoff_ratio is not None and payoff_ratio < 0.5 and losses >= 2)
+        or (win_rate_pct >= 50.0 and payoff_ratio is not None and payoff_ratio < 0.5 and losses >= 2)
     )
 
     if investor_a_trap:

@@ -43,7 +43,8 @@ def review(rows: list[dict], days: float | None = None, now: float | None = None
         rows = [r for r in rows if (r.get("ts") or 0) >= cut]
     valid = [r for r in rows if r.get("pnlPct") is not None]
     total_usd = sum(float(r.get("pnlUsd") or 0) for r in valid)
-    wins = [r for r in valid if float(r["pnlPct"]) > 0]
+    even = sum(1 for r in valid if r.get("even"))
+    wins = [r for r in valid if float(r["pnlPct"]) > 0 and not r.get("even")]
     by_coin: dict[str, list[dict]] = defaultdict(list)
     by_chain: dict[str, list[dict]] = defaultdict(list)
     for r in valid:
@@ -55,7 +56,7 @@ def review(rows: list[dict], days: float | None = None, now: float | None = None
         usd = sum(float(x.get("pnlUsd") or 0) for x in lst)
         avg = sum(float(x["pnlPct"]) for x in lst) / len(lst)
         coins.append({"chain": ch, "symbol": sym, "n": len(lst), "pnlUsd": round(usd, 2), "avgPct": round(avg, 2),
-                      "wins": sum(1 for x in lst if float(x["pnlPct"]) > 0)})
+                      "wins": sum(1 for x in lst if float(x["pnlPct"]) > 0 and not x.get("even")), "even": sum(1 for x in lst if x.get("even"))})
     coins.sort(key=lambda x: -x["pnlUsd"])
     chains = {ch: {"n": len(lst), "pnlUsd": round(sum(float(x.get("pnlUsd") or 0) for x in lst), 2),
                    "avgPct": round(sum(float(x["pnlPct"]) for x in lst) / len(lst), 2)}
@@ -82,7 +83,8 @@ def review(rows: list[dict], days: float | None = None, now: float | None = None
     return {
         "n": len(valid), "totalRaw": len(rows), "pnlUsd": round(total_usd, 2),
         "avgPct": round(sum(float(x["pnlPct"]) for x in valid) / len(valid), 2) if valid else None,
-        "winRatePct": round(len(wins) / len(valid) * 100, 1) if valid else None,
+        "wins": len(wins), "even": even, "unknown": len(rows) - len(valid),
+        "winRatePct": round(len(wins) / (len(valid) - even) * 100, 1) if len(valid) > even else None,
         "expectancy": journal_expectancy(valid),
         "coins": coins, "chains": chains, "rules": rules, "recent": list(reversed(rows[-25:])),
     }
