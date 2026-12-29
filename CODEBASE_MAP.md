@@ -302,8 +302,13 @@ Watch-only DLMM Pro section inside Solana. Not a chain: it is not in `chains.ALL
 
 - `lp_terminal/core/preflight.py` and `lp_terminal/executors/preflight.mjs` — live unified open, tight-open, flip, reenter and auto gates. A read-only probe uses the primary trading RPC. `LP_SNAPSHOT_MAX_AGE_SEC` defaults to 30 seconds (positive, up to 300). A degraded RPC probe or observed rate limit trips a process-local 30-second chain cooldown. An invalid pool fails its own request without starting a chain cooldown. The first signature must meet the deadline. Subsequent legs retain their own checks.
 - `lp_terminal/executors/evm/bnb_rpc.mjs` — shared BNB chain, primary RPC and V4 state view constants.
-- `lp_terminal/core/notify.py` — optional Telegram critical alerts with the existing bot and chat configuration. In-memory delivery queue (64), 1.1 seconds between sends and 60-second operation deduplication. Local reconciliation remains authoritative. Offline mode disables delivery.
+- `lp_terminal/core/notify.py` — optional critical alerts to the phone by Telegram and/or ntfy (`NTFY_TOPIC`), and `guard` for a stop loss that cannot watch or close. In-memory delivery queue (64), 1.1 seconds between sends and 60-second operation deduplication. Local reconciliation remains authoritative. Offline mode disables delivery.
 - `lp_terminal/tests/test_ops.py`, `lp_terminal/executors/evm/tests/test_parity.mjs` — offline alert, circuit-breaker, snapshot and cross-executor regression checks.
+
+- `lp_terminal/core/auto.py` exits (TP, SL, trailing, breakeven): two readings before a close, retries that never give up while nothing was sent, and `trouble` on the rule when it cannot watch or close (`worry`, `calm`, `cannot_watch`, `next_wait`).
+- `lp_terminal/core/rpc_switch.py` — another RPC address for one retry of an exit (`choice`, `using`). Same pre-sign checks.
+- `lp_terminal/core/pending_open.py` — before an open: did the previous open of unknown outcome land after all (`refusal`). Read-only, no click, no permanent lock.
+- `lp_terminal/tests/test_stop_loss.py`, `lp_terminal/tests/check_stop_layout.py` — the three above, offline, and the line on the position card.
 
 ### Stage 4 Solana recovery
 

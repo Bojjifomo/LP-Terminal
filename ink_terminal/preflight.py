@@ -20,6 +20,7 @@ PROBE = Path(__file__).resolve().parent / "executor" / "preflight.mjs"
 
 def probe(pool: str) -> dict:
     env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "NODE_PATH", "NODE_EXTRA_CA_CERTS", "INK_RPC_URL", "LP_OFFLINE")}
+    env.update(execution.rpc_env.get() or {})
     proc = subprocess.run(["node", str(PROBE), pool], env=env, capture_output=True, text=True, timeout=10, check=True)
     return json.loads(proc.stdout)
 

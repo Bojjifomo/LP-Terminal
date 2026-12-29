@@ -27,7 +27,7 @@ from pathlib import Path
 from . import __version__, engines
 from dlmm_pro import api as dlmm_pro
 from ink_terminal import alerts as ink_alerts, engine as ink, preflight as ink_preflight
-from .core import execution, cockpit, preflight, problems, solana_recovery
+from .core import execution, cockpit, pending_open, preflight, problems, rpc_switch, solana_recovery
 from .adapters.evm.adapter import EvmAdapter
 from .adapters.solana.adapter import SolanaAdapter
 from .cli import DATA, REPO_ROOT, load_chain_config, load_env, practice_mode
@@ -364,6 +364,7 @@ def get_portfolio(chain_id: str, wallet_override: str = "", force: bool = False)
         "closed": _recent_closes(cid),
         "autoCheckSec": max(30, int(float(cfg["web"].get("autoExitCheckMin", 1)) * 60)),
         "practice": practice_mode(),
+        "phone": notify.channels(),
         "exitsCfg": cfg.get("exits") or {},
         "tpChoices": list(TP_CHOICES),
         "presets": {k: v["label"] for k, v in AUTO_PRESETS.items()},
@@ -801,7 +802,8 @@ def _run_trade_action(chain_id: str, action: str, params: dict, decision) -> dic
                 res["swap"] = sale
         return res
     try:
-        result = execution.guarded(DATA, chain_id, action, params, backlog.watch(execute))
+        waiting = pending_open.refusal(DATA, chain_id, action, params)
+        result = waiting or execution.guarded(DATA, chain_id, action, params, backlog.watch(execute))
     except Exception as exc:
         backlog.exception(exc)
         # An unreadable trace or failed final write cannot prove non-submission.
@@ -1019,24 +1021,39 @@ _NETWORK_REFUSALS = {"rpc_degraded", "rpc_429", "rpc_circuit_open", "rpc_unsynce
                      "stale_snapshot", "expired_before_signature"}
 
 
-def _auto_cycle(chain_id: str, store, pf: dict, snapshot: dict, say=None) -> list[dict]:
+def _auto_cycle(chain_id: str, store, pf: dict, snapshot: dict, say=None, read_again=None) -> list[dict]:
     """One check of every rule. A network refusal keeps the time the price has already been out of
     range: the rule tries again at the next check instead of waiting for the whole hold time again."""
     held: dict[str, dict] = {}
+    second: dict[str, dict] = {}
+
+    def _reread(row):
+        """The position once more, a few seconds later and from the chain."""
+        fresh = read_again()
+        found = next((r for r in fresh.get("rows") or [] if r.get("id") == row["id"]), None)
+        if fresh.get("error") or fresh.get("stale") or fresh.get("degraded"):
+            found = None
+        if found is not None:
+            # Two readings agree by now, so the clock of the pre-sign check starts when the second one was done.
+            second[row["id"]] = {**fresh, "t": time.time()}
+        return found, bool(fresh.get("partial") or fresh.get("error"))
 
     def _exec(action, rule, row, decision):
         act_map = {"exit": "closeswap", "reentry": "reenter", "flip": "flip", "claim": "claim"}
-        res = run_trade_action(chain_id, act_map.get(action, action), {
-            "id": row["id"], "pool": row.get("pool"), "symbol": row.get("symbol"),
-            "ids": [p["tokenId"] for p in row.get("positions") or [] if "tokenId" in p],
-            "to": decision.get("to"), "_auto": True,
-            "_convert": decision.get("swapToken"), "token": row.get("token"),
-        }, decision=snapshot)
+        asof = second.get(row["id"], snapshot) if decision.get("confirmed") else snapshot
+        with rpc_switch.using(chain_id, int(decision.get("attempt") or 0)):
+            res = run_trade_action(chain_id, act_map.get(action, action), {
+                "id": row["id"], "pool": row.get("pool"), "symbol": row.get("symbol"),
+                "ids": [p["tokenId"] for p in row.get("positions") or [] if "tokenId" in p],
+                "to": decision.get("to"), "_auto": True,
+                "_convert": decision.get("swapToken"), "token": row.get("token"),
+            }, decision=asof)
         if res.get("notReady") and not res.get("sent") and res.get("reason") in _NETWORK_REFUSALS and rule.get("outSince"):
             held[row["id"]] = {"outSince": rule["outSince"], "outSide": rule.get("outSide")}
         return res
 
-    done = auto.run_once(store, pf.get("rows") or [], bool(pf.get("partial")), time.time(), _exec, say=say)
+    done = auto.run_once(store, pf.get("rows") or [], bool(pf.get("partial") or pf.get("error")), time.time(), _exec, say=say,
+                         reread=_reread if read_again else None)
     for gid, hold in held.items():
         rule = store.view()["rules"].get(gid) or {}
         if rule.get("status") == "armed" and not rule.get("outSince"):
@@ -1056,24 +1073,33 @@ def _chain_auto_loop(chain_id: str) -> None:
     while True:
         cfg = load_chain_config(chain_id)
         wait_s = max(30, int(float(cfg["web"].get("autoExitCheckMin", 1)) * 60))
-        time.sleep(wait_s)
+        time.sleep(auto.next_wait(store, wait_s))
         try:
             if cockpit.paused(DATA):
                 continue
             ad = ADAPTERS[chain_id]
             w, has_key = _resolve_auto_wallet(chain_id)
             if not w or not has_key:
+                auto.cannot_watch(store, "wallet", time.time())
                 continue
             tkey = f"auto:{chain_id}"
             feed.task_start(tkey, chain_id, "auto", f"[{ad.meta['short']}] Cek auto rules", detail="Evaluasi TP/SL/Trail/Claim…")
             try:
                 read_started = time.time()
-                pf = get_portfolio(chain_id, w, force=True)
+                try:
+                    pf = get_portfolio(chain_id, w, force=True)
+                except Exception:
+                    auto.cannot_watch(store, "portfolio", time.time())
+                    raise
                 stamp = pf.get("t")
                 decision_snapshot = {**pf, "t": min(read_started, stamp)
                                      if type(stamp) in (float, int) and 0 < stamp <= time.time() else 0}
 
-                _auto_cycle(chain_id, store, pf, decision_snapshot,
+                def read_again():
+                    time.sleep(3)
+                    return get_portfolio(chain_id, w, force=True)
+
+                _auto_cycle(chain_id, store, pf, decision_snapshot, read_again=read_again,
                             say=lambda txt: notify.send(f"[{ad.meta['short']}] {txt}"))
             finally:
                 feed.task_end(tkey)
@@ -1498,6 +1524,9 @@ class Handler(BaseHTTPRequestHandler):
                 with _CACHE_LOCK:
                     _POOL_CACHE.pop(ch, None)
                 return self._json({"ok": True, "cfg": load_chain_config(ch, True)})
+            if u.path == "/api/auto/notify-test":
+                return self._json({"ok": notify.send("🚨 Tes dari LP Terminal. Kalau ini nyampe, notif darurat stop loss juga nyampe."),
+                                   "phone": notify.channels()})
             if u.path == "/api/auto/global":
                 g = STORES[ch].set_global(body)
                 return self._json({"ok": True, "auto": {**STORES[ch].view(), "global": g}})

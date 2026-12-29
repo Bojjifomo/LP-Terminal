@@ -21,6 +21,9 @@ jobs:
           node-version: "22"
       - name: Run Python unit tests
         run: python -m unittest discover -s lp_terminal/tests -v
+      - name: Run the tests of the chain engines
+        run: |
+          for d in dlmm_terminal elysium_terminal rh_terminal; do python -m unittest discover -s "$d/tests" -t .; done
       - name: Check JavaScript syntax
         run: |
           for f in app multichain backlog paper_arena payoff_sim range_bench edge_lab dlmm_pro dlmm_pro_wallets; do node --check "lp_terminal/web/$f.js"; done
@@ -56,3 +59,4 @@ jobs:
           python lp_terminal/tests/check_range_layout.py
           python lp_terminal/tests/check_swap_layout.py
           python lp_terminal/tests/check_open_layout.py
+          python lp_terminal/tests/check_stop_layout.py

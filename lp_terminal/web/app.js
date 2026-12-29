@@ -898,6 +898,28 @@ const ACT_WORD = { hold: "diam", reentry: "re-entry", rebalance: "re-entry", clo
 // A trailing stop that starts below the TP can close first. Said where the TP is set and shown.
 const trailFirst = (a, tp) => tp && a.trailDrop && (a.trailStart || 0) < tp ? `trailing +${a.trailStart || 0}% / −${a.trailDrop}% bisa nutup duluan, dari sekitar ${pctSigned((a.trailStart || 0) - a.trailDrop)}` : "";
 const pctSigned = v => `${v < 0 ? "−" : "+"}${Math.abs(+v.toFixed(2))}%`;
+// What a stop loss is doing right now, in one line: on guard, or not and why. It never says "nyala" when it cannot close.
+const TROUBLE = {
+  price: "PnL posisi nggak kebaca", position: "data posisi nggak lengkap", portfolio: "portfolio nggak bisa dibaca",
+  unconfirmed: "nunggu bacaan kedua", refused: "pengecekan sebelum kirim nolak", busy: "wallet lagi dipakai transaksi lain",
+  failed: "percobaan nutup gagal, belum ada yang kekirim", reverted: "transaksi revert di chain", wallet: "wallet atau key belum kebaca",
+};
+const narrow = () => matchMedia("(max-width: 760px)").matches;
+const ago = s => s < 90 ? `${Math.max(0, Math.round(s))} detik` : s < 5400 ? `${Math.round(s / 60)} menit` : `${Math.round(s / 3600)} jam`;
+function stopWatch(p, a, g) {
+  const parts = [a.sl && `stop loss ${a.sl}%`, a.trailDrop && `trailing ${a.trailDrop}%`, a.beAt && "breakeven", a.tp && `TP +${a.tp}%`].filter(Boolean);
+  if (!parts.length || !["armed", "failed", "attention", "running"].includes(a.status)) return "";
+  const now = Date.now() / 1000, t = a.trouble, every = (state.pf && state.pf.autoCheckSec) || 60, what = parts.join(" · ");
+  const line = (cls, text) => `<div class="stopline ${cls}" role="status">${text}</div>`;
+  if (g.paused || desk.paused) return line("off", `<b>Nggak jaga.</b> Semua auto lagi lo jeda.`);
+  if (a.status === "running") return line("ok", `<b>Lagi nutup posisi.</b>`);
+  if (a.status !== "armed") return line("bad", `<b>Nggak jaga lagi.</b> Auto berhenti, tutup manual atau nyalain lagi.`);
+  if (t) return line("bad", `<b>${t.hit ? "Udah kena, belum nutup." : "Lagi nggak jaga."}</b> ${esc(TROUBLE[t.code] || "belum jelas")}, sudah ${ago(now - t.since)}.${t.tries ? ` ${t.tries}× nyoba, dicoba terus.` : " Dicoba terus."}`);
+  const old = a.checkedAt ? now - a.checkedAt : null;
+  if (old === null) return line("ok", `<b>Jaga:</b> ${esc(what)}. Cek pertama sebentar lagi.`);
+  if (old > every * 4 + 120) return line("bad", `<b>Belum dicek ${ago(old)}.</b> LP Terminal di Mac mungkin mati atau macet.`);
+  return line("ok", `<b>Jaga:</b> ${esc(what)}. Dicek ${ago(old)} lalu.`);
+}
 function autoCell(p) {
   const a = autoOf(p.id) || {}, g = autoGlobal(), live = a.status && a.status !== "done";
   const ask = p.kind === "ask";
@@ -917,10 +939,11 @@ function autoCell(p) {
     .map(([v, t]) => `<option value="${v}" ${v === flip ? "selected" : ""}>${t}</option>`).join("");
   const dis = p.hooked || p.dynamicFee ? "disabled" : "";
   let st = "";
+  const watch = narrow() ? "" : stopWatch(p, a, g);          // on a phone it stands on the card, outside the fold
   if (a.status) {
     const m = esc(a.msg || "");
     const tinfo = a.trailDrop && a.peakPnlPct != null ? (a.trailStopPct != null ? ` · peak ${a.peakPnlPct >= 0 ? "+" : ""}${a.peakPnlPct}% / stop ${a.trailStopPct >= 0 ? "+" : ""}${a.trailStopPct}%` : ` · peak ${a.peakPnlPct >= 0 ? "+" : ""}${a.peakPnlPct}% (aktif +${a.trailStart || 0}%)`) : "";
-    if (a.status === "armed") st = g.paused ? `<span class="tp warn">⏸ auto dijeda (semua)</span>` : `<span class="tp on">🎯 nyala${a.tp && p.pnlPct != null ? ` · TP kurang ${(a.tp - p.pnlPct).toFixed(2)}%` : ""}${tinfo}${trailFirst(a, a.tp) ? ` · ⚠ ${trailFirst(a, a.tp)}` : ""}${m ? " · " + m : ""}</span>`;
+    if (a.status === "armed") st = g.paused ? `<span class="tp warn">⏸ auto dijeda (semua)</span>` : `<span class="tp ${a.trouble ? "warn" : "on"}">${a.trouble ? "⏳ nyala tapi belum jalan" : "🎯 nyala"}${a.tp && p.pnlPct != null ? ` · TP kurang ${(a.tp - p.pnlPct).toFixed(2)}%` : ""}${tinfo}${trailFirst(a, a.tp) ? ` · ⚠ ${trailFirst(a, a.tp)}` : ""}${m ? " · " + m : ""}</span>`;
     else if (a.status === "running") st = `<span class="tp warn">⏳ lagi jalan: ${m}</span>`;
     else if (a.status === "done") st = `<span class="tp pos">✓ ${m}</span>`;
     else if (a.status === "failed") st = `<span class="tp neg">✗ ${m}</span> <button class="btn mini" data-act="resume" data-id="${p.id}">coba lagi</button>`;
@@ -942,7 +965,7 @@ function autoCell(p) {
   }
   const claimOpts = claimPresets.map(([v, t]) => `<option value="${v}" ${v === curClaim ? "selected" : ""}>${t}</option>`).join("");
   const presetOpts = `<option value="">⚡ preset…</option><option value="safe">🛡 Safe (TP+10 · Trail 5/−2 · BE+4 · Re · Claim $12)</option><option value="runner">📈 Runner (Trail 8/−3 · BE+5 · Re · Claim $12)</option><option value="flip_pro">🔁 Flip Pro (Flip Auto · Trail 10/−3 · Claim $15)</option><option value="scalp">⚡ Scalp (TP+5 · Trail 3/−1.5 · SL−10 · Claim $10)</option><option value="clear">✕ Matikan semua</option>`;
-  return `<div class="tpbox autosels">
+  return `${watch}<div class="tpbox autosels">
       <select class="tpsel" data-autopreset="${p.id}" title="1-klik pasang paket rule auto (TP + Trailing + Breakeven + Re-entry / Flip + Auto Claim)">${presetOpts}</select>
       <select class="tpsel" data-autosel="tp" data-id="${p.id}" title="Auto TP: close semua NFT posisi ini + jual token ke ${esc(swapTo(p))} saat PnL ≥ target. Dicek server tiap ${state.pf.autoCheckSec || 60} detik selama LP Terminal jalan.">${tpOpts}</select>
       <select class="tpsel" data-autosel="trail" data-id="${p.id}" title="Trailing stop: begitu PnL nyentuh target aktif, server lacak puncak PnL dan auto close+swap ke ${esc(swapTo(p))} kalau turun sekian % dari puncak.">${trailOpts}</select>
@@ -1054,10 +1077,16 @@ async function openAutoSettings() {
     </div>
     <div class="acts"><button class="btn go" id="gSave">Simpan batas</button><button class="btn ${g.paused ? "" : "kill"}" id="gPause">${g.paused ? "▶ Lanjutkan semua auto" : "⏸ Jeda semua auto"}</button>
       <span class="spacer"></span><button class="btn" id="gClose">Tutup</button></div>
+    <p class="${(state.pf.phone || []).length ? "muted" : "warn"}">${(state.pf.phone || []).length ? `Notif darurat ke HP lewat ${esc(state.pf.phone.join(" + "))}.` : "Notif HP belum diisi, jadi stop loss yang macet cuma kelihatan di layar ini. Isi NTFY_TOPIC atau Telegram di .env."}
+      <button class="btn mini" id="gNotify">Tes notif</button> <span id="gNotifyMsg" role="status"></span></p>
     <h4>Rule yang terpasang</h4>${list}
     <h4>Log</h4><div class="alog">${log}</div>`;
   $("#modal").classList.remove("hidden");
   $("#gClose").onclick = closeModal;
+  $("#gNotify").onclick = async () => {
+    try { const r = await trade.call("/api/auto/notify-test", {}); $("#gNotifyMsg").textContent = r.ok ? "Terkirim, cek HP." : "Nggak terkirim. Cek isian .env."; }
+    catch (e) { $("#gNotifyMsg").textContent = e.message; }
+  };
   $("#gSave").onclick = () => setAutoGlobal({
     reentryAbovePct: $("#gRe").value, respectEntryCheck: $("#gEntry").checked, holdSec: $("#gHold").value,
     cooldownSec: $("#gCool").value, maxPerDay: $("#gMax").value, maxNotionalUsd: $("#gNot").value, staleAskHours: $("#gStale").value,
@@ -1740,7 +1769,7 @@ function renderPortfolio() {
     cards.push(`<div class="lcard"><div class="lc1"><div><b class="psym">${head}</b><div class="sub">${sub}</div>${apyLine}${realLine}</div>
       <div class="r"><div class="pnlbig ${cls(p.pnlUsd)}">${p.pnlUsd > 0 ? "+" : ""}${mU(p.pnlUsd)}</div><div class="sub"><span class="${cls(p.pnlPct)}">${fmtPct(p.pnlPct, 2, true)}</span></div></div></div>
       <div class="lc2"><span><small>nilai</small>${mU(p.valueUsd)}</span><span><small>fee</small>${mU(p.feesUsd)}</span><span><small>deposit</small>${dep}</span><span><small>mcap</small>${mcapFmt(p.mcapUsd)}</span></div>
-      ${rangeStrip(p)}${breakdown(p)}${depthBox(p)}<div class="lc3">${status}</div><div class="lbtns">${btns}</div>${res}<details class="mob-auto"><summary>${mobAutoLbl}</summary>${autoCell(p)}</details></div>`);
+      ${rangeStrip(p)}${breakdown(p)}${depthBox(p)}<div class="lc3">${status}</div>${stopWatch(p, rRule || {}, g)}<div class="lbtns">${btns}</div>${res}<details class="mob-auto"><summary>${mobAutoLbl}</summary>${autoCell(p)}</details></div>`);
     return `<tr class="${busy ? "busy" : ""}"><td><span class="sym">${head}</span><span class="sub">${sub}</span>${apyLine}</td><td class="r">${pnl}${breakdown(p)}</td><td>${rangeStrip(p)}</td><td>${status}</td>
       <td>${btns}${res}${autoCell(p)}<a href="https://dexscreener.com/${({elysium:'elysium',rh:'robinhood',solana:'solana',bnb:'bsc',ink:'ink'}[window.__lpChain]||'elysium')}/${p.pool}" target="_blank" rel="noopener">dex ↗</a></td></tr>
       ${state.depthOpen[p.id] ? `<tr class="depthrow"><td colspan="5">${depthBox(p)}</td></tr>` : ""}`;

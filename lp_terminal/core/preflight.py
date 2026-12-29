@@ -60,6 +60,7 @@ def probe(chain, pool):
     env = {k: v for k, v in os.environ.items() if k in (
         "PATH", "HOME", "NODE_PATH", "NODE_EXTRA_CA_CERTS", "ALCHEMY_API_KEY",
         "SOLANA_RPC_URL", "RH_RPC_URL", "ELYSIUM_RPC_URL", "BNB_RPC_URL")}
+    env.update(execution.rpc_env.get() or {})
     proc = subprocess.run(["node", str(PROBE), chain, pool], env=env, capture_output=True,
                           text=True, timeout=10, check=True)
     return json.loads(proc.stdout)
