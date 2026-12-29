@@ -8,9 +8,9 @@ where py >nul 2>nul && set PY=py -3
 if "%PY%"=="" (where python >nul 2>nul && set PY=python)
 if "%PY%"=="" (echo Python 3.9+ belum ada. Install dari https://www.python.org/downloads/ ^(centang "Add to PATH"^) & start https://www.python.org/downloads/ & pause & exit /b 1)
 where node >nul 2>nul || (echo Node.js belum ada. Install versi LTS dari https://nodejs.org/ & start https://nodejs.org/ & pause & exit /b 1)
-if not exist "dlmm_terminal\executor\node_modules\@meteora-ag\dlmm" (
+if not exist "lp_terminal\executors\solana\node_modules\@meteora-ag\dlmm" (
   echo Install Meteora SDK ^(sekali aja^)...
-  pushd dlmm_terminal\executor & call npm install --no-audit --no-fund & popd
+  pushd lp_terminal\executors\solana & call npm install --no-audit --no-fund & popd
 )
 if not exist "dlmm_terminal\.env" (
   copy "dlmm_terminal\.env.example" "dlmm_terminal\.env" >nul

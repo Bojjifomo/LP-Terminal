@@ -6,7 +6,7 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {evmSnapshot,retryOnce,solanaSnapshot} from "../../preflight.mjs";
 import {broadcast, limit, minimum} from "../safety.mjs";
-import {sendOnce} from "../../../../dlmm_terminal/executor/safety.mjs";
+import {sendOnce} from "../../solana/safety.mjs";
 
 const root=new URL("../../../../",import.meta.url);
 const shared=new URL("../safety.mjs",import.meta.url);

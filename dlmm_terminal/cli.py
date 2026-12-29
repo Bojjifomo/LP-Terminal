@@ -24,10 +24,12 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import activity, api, benchmark, blast, exits, filters
+from lp_terminal.adapters.solana import DATA, api, exits, filters
+from lp_terminal.adapters.solana.engine import append, ticks_for_wallet
+
+from . import activity, benchmark, blast
 
 HERE = Path(__file__).resolve().parent
-DATA = HERE / "data"
 
 
 # ---------- plumbing ----------
@@ -118,7 +120,7 @@ def env_report() -> list[str]:
 
 def load_config(path: str | None, overlay: bool = True) -> dict:
     """config.json, then sizing from .env, then what you set in the web (⚙, data/settings.json)."""
-    from . import settings
+    from lp_terminal.adapters.solana import settings
     cfg = json.loads(Path(path or HERE / "config.json").read_text())
     # Per-person sizing from .env, so nobody has to edit config.json.
     for env, key in (("DLMM_BANKROLL_SOL", "bankrollSol"), ("DLMM_SIZE_SOL", "defaultSizeSol"), ("DLMM_LOSS_BUDGET_PCT", "lossBudgetPct")):
@@ -129,12 +131,6 @@ def load_config(path: str | None, overlay: bool = True) -> dict:
             except ValueError:
                 print(f"{env}={v!r} bukan angka; pakai config.json", file=sys.stderr)
     return settings.apply(cfg, None if overlay else {})
-
-
-def append(name: str, row: dict) -> None:
-    DATA.mkdir(exist_ok=True)
-    with open(DATA / name, "a") as f:
-        f.write(json.dumps(row, default=str) + "\n")
 
 
 def read_rows(name: str) -> list[dict]:
@@ -235,7 +231,7 @@ def cmd_screen(a, cfg):
 
 def cmd_open(a, cfg):
     """Gates first, then the ladder plan, then you type y. Sends with DLMM_KEYPAIR."""
-    from . import node
+    from lp_terminal.adapters.solana import node
     pos = cfg["position"]
     sol = filters.planned_size_sol(cfg, a.sol)
     if a.sol and a.sol > sol + 1e-9:
@@ -282,7 +278,7 @@ def cmd_open(a, cfg):
 
 def cmd_reenter(a, cfg):
     """Close ladder positions of a pool, sell the token to SOL (Jupiter), optionally open the ladder again."""
-    from . import node
+    from lp_terminal.adapters.solana import node
     pos = cfg["position"]
     positions = [x for x in a.positions.split(",") if x]
     args = ["--pool", a.pool, "--positions", ",".join(positions), "--maxloss", str(a.maxloss if a.maxloss is not None else cfg["trade"]["maxLossPct"])]
@@ -310,7 +306,7 @@ def cmd_reenter(a, cfg):
 
 def cmd_doctor(a, cfg):
     """Check the setup without showing secrets: .env files, the key line, the wallet it gives, RPC, port, Node."""
-    from . import node
+    from lp_terminal.adapters.solana import node
     print("== .env ==")
     for line in env_report():
         print(" ", line)
@@ -335,33 +331,13 @@ def cmd_decide(a, cfg):
 
 # ---------- monitor (auto TP / exits) ----------
 
-def ticks_for_wallet(wallet: str, now: float, pools: list[dict] | None = None):
-    """`pools`: an open_portfolio answer the caller already has, so it is not asked for twice."""
-    for p in api.open_portfolio(wallet) if pools is None else pools:
-        side = "y" if p.get("tokenYMint") == api.SOL_MINT else "x" if p.get("tokenXMint") == api.SOL_MINT else None
-        if side is None:
-            continue
-        symbol = p["tokenX"] if side == "y" else p["tokenY"]
-        for pos in api.position_pnl(p["poolAddress"], wallet, "open"):
-            lo, hi = float(pos["minPrice"]), float(pos["maxPrice"])
-            lo, hi = (lo, hi) if side == "y" else (1 / hi, 1 / lo)
-            price = filters.to_token_in_sol(float(pos.get("poolActivePrice") or p.get("poolPrice") or 0), side)
-            pnl = pos.get("pnlSolPctChange") or pos.get("pnlPctChange") or 0
-            dep_tok = (pos.get("allTimeDeposits") or {}).get("tokenX" if side == "y" else "tokenY") or {}
-            yield exits.Tick(position=pos["positionAddress"], pool=p["poolAddress"], symbol=symbol, now=now,
-                             created_at=pos.get("createdAt"), pnl_pct=float(pnl),
-                             pnl_sol=float(pos["pnlSol"]) if pos.get("pnlSol") else None,
-                             price=price, range_min=lo, range_max=hi,
-                             sol_only=float(dep_tok.get("amount") or 0) == 0)
-
-
 def execute_close(t: exits.Tick, wallet: str, dry_run: bool) -> bool:
-    cmd = ["node", str(HERE / "executor" / "close_position.mjs"), "--pool", t.pool, "--position", t.position]
+    from lp_terminal.adapters.solana import node
+    cmd = ["node", str(node.EXECUTOR / "close_position.mjs"), "--pool", t.pool, "--position", t.position]
     if dry_run:
         cmd += ["--dry-run", "--owner", wallet]
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=180, env=node.environment())
     print(r.stdout.strip() or r.stderr.strip())
-    from . import node
     node.log_rpc("close_position.mjs", cmd, node.last_json(r.stdout) or {})
     return r.returncode == 0
 
@@ -455,7 +431,7 @@ def cmd_followup(a, cfg):
 def cmd_rpc(a, cfg):
     """What the keyed RPC (Helius) was spent on. Only the executor (open / close / plan) uses RPC;
     screen, signal, benchmark, monitor (alert) and the web lists use the Meteora + DexScreener APIs."""
-    from . import node
+    from lp_terminal.adapters.solana import node
     rows = [json.loads(l) for l in node.USAGE_LOG.read_text().splitlines() if l.strip()] if node.USAGE_LOG.exists() else []
     since = datetime.now(timezone.utc).timestamp() - a.days * 86400
     rows = [r for r in rows if datetime.fromisoformat(r["ts"]).timestamp() >= since]

@@ -142,8 +142,10 @@ class Secrets(Base):
             backlog.client("rh", {"message": leak, "detail": leak, "crumbs": [leak]})
             backlog.note("rh", leak)
             stored = self.file().read_text() + backlog.report() + json.dumps(backlog.view())
-        for secret in ("5e5e5e", "Rt7W", "4821", "Zx81", "11112222", "OtherKey999", "pw77", "Path55", "17,17", "eyJ", "qwerty"):
+        for secret in ("5e5e5e", "Rt7W", "Zx81", "11112222", "OtherKey999", "pw77", "Path55", "17,17", "eyJ", "qwerty"):
             self.assertNotIn(secret, stored)
+        # On its own: a clock or an id may hold the same four digits (…176.364821).
+        self.assertNotRegex(stored, r"(?<![\w.])4821(?!\w)")
         self.assertIn("mainnet.helius-rpc.com", stored)
         self.assertEqual(self.file().stat().st_mode & 0o777, 0o600)
 

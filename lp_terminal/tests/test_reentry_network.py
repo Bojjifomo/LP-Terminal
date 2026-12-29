@@ -7,8 +7,8 @@ import urllib.error
 from pathlib import Path
 from unittest.mock import patch
 
-import dlmm_terminal.node as node
-from dlmm_terminal import api, cli
+from dlmm_terminal import cli
+from lp_terminal.adapters.solana import api, node
 from lp_terminal import engines, web
 from lp_terminal.cli import load_chain_config
 from lp_terminal.core import auto, execution

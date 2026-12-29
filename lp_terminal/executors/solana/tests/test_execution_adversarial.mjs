@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {submit,sendOnce,chunks,checkPrice,checkQuote,childResult,proceeds} from "./safety.mjs";
+import {submit,sendOnce,chunks,checkPrice,checkQuote,childResult,proceeds} from "../safety.mjs";
 function mock(err,seen) {
   const tx={serialize:()=>new Uint8Array([1]),signature:new Uint8Array(64).fill(1),sign(){this.count++},count:0};
   const rpc={getLatestBlockhash:async()=>({blockhash:"fake",lastValidBlockHeight:10}),
@@ -57,7 +57,7 @@ test("confirmed raw delta excludes previous wallet balance",async()=>{
   assert.equal((await proceeds(rpc,"fake","A")).tokens.T,7n);
 });
 test("HTTP 429 retry is bounded and preserves payload", async()=>{
-  const {resilientFetch}=await import("./rpc.mjs");
+  const {resilientFetch}=await import("../rpc.mjs");
   let calls=0;
   const r=await resilientFetch("mock",{body:"identical bytes"},{maxTries:3,sleepFn:async()=>{},
     fetchImpl:async(_,init)=>{calls++;assert.equal(init.body,"identical bytes");return {status:429}}});
@@ -66,7 +66,7 @@ test("HTTP 429 retry is bounded and preserves payload", async()=>{
 });
 
 test("3% pool cost leaves a smaller slippage budget, never a lower floor",async()=>{
-  const {quoteFloor,remainingBps}=await import("./safety.mjs");
+  const {quoteFloor,remainingBps}=await import("../safety.mjs");
   const floor=quoteFloor(10000,5);
   assert.equal(floor,9500n);
   const bps=remainingBps(9700n,floor);
@@ -76,7 +76,7 @@ test("3% pool cost leaves a smaller slippage budget, never a lower floor",async(
   assert.throws(()=>remainingBps(9499n,floor));
 });
 test("matched RPC simulation rejection is different from a refusal after GOAWAY",async()=>{
-  const {countingFetch,trackedSend}=await import("./rpc.mjs");
+  const {countingFetch,trackedSend}=await import("../rpc.mjs");
   for(const scenario of ["first","retry","wrong-id","malformed","duplicate"]) {
     let tries=0;
     const request=countingFetch("mock",async()=>{
@@ -228,7 +228,7 @@ for(const stage of ["close_position","claim_fee","flip"]) test(stage+" retains R
 });
 
 test("a close receipt cannot credit another transaction from the same signer",async()=>{
-  const {readReceipt}=await import("./recovery.mjs");
+  const {readReceipt}=await import("../recovery.mjs");
   const wrong={transaction:{signatures:["different"]},meta:{err:null}};
   await assert.rejects(readReceipt({getTransaction:async()=>wrong},"expected",async()=>{}),{sent:true});
 });
@@ -244,7 +244,7 @@ test("parsed receipt fallback verifies owner, closed accounts and excludes exist
 });
 
 test("unsupported groups and oversized transactions are never truncated",async()=>{
-  const {packCloses}=await import("./recovery.mjs");
+  const {packCloses}=await import("../recovery.mjs");
   const id=s=>({equals:x=>x===s,toString:()=>s});
   const key={pubkey:id("owner")};
   const list=[{programId:id("compute"),data:[2,0,0,4,0]},

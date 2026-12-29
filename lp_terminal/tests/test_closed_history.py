@@ -205,7 +205,7 @@ class Sources(unittest.TestCase):
         pools = [{"poolAddress": "P1", "tokenX": "AAA", "tokenY": "SOL", "lastClosedAt": 9000}, {"poolAddress": "P2", "tokenX": "B", "tokenY": "SOL", "lastClosedAt": 0}]
         asked = []
         closed = lambda *a: asked.append(a) or [pos(5000, 100, 5), pos(5030, 100, -1), pos(9000, 200, -20), pos(9001, 0, 0)]
-        with mock.patch("dlmm_terminal.api.portfolio", lambda *_: pools), mock.patch("dlmm_terminal.api.position_pnl", closed):
+        with mock.patch("lp_terminal.adapters.solana.api.portfolio", lambda *_: pools), mock.patch("lp_terminal.adapters.solana.api.position_pnl", closed):
             for _ in range(2):
                 ch._state.clear()
                 ch.refresh(self.dir, "solana", "SoLWallet", wait=True)

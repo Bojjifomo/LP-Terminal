@@ -5,7 +5,7 @@ import {mkdtempSync, mkdirSync, copyFileSync, writeFileSync, readFileSync, rmSyn
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {spawnSync} from "node:child_process";
-import {readReceipt, rentFor, reopenBudget, simulateSigned, unsent, rawFloor, fundedPosition} from "./recovery.mjs";
+import {readReceipt, rentFor, reopenBudget, simulateSigned, unsent, rawFloor, fundedPosition} from "../recovery.mjs";
 
 test("lagging receipts retry reads only",async()=>{
   let calls=0;
@@ -33,7 +33,7 @@ test("simulation validates the actual signed message",async()=>{
 
 function run(scenario,script="open_ladder",slices=1){
   const root=mkdtempSync(join(tmpdir(),"lp-dlmm-"));
-  const dir=join(root,"dlmm_terminal","executor");
+  const dir=join(root,"lp_terminal","executors","solana");
   const trace=join(root,"events");
   function stub(name,body){
     const path=join(dir,"node_modules",name);
@@ -42,9 +42,8 @@ function run(scenario,script="open_ladder",slices=1){
   }
   try {
     mkdirSync(dir,{recursive:true});
-    mkdirSync(join(root,"lp_terminal","executors"),{recursive:true});
-    for(const name of ["open_ladder","safety","ladder","close_position","claim_fee","flip_bidask","reenter","recovery","../../lp_terminal/executors/trace"])
-      copyFileSync(new URL(name+".mjs",import.meta.url),join(dir,name+".mjs"));
+    for(const name of ["open_ladder","safety","ladder","close_position","claim_fee","flip_bidask","reenter","recovery","../trace"])
+      copyFileSync(new URL("../"+name+".mjs",import.meta.url),join(dir,name+".mjs"));
     writeFileSync(join(dir,"keys.mjs"),'export const loadSigner=()=>({publicKey:"owner"});');
     writeFileSync(join(dir,"swap.mjs"),`
       export async function sellToSol(mint,amount,opts) {

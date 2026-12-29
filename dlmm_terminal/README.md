@@ -24,7 +24,7 @@ python3 -m unittest dlmm_terminal.tests.test_dlmm_terminal
 Mode auto beneran (kirim tx):
 
 ```bash
-cd dlmm_terminal/executor && npm install
+cd lp_terminal/executors/solana && npm install
 ```
 
 `.env` (di `dlmm_terminal/` atau root repo):
@@ -202,9 +202,9 @@ python3 -m dlmm_terminal web --host 0.0.0.0       # buka dari HP lewat Tailscale
 
 ## Buka & tutup posisi (ladder RH, Spot, SOL-only)
 
-Bentuk ladder sama persis dengan MET Pool di HP (`executor/ladder.mjs` = `MET.planLadder`): **5 slice** lebar bin-nya sama, dari harga sekarang sampai **−70%**, isi SOL **1:2:3:4:5** (slice paling dalam paling gede), Spot di tiap slice. Contoh 8 SOL di bin step 80: 0.53 / 1.07 / 1.6 / 2.13 / 2.67 SOL.
+Bentuk ladder sama persis dengan MET Pool di HP (`lp_terminal/executors/solana/ladder.mjs` = `MET.planLadder`): **5 slice** lebar bin-nya sama, dari harga sekarang sampai **−70%**, isi SOL **1:2:3:4:5** (slice paling dalam paling gede), Spot di tiap slice. Contoh 8 SOL di bin step 80: 0.53 / 1.07 / 1.6 / 2.13 / 2.67 SOL.
 
-Sekali aja di Mac: `cd dlmm_terminal/executor && npm install` (butuh Node: `brew install node`).
+Sekali aja di Mac: `cd lp_terminal/executors/solana && npm install` (butuh Node: `brew install node`).
 
 **Key (sekali, kayak LP WEB):** bikin `dlmm_terminal/.env` dari template dan buka di TextEdit (atau double-click `Buka DLMM Web.command`, yang bikinin otomatis kalau belum ada):
 
@@ -267,7 +267,7 @@ Panduan lengkap: **[PANDUAN_MAC_HP.md](PANDUAN_MAC_HP.md)** (juga `Panduan Mac +
 
 ### Jual token: Jupiter, kalau gagal langsung ke pool Meteora
 
-`executor/swap.mjs` dipakai Close+swap, Re-entry, auto exit, dan Cleanup. Urutannya: Jupiter (retry kalau 429 / server error, pakai `JUPITER_API_KEY` di `.env` kalau ada) → kalau Jupiter nolak/rate limit/nggak ada rute, jual langsung di pool Meteora DLMM token itu (pool posisi yang ditutup, atau pool TOKEN/SOL dengan TVL terbesar). Dua-duanya batal kalau harganya lebih dari max loss (⚙ Risk, default 5%) di bawah harga pool. Alasan gagal sekarang ditulis apa adanya (misal `HTTP 429: Rate limit exceeded`), bukan cuma "no route".
+`lp_terminal/executors/solana/swap.mjs` dipakai Close+swap, Re-entry, auto exit, dan Cleanup. Urutannya: Jupiter (retry kalau 429 / server error, pakai `JUPITER_API_KEY` di `.env` kalau ada) → kalau Jupiter nolak/rate limit/nggak ada rute, jual langsung di pool Meteora DLMM token itu (pool posisi yang ditutup, atau pool TOKEN/SOL dengan TVL terbesar). Dua-duanya batal kalau harganya lebih dari max loss (⚙ Risk, default 5%) di bawah harga pool. Alasan gagal sekarang ditulis apa adanya (misal `HTTP 429: Rate limit exceeded`), bukan cuma "no route".
 
 ### Web v6: PnL dalam ◎/$, refresh 15 menit, 🎯 auto exit per ladder
 
@@ -295,7 +295,7 @@ Panduan lengkap: **[PANDUAN_MAC_HP.md](PANDUAN_MAC_HP.md)** (juga `Panduan Mac +
 
 ### Portfolio web: satu baris per ladder
 
-Ladder 3 slice tampil **satu baris** (PnL gabungan dalam % / SOL / $, range gabungan). Tombol: **Close** (semua slice, satu-satu), **Close+swap**, **Re-entry**, dan **Cleanup** di header kolom aksi (jual sisa token ≥ 0.005 SOL dengan price impact ≤ 5% + tutup token account kosong; `executor/cleanup.mjs`, `--dry-run --owner <WALLET>` buat lihat dulu). Cleanup menjual token apa pun di wallet, termasuk yang dibeli di luar terminal ini (kecuali SOL/USDC/USDT).
+Ladder 3 slice tampil **satu baris** (PnL gabungan dalam % / SOL / $, range gabungan). Tombol: **Close** (semua slice, satu-satu), **Close+swap**, **Re-entry**, dan **Cleanup** di header kolom aksi (jual sisa token ≥ 0.005 SOL dengan price impact ≤ 5% + tutup token account kosong; `lp_terminal/executors/solana/cleanup.mjs`, `--dry-run --owner <WALLET>` buat lihat dulu). Cleanup menjual token apa pun di wallet, termasuk yang dibeli di luar terminal ini (kecuali SOL/USDC/USDT).
 
 ### Close + swap dan Re-entry (juga saat masih in range)
 

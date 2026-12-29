@@ -83,6 +83,9 @@ fi
 mkdir -p "$APP" "$HOME/Library/LaunchAgents"
 if [ "$SRC" != "$APP" ]; then
   (cd "$SRC" && tar -cf - --exclude .env --exclude data --exclude node_modules --exclude __pycache__ .) | (cd "$APP" && tar -xf -)
+  # The Solana engine it runs on.
+  (cd "$SRC/.." && tar -cf - --exclude node_modules --exclude __pycache__ lp_terminal/__init__.py lp_terminal/adapters/__init__.py \
+    lp_terminal/adapters/solana lp_terminal/core) | (cd "$HOME_DIR" && tar -xf -)
 fi
 umask 077
 printf 'DLMM_TG_BOT_TOKEN=%s\nDLMM_TG_CHAT_ID=%s\n' "$TOKEN" "$CHAT" > "$APP/.env"

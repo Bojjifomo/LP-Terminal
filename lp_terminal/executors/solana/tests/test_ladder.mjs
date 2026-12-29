@@ -1,6 +1,6 @@
-// node dlmm_terminal/executor/test_ladder.mjs — the RH ladder plan (no RPC).
+// node lp_terminal/executors/solana/tests/test_ladder.mjs — the RH ladder plan (no RPC).
 import assert from "node:assert/strict";
-import { planLadder } from "./ladder.mjs";
+import { planLadder } from "../ladder.mjs";
 
 const p = planLadder({ activeId: -466, binStep: 80, solIsX: false, lamports: 8_000_000_000n, slices: 5, top: 0, range: 70 });
 assert.equal(p.slices.length, 5);

@@ -1,4 +1,4 @@
-"""The one Node runner, and the Robinhood and Elysium engines in their new place. No network, no wallet."""
+"""The one Node runner, and the Robinhood, Elysium and Solana engines in their new place. No network, no wallet."""
 import json
 import os
 import re
@@ -9,10 +9,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from lp_terminal.adapters import elysium, rh
+from lp_terminal import engines
+from lp_terminal.adapters import elysium, rh, solana
 from lp_terminal.adapters.elysium import node as ely_node
 from lp_terminal.adapters.rh import node
-from lp_terminal.core import node_runner
+from lp_terminal.adapters.solana import node as sol_node, settings as sol_settings
+from lp_terminal.core import node_runner, preflight
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -91,6 +93,34 @@ class ElysiumHome(unittest.TestCase):
         self.assertIn("if (b >= tokOut) break;", (ely_node.EXECUTOR / "reenter.mjs").read_text())
 
 
+class SolanaHome(unittest.TestCase):
+    def test_saved_data_stays_in_the_old_folder(self):
+        data = ROOT / "dlmm_terminal" / "data"
+        self.assertEqual((solana.DATA, sol_node.USAGE_LOG, sol_settings.PATH),
+                         (data, data / "rpc_usage.jsonl", data / "settings.json"))
+        self.assertIn('new URL("../../../dlmm_terminal/data/", import.meta.url)', (sol_node.EXECUTOR / "swap.mjs").read_text())
+
+    def test_every_executor_script_is_there(self):
+        for f in ("wallet", "open_ladder", "close_position", "claim_fee", "reenter", "flip_bidask", "sell", "cleanup"):
+            self.assertTrue((sol_node.EXECUTOR / f"{f}.mjs").is_file(), f)
+
+    def test_the_old_install_of_the_sdk_still_counts(self):
+        with tempfile.TemporaryDirectory() as d:
+            new, old = Path(d) / "new", Path(d) / "old"
+            (old / "@meteora-ag" / "dlmm").mkdir(parents=True)
+            with patch.object(sol_node.shutil, "which", return_value="node"):
+                with patch.object(sol_node, "MODULES", (new, old)):
+                    self.assertIsNone(sol_node.ready())
+                    self.assertEqual(sol_node.environment()["NODE_PATH"], str(old))
+                    with patch.object(engines, "_offline", return_value=False), patch.object(engines, "_sync_solana_env"), \
+                            patch.object(preflight.subprocess, "run") as probe:
+                        probe.return_value.stdout = "{}"
+                        preflight.probe("solana", "11111111111111111111111111111111")
+                    self.assertEqual(probe.call_args.kwargs["env"]["NODE_PATH"], str(old))
+                with patch.object(sol_node, "MODULES", (new,)):
+                    self.assertIn("npm install", sol_node.ready())
+
+
 class RobinhoodHome(unittest.TestCase):
     def test_saved_data_stays_in_the_old_folder(self):
         self.assertEqual(rh.DATA, ROOT / "rh_terminal" / "data")
@@ -115,7 +145,7 @@ class RobinhoodHome(unittest.TestCase):
     def test_the_app_does_not_lean_on_the_old_pages(self):
         for f in (ROOT / "lp_terminal").rglob("*.py"):
             if "tests" not in f.parts:
-                self.assertIsNone(re.search(r"^\s*(from|import) (rh|elysium)_terminal", f.read_text(), re.M), f)
+                self.assertIsNone(re.search(r"^\s*(from|import) (rh|elysium|dlmm)_terminal", f.read_text(), re.M), f)
 
 
 if __name__ == "__main__":

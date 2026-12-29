@@ -14,12 +14,11 @@ const bn=require.resolve("bn.js");
 
 function claim(scene){
   const root=mkdtempSync(join(tmpdir(),"offline-fee-"));
-  const dir=join(root,"dlmm_terminal","executor");
+  const dir=join(root,"lp_terminal","executors","solana");
   try {
     mkdirSync(dir,{recursive:true});
-    mkdirSync(join(root,"lp_terminal","executors"),{recursive:true});
-    for(const name of ["claim_fee","safety","recovery","../../lp_terminal/executors/trace"])
-      copyFileSync(new URL(name+".mjs",import.meta.url),join(dir,name+".mjs"));
+    for(const name of ["claim_fee","safety","recovery","../trace"])
+      copyFileSync(new URL("../"+name+".mjs",import.meta.url),join(dir,name+".mjs"));
     function stub(name,body){
       const at=join(dir,"node_modules",name);
       mkdirSync(at,{recursive:true});

@@ -1,8 +1,8 @@
 import unittest
 from datetime import datetime, timezone
 
-from dlmm_terminal import exits, filters
-from dlmm_terminal.api import SOL_MINT
+from lp_terminal.adapters.solana import exits, filters
+from lp_terminal.adapters.solana.api import SOL_MINT
 
 CFG = {
     "universe": {"binStepMin": 20, "binStepMax": 250},
@@ -193,17 +193,17 @@ class EnvTests(unittest.TestCase):
 
 class WebVerdictTests(unittest.TestCase):
     def test_levels(self):
-        from dlmm_terminal import web
+        from lp_terminal.adapters.solana import engine
         base = {"gatesFailed": [], "flags": [], "feeApr24h": 2000, "sizeVsTvlPct": 1.0, "poolAgeHours": 5}
-        self.assertEqual(web.verdict(base, None)["level"], "OPEN")
-        self.assertEqual(web.verdict({**base, "flags": ["pump1h +30%"]}, None)["level"], "CAREFUL")
-        self.assertEqual(web.verdict({**base, "gatesFailed": ["poolAge: 30m < 60m"]}, None)["level"], "WAIT")
-        self.assertEqual(web.verdict({**base, "gatesFailed": ["binStep: 10 outside 20-250"]}, None)["level"], "SKIP")
+        self.assertEqual(engine.verdict(base, None)["level"], "OPEN")
+        self.assertEqual(engine.verdict({**base, "flags": ["pump1h +30%"]}, None)["level"], "CAREFUL")
+        self.assertEqual(engine.verdict({**base, "gatesFailed": ["poolAge: 30m < 60m"]}, None)["level"], "WAIT")
+        self.assertEqual(engine.verdict({**base, "gatesFailed": ["binStep: 10 outside 20-250"]}, None)["level"], "SKIP")
 
     def test_market_info_never_changes_level(self):
-        from dlmm_terminal import web
+        from lp_terminal.adapters.solana import engine
         base = {"gatesFailed": [], "flags": [], "feeApr24h": 2000, "sizeVsTvlPct": 1.0, "poolAgeHours": 5}
-        v = web.verdict(base, {"vol1h": 1, "vol24": 1000, "buys24": 10, "sells24": 90})
+        v = engine.verdict(base, {"vol1h": 1, "vol24": 1000, "buys24": 10, "sells24": 90})
         self.assertEqual(v["level"], "OPEN")
         self.assertEqual(len([x for x in v["info"] if not x["ok"]]), 2)
 

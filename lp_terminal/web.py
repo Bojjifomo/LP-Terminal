@@ -1175,7 +1175,7 @@ def _resolve_auto_wallet(chain_id: str) -> tuple[str, bool]:
     if has_key and not w:
         try:
             if chain_id == "solana":
-                import dlmm_terminal.node as d_node
+                from .adapters.solana import node as d_node
                 tw = d_node.trade_wallet()
                 w = str(tw.get("pubkey") or "").strip() if tw.get("ok") else ""
             elif chain_id == "elysium":

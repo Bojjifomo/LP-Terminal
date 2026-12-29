@@ -3,7 +3,7 @@ import types
 import unittest
 from unittest.mock import patch
 
-import dlmm_terminal.node as d_node
+from lp_terminal.adapters.solana import node as d_node
 from lp_terminal import engines, web
 from lp_terminal.adapters.solana import adapter
 from lp_terminal.cli import load_chain_config

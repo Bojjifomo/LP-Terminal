@@ -5,7 +5,7 @@
 
 Pools are live Meteora rows (a few edge cases are edited by hand), pinned to one `now`.
 Needs data/benchmark.json + benchmark_entries.jsonl first:  python3 -m dlmm_terminal benchmark
-Re-run it when filters.py / benchmark.py / activity.py / web.verdict / config.json change.
+Re-run it when filters.py / benchmark.py / activity.py / engine.verdict / config.json change.
 """
 import json
 import sys
@@ -15,7 +15,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
-from dlmm_terminal import activity, api, benchmark, filters, web  # noqa: E402
+from dlmm_terminal import activity, benchmark  # noqa: E402
+from lp_terminal.adapters.solana import api, engine, filters  # noqa: E402
 
 PKG = ROOT / "dlmm_terminal"
 OUT = Path(__file__).resolve().parent / "golden.json"
@@ -74,7 +75,7 @@ def main():
         row = filters.evaluate(c["snap"], [], use_cfg, now=now, size_sol=c["size"], changes=c["changes"])
         row.update(benchmark.candidate_dims(c["snap"]))
         m = benchmark.match(row, prof, sig.get("bandOverrides"))
-        v = web.verdict(row, c["market"])
+        v = engine.verdict(row, c["market"])
         out_cases.append({**c, "cfg": "sized" if use_cfg is sized_cfg else "base", "expected": {"c": row, "match": m, "verdict": v}})
 
     # --- dead-then-alive ----------------------------------------------------------------------

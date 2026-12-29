@@ -2,7 +2,7 @@ import unittest
 from unittest import mock
 
 from dlmm_terminal import activity, benchmark, blast, cli
-from dlmm_terminal.api import SOL_MINT
+from lp_terminal.adapters.solana.api import SOL_MINT
 
 T0 = 1_793_700_000  # entry time, unix s
 

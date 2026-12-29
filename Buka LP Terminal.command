@@ -25,9 +25,9 @@ if command -v node >/dev/null 2>&1; then
       (cd "$d" && npm install --no-audit --no-fund) || true
     fi
   done
-  if [ -f "dlmm_terminal/executor/package.json" ] && [ ! -d "dlmm_terminal/executor/node_modules/@meteora-ag/dlmm" ]; then
-    echo "Install Meteora DLMM SDK di dlmm_terminal/executor (sekali aja)…"
-    (cd dlmm_terminal/executor && npm install --no-audit --no-fund) || true
+  if [ ! -d "lp_terminal/executors/solana/node_modules/@meteora-ag/dlmm" ] && [ ! -d "dlmm_terminal/executor/node_modules/@meteora-ag/dlmm" ]; then
+    echo "Install Meteora DLMM SDK di lp_terminal/executors/solana (sekali aja)…"
+    (cd lp_terminal/executors/solana && npm install --no-audit --no-fund) || true
   fi
   if [ -f "dlmm_pro/executor/package.json" ] && [ ! -d "dlmm_pro/executor/node_modules/@meteora-ag/dlmm-pro-sdk" ]; then
     echo "Install SDK DLMM Pro di dlmm_pro/executor (sekali aja)…"

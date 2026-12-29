@@ -193,10 +193,10 @@ def ladder_plan(chain_id: str, body: dict, cfg: dict) -> dict:
         args = r_node.ladder_args(pool, usd, slices, top, bottom, eng.STATE["ix"].eth_usd())
         return r_node.run("open_ladder.mjs", args + ["--plan"], timeout=90)
     if chain_id == "solana":
-        d_web, _ = ensure_solana()
-        if d_web is None:
+        sol, _ = ensure_solana()
+        if sol is None:
             return {"ok": False, "error": "engine solana offline"}
-        import dlmm_terminal.node as d_node
+        from .adapters.solana import node as d_node
         sol_usd = _last_sol_usd() or 150.0
         sol_amt = float(body.get("sol") or (usd / sol_usd))
         args = d_node.ladder_args(pool, sol_amt, slices, abs(bottom), top, str(body.get("strategy") or "spot"))
@@ -511,24 +511,21 @@ def _sync_solana_env() -> None:
 
 
 def ensure_solana():
-    """Return (dlmm_terminal.web, dlmm_cfg) for real Meteora DLMM pools, PING, portfolio, and executors."""
+    """Return (adapters.solana.engine, dlmm_cfg) for real Meteora DLMM pools, PING, portfolio, and executors."""
     if _offline():
         return None, None
     _sync_solana_env()
-    import dlmm_terminal.web as d_web
-    import dlmm_terminal.settings as d_settings
-    cfg_path = Path(d_web.__file__).resolve().parent / "config.json"
-    base_cfg = json.loads(cfg_path.read_text())
+    from .adapters.solana import HOME, engine as sol, settings as d_settings
+    base_cfg = json.loads((HOME / "config.json").read_text())
     try:
         dlmm_cfg = d_settings.apply(base_cfg, d_settings.load())
     except Exception:
         dlmm_cfg = base_cfg
-    d_web.Handler.cfg = dlmm_cfg
-    return d_web, dlmm_cfg
+    return sol, dlmm_cfg
 
 
 def _normalize_dlmm_row(r: dict) -> dict:
-    """Convert a dlmm_terminal pool row into the unified LP-Terminal app.js row schema."""
+    """Convert a Meteora DLMM pool row into the unified LP-Terminal app.js row schema."""
     fees = r.get("fees") or {}
     fp = r.get("feePctDay") or {}
     pool = r.get("pool") or ""
@@ -572,14 +569,14 @@ def _normalize_dlmm_row(r: dict) -> dict:
 
 def solana_pools(cfg: dict, force: bool = False) -> dict | None:
     """Fetch Meteora DLMM pools with DexScreener mcap/vol/age enrichment and working PING ranking."""
-    d_web, dlmm_cfg = ensure_solana()
-    if d_web is None:
+    sol, dlmm_cfg = ensure_solana()
+    if sol is None:
         return None
     from .adapters.base import mark_clones, ping_payload, rank_ping
     from .core import filters as core_filters
 
     min_tvl = float((cfg.get("gates") or {}).get("minTvlUsd") or 2000)
-    raw = d_web.pool_rows(dlmm_cfg, min_tvl=min(min_tvl, 2000), force=force)
+    raw = sol.pool_rows(dlmm_cfg, min_tvl=min(min_tvl, 2000), force=force)
     rows = [_normalize_dlmm_row(r) for r in (raw.get("rows") or [])]
     if raw.get("solUsd"):
         _SOL_USD_CACHE["v"] = float(raw["solUsd"])
@@ -606,10 +603,10 @@ def solana_search(term: str, cached_rows: list[dict], cfg: dict) -> list[dict]:
     t_low = term.lower()
     hit = [r for r in cached_rows if not t_low or t_low in f"{r.get('symbol')} {r.get('token')} {r.get('pool')}".lower()]
     if term and 32 <= len(term) <= 44 and " " not in term:
-        d_web, dlmm_cfg = ensure_solana()
-        if d_web is not None:
+        sol, dlmm_cfg = ensure_solana()
+        if sol is not None:
             try:
-                tp = d_web.token_pools(dlmm_cfg, term)
+                tp = sol.token_pools(dlmm_cfg, term)
                 seen = {r.get("pool") for r in hit}
                 for r in (tp.get("rows") or []):
                     nr = _normalize_dlmm_row(r)
@@ -650,11 +647,11 @@ def record_solana_flip(positions: list[str], kind: str, deposit_usd: float | Non
 
 
 def solana_portfolio(wallet: str, cfg: dict, balances_fn=None) -> dict | None:
-    """Real on-chain Meteora DLMM portfolio via dlmm_terminal, normalized to unified app.js USD schema."""
-    d_web, dlmm_cfg = ensure_solana()
-    if d_web is None or not wallet:
+    """Real on-chain Meteora DLMM portfolio, normalized to unified app.js USD schema."""
+    sol, dlmm_cfg = ensure_solana()
+    if sol is None or not wallet:
         return None
-    pf = d_web.portfolio(wallet, dlmm_cfg)
+    pf = sol.portfolio(wallet, dlmm_cfg)
     sol_usd = _last_sol_usd() or 150.0
     bal_extra = balances_fn(wallet) if callable(balances_fn) else {}
     wallet_sol = pf.get("walletSol") if pf.get("walletSol") is not None else bal_extra.get("native")
@@ -808,16 +805,16 @@ def _run_reenter(d_node, args: list[str], auto_: bool, on_step=None) -> dict:
 
 
 def execute_solana(action: str, body: dict, wallet: str, cfg: dict, on_step=None) -> dict:
-    """Dispatch Solana DLMM trade commands through dlmm_terminal's real Meteora SDK executors."""
-    d_web, dlmm_cfg = ensure_solana()
-    if d_web is None:
+    """Dispatch Solana DLMM trade commands through the real Meteora SDK executors."""
+    sol, dlmm_cfg = ensure_solana()
+    if sol is None:
         return {"ok": True, "dryRun": True, "practice": True, "chain": "solana", "action": action, "note": "offline practice"}
     if practice_mode():
         if on_step:
             on_step(f"[practice] simulasi {action} di Solana DLMM lolos")
         return {"ok": True, "dryRun": True, "practice": True, "chain": "solana", "action": action,
                 "note": f"Simulasi {action} di Solana DLMM lolos (LP_PRACTICE_MODE=true)"}
-    import dlmm_terminal.node as d_node
+    from .adapters.solana import node as d_node
     if on_step:
         on_step(f"Cek wallet & key Solana untuk {action}…")
     _sync_solana_env()
@@ -1021,11 +1018,11 @@ def swap_tokens_for(chain_id: str, wallet: str) -> list[dict] | None:
         eng = ensure_rh()
         return eng.cleanup_list(wallet) if eng is not None else None
     if chain_id == "solana":
-        d_web, _ = ensure_solana()
-        if d_web is None:
+        sol, _ = ensure_solana()
+        if sol is None:
             return None
         try:
-            res = d_web.leftovers(wallet)
+            res = sol.leftovers(wallet)
             out = []
             for t in (res.get("rows") or []):
                 out.append({

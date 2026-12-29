@@ -4,7 +4,7 @@
 //   Jupiter: price impact it reports, and (when a pool is known) the pool's active price.
 //   DLMM:    the pool's active price vs. what the swap quote returns.
 // Used by reenter.mjs (Close+swap / Re-entry / auto exit) and cleanup.mjs.
-import { beforeFirstSignature } from "../../lp_terminal/executors/trace.mjs";
+import { beforeFirstSignature } from "../trace.mjs";
 import { submit, sendOnce, proceeds, checkQuote, quoteFloor, remainingBps } from "./safety.mjs";
 import { createRequire } from "node:module";
 import fs from "node:fs";
@@ -112,7 +112,7 @@ function simErr(sim) {
 // Every real sale (not dry runs) goes to data/swaps.jsonl: what was tried, what landed, the exact error.
 function logSale(row) {
   try {
-    const dir = fileURLToPath(new URL("../data/", import.meta.url));
+    const dir = fileURLToPath(new URL("../../../dlmm_terminal/data/", import.meta.url));
     fs.mkdirSync(dir, { recursive: true });
     fs.appendFileSync(dir + "swaps.jsonl", JSON.stringify({ ts: new Date().toISOString(), ...row }) + "\n");
   } catch {}
