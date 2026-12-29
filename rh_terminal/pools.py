@@ -8,7 +8,9 @@ from __future__ import annotations
 import threading
 import time
 
-from . import chain, filters, market
+from lp_terminal.core import filters
+
+from . import chain, market
 
 META_TTL = 6 * 3600          # symbol/decimals never change; supply rarely does
 

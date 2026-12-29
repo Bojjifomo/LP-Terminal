@@ -406,6 +406,11 @@ table.tape tr.me td { background: rgba(200, 230, 80, .06); }
 /* auto dropdowns on a position row (TP · re-entry · flip) */
 .autosels { display: flex; flex-direction: row; flex-wrap: wrap; gap: 4px; align-items: center; }
 .autosels .tpsel { max-width: 230px; }
+.stopline { font-size: 12.5px; line-height: 1.4; margin: 6px 0; padding: 6px 9px; border-radius: 8px; background: var(--surface-2); color: var(--text); overflow-wrap: anywhere; }
+.stopline.ok b { color: var(--green); }
+.stopline.bad { background: rgba(248, 113, 113, .13); }
+.stopline.bad b { color: var(--red); }
+.stopline.off b { color: var(--yellow); }
 .linkbtn { background: none; border: 0; color: var(--blue); cursor: pointer; font-size: 11.5px; padding: 2px 4px; }
 .alog { max-height: 220px; overflow: auto; }
 @media (max-width: 760px) { .autosels .tpsel { max-width: none; flex: 1 1 100%; } }
@@ -527,3 +532,8 @@ dialog input:not([type=checkbox]) {width:100%; padding:10px; margin-top:5px}
   .mob-auto summary {display:flex; align-items:center}
   .filters, .cleanrow, .bar {flex-wrap:wrap}
 }
+
+/* open form: ready-made auto rules and The Wire's market mood */
+.auto-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0; }
+.auto-pick select { flex: 1 1 220px; min-width: 0; max-width: 100%; min-height: 44px; }
+.wire-line { margin: 8px 0; line-height: 1.45; font-size: 13px; }

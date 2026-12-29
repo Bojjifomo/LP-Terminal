@@ -244,6 +244,37 @@ def _record_claim(dex: str, ids: list, usd: float | None) -> None:
         _save("positions_meta.json", meta)
 
 
+_REWARD_PX: dict[str, tuple[float, float]] = {}
+
+
+def _reward_price(token: str) -> float:
+    """Dollar price of a gauge reward token from its deepest pool, kept ten minutes. 0 when nobody trades it."""
+    got = _REWARD_PX.get(token)
+    if got and time.time() - got[0] < 600:
+        return got[1]
+    try:
+        pairs = [p for p in http_json(f"https://api.dexscreener.com/token-pairs/v1/ink/{token}", timeout=8) if str((p.get("baseToken") or {}).get("address") or "").lower() == token]
+        best = max(pairs, key=lambda p: _num((p.get("liquidity") or {}).get("usd")), default={})
+        px = _num(best.get("priceUsd"))
+    except Exception:
+        return got[1] if got else 0.0
+    _REWARD_PX[token] = (time.time(), px)
+    return px
+
+
+def _price_rewards(res: dict) -> None:
+    """Staked Aerodrome and Velodrome positions earn a reward token instead of swap fees: count it with the fees."""
+    for r in res.get("rows") or []:
+        for w in r.get("rewards") or []:
+            w["priceUsd"] = _reward_price(w["token"])
+            w["usd"] = round(w["amount"] * w["priceUsd"], 2)
+            if not w["priceUsd"]:
+                res.setdefault("warnings", []).append(f"Harga reward {w['symbol']} belum ketemu, jadi belum dihitung")
+        if r.get("rewards"):
+            r["rewardUsd"] = round(sum(w["usd"] for w in r["rewards"]), 2)
+            r["feesUsd"] = round(r["feesUsd"] + r["rewardUsd"], 2)
+
+
 def with_history(res: dict) -> dict:
     """Deposit, claimed fees, PnL and age. A position first seen here starts at its current value."""
     now, dirty = time.time(), False
@@ -292,6 +323,7 @@ def portfolio(wallet: str) -> dict | None:
     b, eth = res["balances"], res["ethUsd"]
     res["walletUsd"] = round(b["usdc"] + (b["hype"] + b["whype"]) * eth, 2)
     res["t"] = time.time()
+    _price_rewards(res)
     return with_history(res)
 
 
@@ -380,6 +412,7 @@ def execute(action: str, body: dict, wallet: str, cfg: dict, on_step=None) -> di
         args = ["--action", action, "--pool", pool, "--ids", ",".join(ids), *(["--to", to] if action == "flip" else []), *limits, *_key_args(pool), *extra]
         res = run_ink(args, timeout=600, on_step=on_step)
         if action == "claim" and res.get("ok") and not res.get("dryRun"):
+            res["claimedUsd"] = round(_num(res.get("claimedUsd")) + sum(int(w["raw"]) / 1e18 * _reward_price(w["token"]) for w in res.get("rewards") or []), 2)
             _record_claim(_dex_key(res), ids, res.get("claimedUsd"))
         return _opened(res, owner, None, "ask" if action == "flip" and to == "ask" else "ladder") if action in ("reenter", "flip") else res
     return unsent(f"Aksi '{action}' belum ada di Ink.")

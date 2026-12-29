@@ -16,7 +16,7 @@ import time
 import urllib.error
 import urllib.request
 
-from .keccak import keccak256
+from lp_terminal.adapters.evm.keccak import keccak256
 
 CHAIN_ID = 4663
 

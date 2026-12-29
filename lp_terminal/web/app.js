@@ -605,6 +605,22 @@ function openedRange(s, asked) {
   if (!(end > 0)) return "";
   return Math.abs(end - asked) > 5 ? ` <b class="neg">Range yang kebuka sampai −${end.toFixed(1)}%, padahal lu minta −${asked}%.</b>` : ` Range sampai −${end.toFixed(1)}%.`;
 }
+// Ready-made auto rules for the open form. Always starts off: a rule is only there when picked for this position.
+const presetsOf = () => state.pf?.presets || state.cfg?.presets || {};
+const autoPick = id => `<label class="auto-pick">Auto buat posisi ini <select id="${id}"><option value="">mati</option>${Object.entries(presetsOf())
+  .filter(([k]) => k !== "clear").map(([k, v]) => `<option value="${esc(k)}">${esc(v)}</option>`).join("")}</select></label>`;
+const ruleSaid = s => s.ruleArmed ? " Auto kepasang begitu posisinya kebaca." : s.ruleError ? ` <b class="neg">${esc(s.ruleError)}</b>` : "";
+// The Wire's market mood. Information only, and nothing at all when The Wire is not running.
+async function wireLine(sel) {
+  let w = null;
+  try { w = (await getJson("/api/wire", null, 6000)).signal; } catch (e) { /* the form works without it */ }
+  const el = $(sel);
+  if (!el || !w) return;
+  const names = l => l.map(s => `${s.name} ${s.pct > 0 ? "+" : ""}${s.pct}%`).join(", ");
+  el.innerHTML = `<b class="${w.key === "defensive" ? "neg" : w.key === "cautious" ? "warn" : ""}">Pasar: ${esc(w.label || "belum kebaca")}.</b> ${esc(w.headline)}
+    ${w.best.length ? ` Sektor kuat: ${esc(names(w.best))}.` : ""}${w.worst.length ? ` Lemah: ${esc(names(w.worst))}.` : ""} <small>The Wire${w.ageMin != null ? `, ${w.ageMin} menit lalu` : ""}</small>`;
+  el.classList.remove("hidden");
+}
 function openZap(r, size) {
   $("#modalCard").classList.remove("wide");
   const d = state.data, maxUsd = d.maxPositionUsd, pos = posCfg();
@@ -625,6 +641,7 @@ function openZap(r, size) {
     <div id="zFunds"></div>
     <div id="zLadder" class="muted">Plan ladder…</div>
     <div id="zBench" class="rb"></div>
+    ${autoPick("zAuto")}<p id="zWire" class="muted wire-line hidden"></p>
     <div class="acts">
       <button class="btn go" id="zOpen" ${trade.ready() ? "" : "disabled"} title="${esc(trade.why())}">${trade.ready() ? (practice() ? "🧪 Simulasi ladder" : "⚡ Buka ladder") : "🔒 " + esc(trade.why())}</button>
       <a class="btn" href="https://dexscreener.com/${({elysium:'elysium',rh:'robinhood',solana:'solana',bnb:'bsc',ink:'ink'}[window.__lpChain]||'elysium')}/${r.pool}" target="_blank" rel="noopener">DexScreener ↗</a>
@@ -693,6 +710,7 @@ function openZap(r, size) {
       <div class="muted">${isSolZap ? `Rentang mengikuti bin step ${Number(pl.binStep)} bp.` : `Range nempel ke grid tick pool (spacing ${pl.tickSpacing || r.tickSpacing || "?"}), jadi angkanya sedikit beda dari yang diminta.`}</div>`;
     planDone(true);
   }
+  wireLine("#zWire");
   RangeBench.mount(r, bottom => { $("#zBottom").value = bottom; draw(); });
   draw();
   ["#zSize", "#zBottom", "#zTop", "#zSlices"].forEach(s => { $(s).oninput = draw; });
@@ -724,6 +742,7 @@ function openZap(r, size) {
     try {
       message.textContent = practice() ? "Simulasi di chain…" : "Approve (kalau perlu) + simulasi + kirim… (±10–60 detik)";
       const openBody = { pool: r.pool, symbol: r.symbol, usd: cur.sz, slices: cur.slices, top: cur.top, bottom: cur.bottom, override: over.length > 0 };
+      if ($("#zAuto").value) openBody.autoPreset = $("#zAuto").value;
       if (isSolZap) openBody.sol = cur.rawSz;
       if (isSolZap && !practice()) {
         timer=setInterval(async()=>{
@@ -741,7 +760,7 @@ function openZap(r, size) {
         if (state.wallet) loadPortfolio(true);
         return;
       }
-      message.innerHTML = s.ok ? `${stepsHtml(s)}<br>${s.dryRun ? "✓ Simulasi lolos." : `✓ Ladder kebuka${(s.positions || []).length ? ": posisi #" + s.positions.join(", #") : ""}.${openedRange(s, openBody.bottom)}`}${practiceNote(s)}`
+      message.innerHTML = s.ok ? `${stepsHtml(s)}<br>${s.dryRun ? "✓ Simulasi lolos." : `✓ Ladder kebuka${(s.positions || []).length ? ": posisi #" + s.positions.join(", #") : ""}.${openedRange(s, openBody.bottom)}${ruleSaid(s)}`}${practiceNote(s)}`
         : `<span class="neg">✗ ${esc(s.error || "gagal")}</span>`;
       if (s.ok && !s.dryRun) setTimeout(() => loadPortfolio(true), 4000);
     } catch (e) { message.innerHTML = `<span class="neg">✗ ${esc(e.message || e)}</span>`; }
@@ -799,6 +818,8 @@ async function act(p, url, body, confirmMsg, okText) {
 }
 const closePos = p => act(p, "/api/trade/close", { ids: idsOf(p) },
   `Close ${posName(p)} (${p.posCount} NFT)?\nTarik 100% likuiditas + klaim fee, satu transaksi.\nToken yang keluar TIDAK dijual (pakai Close+swap kalau mau).`, s => s.dryRun ? "Close." : "closed");
+// Staked in an Aerodrome or Velodrome gauge: it earns a reward token, already counted in the fee.
+const stakeSaid = p => p.staked ? ` · di-stake${p.rewards?.length ? `, reward ${p.rewards.map(r => `${r.amount.toFixed(2)} ${esc(r.symbol)}`).join(" + ")} (${mU(p.rewardUsd)})` : ""}` : "";
 const claimPos = p => act(p, "/api/trade/claim", { ids: idsOf(p), feesUsd: p.feesUsd || 0 },
   `Claim fee ${posName(p)} (${mU(p.feesUsd)})?\nLikuiditas tetap di tempat, cuma fee yang diambil.`, s => s.note || "fee diklaim");
 const shapeWord = p => p.posCount > 1 ? `${p.posCount} slice, lebar tiap slice sama seperti sekarang` : `1 range, lebar ${p.widthPct != null ? p.widthPct.toFixed(2) + "%" : "sama"}`;
@@ -898,6 +919,28 @@ const ACT_WORD = { hold: "diam", reentry: "re-entry", rebalance: "re-entry", clo
 // A trailing stop that starts below the TP can close first. Said where the TP is set and shown.
 const trailFirst = (a, tp) => tp && a.trailDrop && (a.trailStart || 0) < tp ? `trailing +${a.trailStart || 0}% / −${a.trailDrop}% bisa nutup duluan, dari sekitar ${pctSigned((a.trailStart || 0) - a.trailDrop)}` : "";
 const pctSigned = v => `${v < 0 ? "−" : "+"}${Math.abs(+v.toFixed(2))}%`;
+// What a stop loss is doing right now, in one line: on guard, or not and why. It never says "nyala" when it cannot close.
+const TROUBLE = {
+  price: "PnL posisi nggak kebaca", position: "data posisi nggak lengkap", portfolio: "portfolio nggak bisa dibaca",
+  unconfirmed: "nunggu bacaan kedua", refused: "pengecekan sebelum kirim nolak", busy: "wallet lagi dipakai transaksi lain",
+  failed: "percobaan nutup gagal, belum ada yang kekirim", reverted: "transaksi revert di chain", wallet: "wallet atau key belum kebaca",
+};
+const narrow = () => matchMedia("(max-width: 760px)").matches;
+const ago = s => s < 90 ? `${Math.max(0, Math.round(s))} detik` : s < 5400 ? `${Math.round(s / 60)} menit` : `${Math.round(s / 3600)} jam`;
+function stopWatch(p, a, g, every = (state.pf && state.pf.autoCheckSec) || 60) {
+  const parts = [a.sl && `stop loss ${a.sl}%`, a.trailDrop && `trailing ${a.trailDrop}%`, a.beAt && "breakeven", a.tp && `TP +${a.tp}%`].filter(Boolean);
+  if (!parts.length || !["armed", "failed", "attention", "running"].includes(a.status)) return "";
+  const now = Date.now() / 1000, t = a.trouble, what = parts.join(" · ");
+  const line = (cls, text) => `<div class="stopline ${cls}" role="status">${text}</div>`;
+  if (g.paused || desk.paused) return line("off", `<b>Nggak jaga.</b> Semua auto lagi lo jeda.`);
+  if (a.status === "running") return line("ok", `<b>Lagi nutup posisi.</b>`);
+  if (a.status !== "armed") return line("bad", `<b>Nggak jaga lagi.</b> Auto berhenti, tutup manual atau nyalain lagi.`);
+  if (t) return line("bad", `<b>${t.hit ? "Udah kena, belum nutup." : "Lagi nggak jaga."}</b> ${esc(TROUBLE[t.code] || "belum jelas")}, sudah ${ago(now - t.since)}.${t.tries ? ` ${t.tries}× nyoba, dicoba terus.` : " Dicoba terus."}`);
+  const old = a.checkedAt ? now - a.checkedAt : null;
+  if (old === null) return line("ok", `<b>Jaga:</b> ${esc(what)}. Cek pertama sebentar lagi.`);
+  if (old > every * 4 + 120) return line("bad", `<b>Belum dicek ${ago(old)}.</b> LP Terminal di Mac mungkin mati atau macet.`);
+  return line("ok", `<b>Jaga:</b> ${esc(what)}. Dicek ${ago(old)} lalu.`);
+}
 function autoCell(p) {
   const a = autoOf(p.id) || {}, g = autoGlobal(), live = a.status && a.status !== "done";
   const ask = p.kind === "ask";
@@ -917,10 +960,11 @@ function autoCell(p) {
     .map(([v, t]) => `<option value="${v}" ${v === flip ? "selected" : ""}>${t}</option>`).join("");
   const dis = p.hooked || p.dynamicFee ? "disabled" : "";
   let st = "";
+  const watch = narrow() ? "" : stopWatch(p, a, g);          // on a phone it stands on the card, outside the fold
   if (a.status) {
     const m = esc(a.msg || "");
     const tinfo = a.trailDrop && a.peakPnlPct != null ? (a.trailStopPct != null ? ` · peak ${a.peakPnlPct >= 0 ? "+" : ""}${a.peakPnlPct}% / stop ${a.trailStopPct >= 0 ? "+" : ""}${a.trailStopPct}%` : ` · peak ${a.peakPnlPct >= 0 ? "+" : ""}${a.peakPnlPct}% (aktif +${a.trailStart || 0}%)`) : "";
-    if (a.status === "armed") st = g.paused ? `<span class="tp warn">⏸ auto dijeda (semua)</span>` : `<span class="tp on">🎯 nyala${a.tp && p.pnlPct != null ? ` · TP kurang ${(a.tp - p.pnlPct).toFixed(2)}%` : ""}${tinfo}${trailFirst(a, a.tp) ? ` · ⚠ ${trailFirst(a, a.tp)}` : ""}${m ? " · " + m : ""}</span>`;
+    if (a.status === "armed") st = g.paused ? `<span class="tp warn">⏸ auto dijeda (semua)</span>` : `<span class="tp ${a.trouble ? "warn" : "on"}">${a.trouble ? "⏳ nyala tapi belum jalan" : "🎯 nyala"}${a.tp && p.pnlPct != null ? ` · TP kurang ${(a.tp - p.pnlPct).toFixed(2)}%` : ""}${tinfo}${trailFirst(a, a.tp) ? ` · ⚠ ${trailFirst(a, a.tp)}` : ""}${m ? " · " + m : ""}</span>`;
     else if (a.status === "running") st = `<span class="tp warn">⏳ lagi jalan: ${m}</span>`;
     else if (a.status === "done") st = `<span class="tp pos">✓ ${m}</span>`;
     else if (a.status === "failed") st = `<span class="tp neg">✗ ${m}</span> <button class="btn mini" data-act="resume" data-id="${p.id}">coba lagi</button>`;
@@ -942,7 +986,7 @@ function autoCell(p) {
   }
   const claimOpts = claimPresets.map(([v, t]) => `<option value="${v}" ${v === curClaim ? "selected" : ""}>${t}</option>`).join("");
   const presetOpts = `<option value="">⚡ preset…</option><option value="safe">🛡 Safe (TP+10 · Trail 5/−2 · BE+4 · Re · Claim $12)</option><option value="runner">📈 Runner (Trail 8/−3 · BE+5 · Re · Claim $12)</option><option value="flip_pro">🔁 Flip Pro (Flip Auto · Trail 10/−3 · Claim $15)</option><option value="scalp">⚡ Scalp (TP+5 · Trail 3/−1.5 · SL−10 · Claim $10)</option><option value="clear">✕ Matikan semua</option>`;
-  return `<div class="tpbox autosels">
+  return `${watch}<div class="tpbox autosels">
       <select class="tpsel" data-autopreset="${p.id}" title="1-klik pasang paket rule auto (TP + Trailing + Breakeven + Re-entry / Flip + Auto Claim)">${presetOpts}</select>
       <select class="tpsel" data-autosel="tp" data-id="${p.id}" title="Auto TP: close semua NFT posisi ini + jual token ke ${esc(swapTo(p))} saat PnL ≥ target. Dicek server tiap ${state.pf.autoCheckSec || 60} detik selama LP Terminal jalan.">${tpOpts}</select>
       <select class="tpsel" data-autosel="trail" data-id="${p.id}" title="Trailing stop: begitu PnL nyentuh target aktif, server lacak puncak PnL dan auto close+swap ke ${esc(swapTo(p))} kalau turun sekian % dari puncak.">${trailOpts}</select>
@@ -1054,10 +1098,16 @@ async function openAutoSettings() {
     </div>
     <div class="acts"><button class="btn go" id="gSave">Simpan batas</button><button class="btn ${g.paused ? "" : "kill"}" id="gPause">${g.paused ? "▶ Lanjutkan semua auto" : "⏸ Jeda semua auto"}</button>
       <span class="spacer"></span><button class="btn" id="gClose">Tutup</button></div>
+    <p class="${(state.pf.phone || []).length ? "muted" : "warn"}">${(state.pf.phone || []).length ? `Notif darurat ke HP lewat ${esc(state.pf.phone.join(" + "))}.` : "Notif HP belum diisi, jadi stop loss yang macet cuma kelihatan di layar ini. Isi NTFY_TOPIC atau Telegram di .env."}
+      <button class="btn mini" id="gNotify">Tes notif</button> <span id="gNotifyMsg" role="status"></span></p>
     <h4>Rule yang terpasang</h4>${list}
     <h4>Log</h4><div class="alog">${log}</div>`;
   $("#modal").classList.remove("hidden");
   $("#gClose").onclick = closeModal;
+  $("#gNotify").onclick = async () => {
+    try { const r = await trade.call("/api/auto/notify-test", {}); $("#gNotifyMsg").textContent = r.ok ? "Terkirim, cek HP." : "Nggak terkirim. Cek isian .env."; }
+    catch (e) { $("#gNotifyMsg").textContent = e.message; }
+  };
   $("#gSave").onclick = () => setAutoGlobal({
     reentryAbovePct: $("#gRe").value, respectEntryCheck: $("#gEntry").checked, holdSec: $("#gHold").value,
     cooldownSec: $("#gCool").value, maxPerDay: $("#gMax").value, maxNotionalUsd: $("#gNot").value, staleAskHours: $("#gStale").value,
@@ -1560,7 +1610,8 @@ async function confirmLive(action,body,summary="") {
   const slip=chainId()==="solana" ? Math.min(3,loss>0?loss:3) : Number(body.slippage??(bnb||chainId()==="ink"?cfg.slippagePct:1)??1);
   const sells=["swap","closeswap","reenter","cleanup"].includes(action);
   const max=sells && !quoteOnly && loss>0 ? loss : null;
-  const labels=[["Modal",Number.isFinite(capital)?fmtUsd(capital):body.pct?body.pct+"% saldo":"Belum tersedia"],
+  const pickedAuto=presetsOf()[body.autoPreset]||body.autoPreset;
+  const labels=[...(pickedAuto?[["Auto",pickedAuto]]:[]),["Modal",Number.isFinite(capital)?fmtUsd(capital):body.pct?body.pct+"% saldo":"Belum tersedia"],
     ["Estimasi gas",Number.isFinite(gas)?fmtUsd(gas):"Belum tersedia"],
     ["Batas rugi swap",max?max+"% per tahap termasuk slippage":quoteOnly?"Hanya terhadap quote":"—"],
     ["Slippage",sells?slip+"%":"Sesuai executor"]];
@@ -1727,7 +1778,7 @@ function renderPortfolio() {
       : "";
     const dep = `${p.depositEst ? "≈" : ""}${mU(p.depositUsd)}`;
     const pnl = `<span class="big ${cls(p.pnlUsd)}">${p.pnlUsd > 0 ? "+" : ""}${mU(p.pnlUsd)}</span><span class="sub"><span class="${cls(p.pnlPct)}">${fmtPct(p.pnlPct, 2, true)}</span> · ${mAlt(p.pnlUsd)}</span>
-      <span class="sub">nilai ${mU(p.valueUsd)} · fee <span class="pos">${mU(p.feesUsd)}</span>${p.claimedUsd ? ` · claimed ${mU(p.claimedUsd)}` : ""} · deposit <span ${p.depositEst ? `title="Posisi ini tidak dibuka dari terminal: deposit dihitung dari likuiditas seolah satu sisi, jadi bisa kegedean."` : ""}>${dep}</span></span>${realLine}`;
+      <span class="sub">nilai ${mU(p.valueUsd)} · fee <span class="pos">${mU(p.feesUsd)}</span>${stakeSaid(p)}${p.claimedUsd ? ` · claimed ${mU(p.claimedUsd)}` : ""} · deposit <span ${p.depositEst ? `title="Posisi ini tidak dibuka dari terminal: deposit dihitung dari likuiditas seolah satu sisi, jadi bisa kegedean."` : ""}>${dep}</span></span>${realLine}`;
     const dis = busy ? "disabled" : "";
     const btns = `<button class="btn ${exit ? "danger" : ""}" data-act="close" data-id="${p.id}" ${dis}>${exit ? "Exit → close" : "Close"}</button>
       <button class="btn" data-act="claim" data-id="${p.id}" ${p.feesUsd > 0 && !busy ? "" : "disabled"}>Claim</button>
@@ -1737,10 +1788,10 @@ function renderPortfolio() {
     const res = busy ? `<div class="res rowres muted">⏳ ${esc(busy)}</div>` : note ? `<div class="res rowres ${note.ok ? "" : "neg"}">${note.html}</div>` : "";
     const rRule = rulesMap[p.id];
     const mobAutoLbl = rRule && rRule.status === "armed" ? "⚙ Auto rules · nyala ▾" : "⚙ Auto rules (off) ▾";
-    cards.push(`<div class="lcard"><div class="lc1"><div><b class="psym">${head}</b><div class="sub">${sub}</div>${apyLine}${realLine}</div>
+    cards.push(`<div class="lcard${window.Phone?.picked === p.id ? " picked" : ""}"><div class="lc1"><div><b class="psym">${head}</b><div class="sub">${sub}</div>${apyLine}${realLine}</div>
       <div class="r"><div class="pnlbig ${cls(p.pnlUsd)}">${p.pnlUsd > 0 ? "+" : ""}${mU(p.pnlUsd)}</div><div class="sub"><span class="${cls(p.pnlPct)}">${fmtPct(p.pnlPct, 2, true)}</span></div></div></div>
       <div class="lc2"><span><small>nilai</small>${mU(p.valueUsd)}</span><span><small>fee</small>${mU(p.feesUsd)}</span><span><small>deposit</small>${dep}</span><span><small>mcap</small>${mcapFmt(p.mcapUsd)}</span></div>
-      ${rangeStrip(p)}${breakdown(p)}${depthBox(p)}<div class="lc3">${status}</div><div class="lbtns">${btns}</div>${res}<details class="mob-auto"><summary>${mobAutoLbl}</summary>${autoCell(p)}</details></div>`);
+      ${rangeStrip(p)}${breakdown(p)}${depthBox(p)}<div class="lc3">${status}</div>${stopWatch(p, rRule || {}, g)}<div class="lbtns">${btns}</div>${res}<details class="mob-auto"><summary>${mobAutoLbl}</summary>${autoCell(p)}</details></div>`);
     return `<tr class="${busy ? "busy" : ""}"><td><span class="sym">${head}</span><span class="sub">${sub}</span>${apyLine}</td><td class="r">${pnl}${breakdown(p)}</td><td>${rangeStrip(p)}</td><td>${status}</td>
       <td>${btns}${res}${autoCell(p)}<a href="https://dexscreener.com/${({elysium:'elysium',rh:'robinhood',solana:'solana',bnb:'bsc',ink:'ink'}[window.__lpChain]||'elysium')}/${p.pool}" target="_blank" rel="noopener">dex ↗</a></td></tr>
       ${state.depthOpen[p.id] ? `<tr class="depthrow"><td colspan="5">${depthBox(p)}</td></tr>` : ""}`;
@@ -1764,7 +1815,7 @@ function renderPortfolio() {
 // Bottom-right real-time Activity drawer: shows EVERY live trade execution (with streaming steps)
 // AND active background loading tasks (pool scans, portfolio syncs, auto-rule checks) across all chains.
 const activity = {
-  data: null, timer: null, tickTimer: null, open: store.get("actOpen", true), lastId: null,
+  data: null, timer: null, tickTimer: null, open: store.get("actOpen", true) && !narrow(), lastId: null,
   kick() { clearTimeout(this.timer); this.timer = setTimeout(() => this.load(), 250); },
   _syncTicker() {
     const d = this.data || {};
@@ -1782,7 +1833,7 @@ const activity = {
     try {
       this.data = await getJson("/api/activity?scope=all", null, 8000);
       const top = (this.data.items || [])[0];
-      if (top && this.lastId !== null && top.id !== this.lastId && !this.open) {
+      if (top && this.lastId !== null && top.id !== this.lastId && !this.open && !narrow()) {
         this.open = true;
         store.set("actOpen", true);
       }
@@ -1817,6 +1868,8 @@ const activity = {
     const running = d.running || 0;
     const loading = tasks.length;
     const isLive = running > 0 || loading > 0;
+    el.classList.toggle("open", !!this.open);
+    el.classList.toggle("busy", running > 0);
     const badgeTxt = running && loading
       ? `${running} eksekusi · ${loading} loading`
       : running ? `${running} eksekusi jalan`
@@ -2139,8 +2192,8 @@ async function openWallets(prefillPool = "") {
         <span class="muted" id="wfScanMsg"></span>
       </div>` : "";
     const tableHead = d.routed
-      ? `<tr><th>WALLET</th><th class="r">SKOR</th><th class="r">POS</th><th class="r">WIN%</th><th class="r">FEE</th><th class="r">PNL</th></tr>`
-      : `<tr><th></th><th>WALLET</th><th class="r">SKOR</th><th class="r">POOLS</th><th class="r">MASUK</th><th class="r">KELUAR</th><th>TOP POOLS</th></tr>`;
+      ? `<tr><th>WALLET</th><th class="r">SKOR</th><th class="r">POS</th><th class="r">WIN%</th><th class="r">FEE</th><th class="r">PNL</th><th></th></tr>`
+      : `<tr><th></th><th>WALLET</th><th class="r">SKOR</th><th class="r">POOLS</th><th class="r">MASUK</th><th class="r">KELUAR</th><th>TOP POOLS</th><th></th></tr>`;
     const tableBody = rows.map(w => d.routed
       ? `<tr>
           <td><a href="${addrUrl(w.wallet)}" target="_blank" rel="noopener">${w.starred ? "★ " : ""}${short(w.wallet)}</a>${w.label ? ` <span class="badge pos">${esc(w.label)}</span>` : ""}</td>
@@ -2149,6 +2202,7 @@ async function openWallets(prefillPool = "") {
           <td class="r">${w.winRate != null ? w.winRate + "%" : "–"}</td>
           <td class="r">${mU(w.feeUsd)}</td>
           <td class="r ${w.pnlUsd > 0 ? "pos" : w.pnlUsd < 0 ? "neg" : ""}">${mU(w.pnlUsd)}</td>
+          <td><button class="btn mini" data-wfrace="${esc(w.wallet)}">Uji di Arena</button></td>
         </tr>`
       : `<tr>
           <td><button class="btn mini" data-wfstar="${esc(w.wallet)}" data-starred="${w.starred ? "1" : "0"}" title="Star / beri label wallet ini">${w.starred ? "★" : "☆"}</button></td>
@@ -2158,6 +2212,7 @@ async function openWallets(prefillPool = "") {
           <td class="r pos">${mU(w.addUsd)}</td>
           <td class="r neg">${mU(w.removeUsd)}</td>
           <td class="muted">${esc((w.topPools || []).join(", ") || "–")}</td>
+          <td><button class="btn mini" data-wfrace="${esc(w.wallet)}">Uji di Arena</button></td>
         </tr>`
     ).join("");
     $("#modalCard").innerHTML = `
@@ -2192,6 +2247,17 @@ async function openWallets(prefillPool = "") {
         }
       };
     }
+    $("#modalCard").querySelectorAll("[data-wfrace]").forEach(b => {
+      b.onclick = async () => {
+        b.disabled = true; b.textContent = "Baca range…";
+        try {
+          const s = await post("/api/paper-arena/wallet", { wallet: b.dataset.wfrace });
+          if (!s.ok) throw Error(s.error || "gagal");
+          closeModal(); setView("arena");
+          toast(`Race ${s.symbol} mulai: range wallet itu ${s.lo}% sampai ${s.hi > 0 ? "+" : ""}${s.hi}%${s.approx ? " (perkiraan)" : ""}, lawan 5 strategi TA. Pakai uang mainan.`);
+        } catch (e) { b.disabled = false; b.textContent = "Uji di Arena"; toast("✗ " + (e.message || e)); }
+      };
+    });
     $("#modalCard").querySelectorAll("[data-wfstar]").forEach(b => {
       b.onclick = async () => {
         const wallet = b.dataset.wfstar;
@@ -2398,6 +2464,7 @@ function openTightPlan(pool) {
       <label>slippage bps <input id="pSlip" value="${g.slippageBps || 100}" style="width:60px" inputmode="numeric"></label>
     </div>
     <div id="pBody" class="muted" style="margin:10px 0">Hitung…</div>
+    <p id="pWire" class="muted wire-line hidden"></p>
     <div class="aform">
       <label>Kalau harga NAIK lewat atas range <select id="pAbove"><option value="hold">diam</option><option value="reentry">re-entry (range sama, quote saja)</option><option value="close">close + swap → ${esc(swapTo(card))}</option></select></label>
       <label>Kalau harga TURUN lewat bawah range <select id="pBelow"><option value="hold">diam</option><option value="reentry">re-entry (range sama, quote saja)</option><option value="close">close + swap → ${esc(swapTo(card))}</option></select></label>
@@ -2405,10 +2472,11 @@ function openTightPlan(pool) {
       <label>Stop loss, PnL ≤ −<span><input id="pSl" placeholder="off" inputmode="decimal"> %</span></label>
       <label>📈 Trailing stop (aktif +% / turun −%) <span><input id="pTrStart" placeholder="0" style="width:52px" inputmode="decimal">% / −<input id="pTrDrop" placeholder="off" style="width:52px" inputmode="decimal">%</span></label>
     </div>
-    <p class="muted">Rule di atas langsung nempel ke posisi yang kebuka (bisa diubah di Portfolio). Di practice mode tidak ada posisi yang dibuat, jadi rule tidak dipasang.</p>
+    <p class="muted">Rule di atas nempel ke posisi ini begitu kebaca di portfolio (bisa diubah di sana). Di practice mode tidak ada posisi yang dibuat, jadi rule tidak dipasang.</p>
     <div class="acts"><button class="btn go" id="pGo" ${trade.ready() ? "" : "disabled"} title="${esc(trade.why())}">${trade.ready() ? (practice() ? "🧪 Simulasi" : "⚡ Buka tight") : "🔒 " + esc(trade.why())}</button><span class="spacer"></span><button class="btn" id="pClose">Tutup</button></div>
     <div class="res" id="pMsg"></div>`;
   $("#modal").classList.remove("hidden");
+  wireLine("#pWire");
   $("#pAbove").value = tightPref("elyterm.tightAbove", "hold");
   $("#pBelow").value = tightPref("elyterm.tightBelow", "hold");
   $("#pClose").onclick = closeModal;
@@ -2455,7 +2523,7 @@ function openTightPlan(pool) {
       if (!$("#pMsg")) return;
       setTimeout(() => { const m = $("#pMsg"); if (m) m.scrollIntoView({ block: "nearest" }); }, 0);
       $("#pMsg").innerHTML = s.ok
-        ? `${stepsHtml(s)}<br>${s.dryRun ? "✓ Simulasi lolos." : `✓ Tight kebuka${(s.positions || []).length ? ": NFT #" + s.positions.join(", #") : ""}${s.ruleArmed ? " · auto terpasang" : ""}.`}${practiceNote(s)}`
+        ? `${stepsHtml(s)}<br>${s.dryRun ? "✓ Simulasi lolos." : `✓ Tight kebuka${(s.positions || []).length ? ": NFT #" + s.positions.join(", #") : ""}.${ruleSaid(s)}`}${practiceNote(s)}`
         : `<span class="neg">✗ ${esc(s.stage || "")} ${esc(s.error || "gagal")}${s.sent ? "<br>Sebagian transaksi sudah terkirim (token ada di wallet). Cleanup bisa jual balik." : ""}</span>`;
       if (s.ok && !s.dryRun) { loadPortfolio(true); setTimeout(() => loadPortfolio(true), 6000); }
     } catch (e) { if ($("#pMsg")) $("#pMsg").innerHTML = `<span class="neg">✗ ${esc(e.message || e)}</span>`; }
@@ -2465,6 +2533,7 @@ function openTightPlan(pool) {
 document.addEventListener("click", e => { const b = e.target.closest("[data-tightopen]"); if (b) openTightPlan(b.dataset.tightopen); });
 function setView(v) {
   if (v === "pro" && chainId() !== "solana") v = "pools";      // DLMM Pro only exists inside Solana
+  if (v === "home" && !narrow()) v = "portfolio";              // "Posisi lo" is the phone's first screen
   state.view = v;
   document.querySelectorAll(".tab").forEach(b => b.classList.toggle("on", b.dataset.view === v));
   $("#viewPools").classList.toggle("hidden", v !== "pools");
@@ -2474,18 +2543,23 @@ function setView(v) {
   $("#viewPro")?.classList.toggle("hidden", v !== "pro");
   document.body.classList.toggle("prov", v === "pro");
   document.body.classList.toggle("pf", v === "portfolio");
-  document.body.classList.toggle("tight", v === "tight" || v === "arena" || v === "pro");
-  store.set("view", v);
+  document.body.classList.toggle("tight", v === "tight" || v === "arena" || v === "pro" || v === "notes");
+  $("#viewHome")?.classList.toggle("hidden", v !== "home");
+  $("#viewNotes")?.classList.toggle("hidden", v !== "notes");
+  document.body.dataset.view = v;
+  if (!narrow()) store.set("view", v);                          // shared with the Mac: the phone always starts on its positions
   paintBottom();
   if (v === "portfolio" && !state.pf && $("#wallet").value.trim()) loadPortfolio();
   if (v === "tight") loadTight();
   window.PaperArena?.show(v === "arena");
   window.DlmmPro?.show(v === "pro");
+  window.Phone?.show(v);
 }
 function paintBottom() {
-  document.querySelectorAll("#bottomnav button").forEach(b => b.classList.toggle("on",
-    b.dataset.view !== "pools" ? state.view === b.dataset.view
-      : state.view === "pools" && state.mode === b.dataset.m));
+  const tab = { portfolio: "home", tight: "pools", pro: "pools" }[state.view] || state.view;
+  document.querySelectorAll("#bottomnav button").forEach(b => b.classList.toggle("on", b.dataset.view === tab));
+  document.querySelectorAll("#poolTabs button").forEach(b => b.classList.toggle("on",
+    b.dataset.view === state.view && (!b.dataset.m || b.dataset.m === state.mode)));
 }
 function paintBell() {
   const b = $("#bellBtn");
@@ -2619,11 +2693,11 @@ if ($("#walletsBtn")) $("#walletsBtn").onclick = () => openWallets();
 if ($("#walletsBtn2")) $("#walletsBtn2").onclick = () => openWallets();
 $("#loadWallet").onclick = () => loadPortfolio(true);
 $("#wallet").addEventListener("keydown", e => { if (e.key === "Enter") loadPortfolio(true); });
-document.querySelectorAll("#bottomnav button").forEach(b => b.onclick = () => {
+document.querySelectorAll("#bottomnav button, #poolTabs button").forEach(b => b.onclick = () => {
   document.body.classList.remove("sheet");
-  if (b.dataset.view !== "pools") return setView(b.dataset.view);
-  setView("pools");
-  setMode(b.dataset.m);
+  setView(b.dataset.view);
+  if (b.dataset.m) setMode(b.dataset.m);
+  scrollTo(0, 0);
 });
 
 (async function init() {
@@ -2659,10 +2733,10 @@ document.querySelectorAll("#bottomnav button").forEach(b => b.onclick = () => {
   if (ver && ver.commit) { $("#ver").textContent = ver.commit; $("#ver").title = `versi ${ver.commit} · ${ver.date} · branch ${ver.branch}`; }
   paintWallet();
   $("#wallet").value = (trade.info && trade.info.wallet) || store.get("wallet", "") || (state.cfg && state.cfg.wallet) || "";
-  try { setView(store.get("view", "pools")); } catch (e) { setView("pools"); }
+  try { setView(narrow() ? "home" : store.get("view", "pools")); } catch (e) { setView("pools"); }
   await pools;
   loadWatch();
-  if ($("#wallet").value.trim()) loadPortfolio();
+  if ($("#wallet").value.trim()) loadPortfolio().then(() => window.Phone?.resume());
   const every = Math.max(1, +((state.cfg && state.cfg.cfg && state.cfg.cfg.web && state.cfg.cfg.web.refreshMin) || 2)) * 60000;
   const beat = () => { if (!document.hidden) fetch("/api/heartbeat").catch(() => {}); };
   beat();

@@ -234,5 +234,21 @@ class Tape(Base):
         self.assertEqual(lptape.get_smart_wallets(self.dir, "ink")["totalWallets"], 1)
 
 
+class Rewards(Base):
+    def test_gauge_rewards_join_the_fees(self):
+        rows = lambda: {"rows": [{"feesUsd": 1.0, "rewards": [{"token": "0xaa", "symbol": "xAERO", "amount": 10.0}]}, {"feesUsd": 2.0}]}
+        pairs = [{"baseToken": {"address": "0xAA"}, "priceUsd": "0.4", "liquidity": {"usd": 900}}, {"baseToken": {"address": "0xAA"}, "priceUsd": "9", "liquidity": {"usd": 5}},
+                 {"baseToken": {"address": "0xbb"}, "priceUsd": "7", "liquidity": {"usd": 9999}}]
+        with patch.dict(engine._REWARD_PX, clear=True), patch.object(engine, "http_json", return_value=pairs) as web_read:
+            for _ in range(2):
+                res = rows()
+                engine._price_rewards(res)
+            self.assertEqual(([r["feesUsd"] for r in res["rows"]], res["rows"][0]["rewardUsd"], web_read.call_count), ([5.0, 2.0], 4.0, 1))
+        with patch.dict(engine._REWARD_PX, clear=True), patch.object(engine, "http_json", side_effect=OSError):
+            res = rows()
+            engine._price_rewards(res)
+        self.assertEqual((res["rows"][0]["feesUsd"], len(res["warnings"])), (1.0, 1))
+
+
 if __name__ == "__main__":
     unittest.main()

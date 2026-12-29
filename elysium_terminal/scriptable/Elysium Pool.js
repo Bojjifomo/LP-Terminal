@@ -484,7 +484,7 @@ function markClones(rows) {
 }
 
 // ----------------------------- entry check ----------------------------------
-// Port of elysium_terminal/filters.py: gates must pass, flags are warnings.
+// Port of lp_terminal/core/filters.py: gates must pass, flags are warnings.
 function evaluate(r) {
   const g = SETTINGS.gates, f = SETTINGS.flags, gates = [], flags = [];
   const fee = r.lpFeePct;

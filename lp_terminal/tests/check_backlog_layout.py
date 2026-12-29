@@ -74,6 +74,9 @@ def main(shots: Path | None):
 
                 page.route("**/*", route)
                 page.goto(url)
+                if w < 761:                                    # the phone starts on its positions
+                    page.wait_for_selector("#viewHome .ph-top")
+                    page.click("#bottomnav [data-view=pools]")
                 page.wait_for_selector(".pcard" if w < 761 else "#pools tr[data-pool]")
                 look("ops", "#ops")
                 ok(page.evaluate("document.querySelector('#ops').offsetHeight") <= (110 if w < 761 else 60), "ops bar height")
@@ -89,6 +92,9 @@ def main(shots: Path | None):
                     if any("sengaja" in e["msg"] for e in backlog.view()["errors"]):
                         break
                     page.wait_for_timeout(50)
+                if w < 761:                                    # on the phone the log opens from Catatan
+                    page.click("#bottomnav [data-view=notes]")
+                    page.click("#viewNotes [data-do=activity]")
                 page.click("#actPanel [data-backlog]")
                 page.wait_for_selector("#blList details")
                 ok(page.inner_text("#backlogBtn") == "Backlog · 2", "badge " + page.inner_text("#backlogBtn"))

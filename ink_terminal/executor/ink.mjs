@@ -3,6 +3,7 @@
 import { pathToFileURL } from "node:url";
 import { executionFailure, broadcast, receipt, limit, checkQuote, checkTick, floorAmount, withdrawal, waitForDelta, minimum } from "../../lp_terminal/executors/evm/safety.mjs";
 import * as L from "./lib.mjs";
+import * as G from "./gauge.mjs";
 
 const { ethers, ZERO, WETH, USDT0, refuse } = L;
 const GAS_RESERVE = 300000000000000n;                 // 0.0003 ETH always stays in the wallet for gas
@@ -134,9 +135,10 @@ async function readPositions(meta, ids, owner, provider) {
     }
     const npm = new ethers.Contract(meta.dex.npm, L.NPM_ABI[meta.dex.slipstream], provider);
     const [p, who] = await Promise.all([npm.positions(id), npm.ownerOf(id)]);
-    if (p.token0.toLowerCase() !== meta.token0 || p.token1.toLowerCase() !== meta.token1 || Number(p.tier) !== meta.tier || who.toLowerCase() !== owner.toLowerCase())
-      throw refuse(`Posisi #${id} bukan dari pool atau wallet ini.`);
-    return { id: BigInt(id), liquidity: p.liquidity, tickLower: Number(p.tickLower), tickUpper: Number(p.tickUpper) };
+    if (p.token0.toLowerCase() !== meta.token0 || p.token1.toLowerCase() !== meta.token1 || Number(p.tier) !== meta.tier) throw refuse(`Posisi #${id} bukan dari pool atau wallet ini.`);
+    const gauge = who.toLowerCase() === owner.toLowerCase() ? null : await G.gaugeHolding(meta, id, who, owner, provider);
+    if (!gauge && who.toLowerCase() !== owner.toLowerCase()) throw refuse(`Posisi #${id} bukan dari pool atau wallet ini.`);
+    return { id: BigInt(id), gauge, liquidity: p.liquidity, tickLower: Number(p.tickLower), tickUpper: Number(p.tickUpper) };
   }));
 }
 
@@ -323,6 +325,14 @@ async function portfolio(owner, provider, known) {
       return { meta, id, liquidity: p.liquidity, lo: Number(p.tickLower), hi: Number(p.tickUpper), fees: [c.amount0, c.amount1] };
     }));
   }
+  const parked = await G.stakedOf(owner, provider).catch(() => { warnings.push("Posisi yang di-stake di gauge belum kebaca, refresh sekali lagi"); return []; });
+  for (const { dex, gauge, id, factory } of parked) jobs.push(add(`${dex.name} (stake)`, async () => {
+    const p = await new ethers.Contract(dex.npm, L.NPM_ABI[true], provider).positions(id);
+    const meta = await metaOf((await new ethers.Contract(factory, L.FACTORY_ABI[true], provider).getPool(p.token0, p.token1, p.tier)).toLowerCase());
+    const rewards = await G.pending(meta, gauge, id, owner, provider);
+    if (!rewards) warnings.push(`${dex.name} #${id}: reward gauge belum kebaca`);
+    return { meta, id, gauge, rewards: rewards || [], liquidity: p.liquidity, lo: Number(p.tickLower), hi: Number(p.tickUpper), fees: [0n, 0n] };
+  }));
   const v4 = await discoverV4(owner, known, provider);
   if (!v4.complete) warnings.push("Uniswap v4: belum semua NFT ketemu, refresh sekali lagi");
   const pm = new ethers.Contract(L.V4_PM, L.V4_PM_ABI, provider), sv = new ethers.Contract(L.V4_SV, L.V4_SV_ABI, provider), M256 = (1n << 256n) - 1n;
@@ -355,6 +365,12 @@ async function portfolio(owner, provider, known) {
       return { tokenId: String(it.id), tickLower: it.lo, tickUpper: it.hi, liquidity: String(it.liquidity), inRange,
         valueUsd: +usdOf(...L.amountsOf(it.liquidity, meta.tick, it.lo, it.hi)).toFixed(4), feesUsd: +usdOf(...it.fees).toFixed(4) };
     });
+    const owed = new Map(), staked = list.filter(it => it.gauge).length;
+    for (const r of list.flatMap(it => it.rewards || [])) owed.set(r.token, (owed.get(r.token) || 0n) + BigInt(r.raw));
+    const rewards = await Promise.all([...owed].map(async ([token, raw]) => {
+      const c = erc20(token, provider), [dec, symbol] = await Promise.all([c.decimals(), c.symbol().catch(() => "reward")]);
+      return { token, symbol: String(symbol).slice(0, 16), amount: Number(raw) / 10 ** Number(dec) };
+    }));
     const sum = f => positions.reduce((s, p) => s + p[f], 0), lo = Math.min(...positions.map(p => p.tickLower)), hi = Math.max(...positions.map(p => p.tickUpper));
     const price = px(meta.tick), [min, max] = [px(lo), px(hi)].sort((a, b) => a - b), inRangeCount = positions.filter(p => p.inRange).length;
     const state = inRangeCount || (meta.tick >= lo && meta.tick < hi) ? "in" : below === positions.length ? "below" : "above";
@@ -362,7 +378,7 @@ async function portfolio(owner, provider, known) {
     const cap = p => supply > 0 ? +(supply * p).toFixed(2) : null;
     return { id: `ink-${meta.dex.key}-${positions[0].tokenId}`, dex: meta.dex.key, dexName: meta.dex.name, npm: meta.dex.npm, pool: meta.pool, symbol: meta.baseSymbol, token: meta.base,
       quote: meta.quote, quoteSymbol: meta.quoteSymbol, quoteUsd: qUsd, lpFeePct: meta.fee / 10000, tickSpacing: meta.tickSpacing, hooks: meta.isV4 ? meta.key.hooks : ZERO, v4Key: meta.isV4 ? meta.key : null,
-      positions, posCount: positions.length, inRangeCount, ofPool: 1, nth: 1, kind: positions.length > 1 ? "ladder" : "range", state, tick: meta.tick, tickLower: lo, tickUpper: hi,
+      ...(staked ? { staked, rewards } : {}), positions, posCount: positions.length, inRangeCount, ofPool: 1, nth: 1, kind: positions.length > 1 ? "ladder" : "range", state, tick: meta.tick, tickLower: lo, tickUpper: hi,
       valueUsd: +sum("valueUsd").toFixed(2), feesUsd: +sum("feesUsd").toFixed(2), feesTokenUsd: +tokenFee.toFixed(2), priceUsd: price, rangeMin: min, rangeMax: max,
       rangePct: +((price - min) / (max - min) * 100).toFixed(2), widthPct: +((max - min) / min * 100).toFixed(2),
       edgePct: state === "in" ? +(Math.min(price - min, max - price) / price * 100).toFixed(2) : null, abovePct: state === "above" ? +((price - max) / max * 100).toFixed(2) : null,
@@ -450,12 +466,15 @@ export async function run(a) {
 
   const held = await balanceOf(meta.base, owner, provider), heldQ = await balanceOf(meta.quote, owner, provider);
   const outUsd = action === "closeswap" ? L.quoteUsd(meta, L.STABLES.has(meta.quote) ? 1 : await L.ethUsd(provider)) : null;   // before closing: a missing price stops here
-  const got = await withdraw(meta, olds, action === "claim", signer), txs = [got.hash];
+  const parked = olds.some(p => p.gauge), gauge = !parked ? { txs: [], rewards: [] } : await (action === "claim" ? G.harvest : G.unstake)(meta, olds, signer, receipt, progress);
+  const own = action === "claim" ? olds.filter(p => !p.gauge) : olds;                                 // a staked NFT has no swap fee to collect
+  const got = own.length ? await withdraw(meta, own, action === "claim", signer) : { hash: null, base: 0n, quote: 0n }, txs = [...gauge.txs, got.hash].filter(Boolean);
   const eth = L.STABLES.has(meta.quote) ? 1 : await L.ethUsd(provider).catch(() => null);
   const basePx = (() => { const p = 1.0001 ** meta.tick * 10 ** (meta.dec0 - meta.dec1); return meta.quoteIs0 ? 1 / p : p; })();
   const usdOf = (token, raw) => eth ? +(Number(raw) / 10 ** (token === meta.base ? meta.baseDec : meta.quoteDec) * (token === meta.base ? basePx : 1) * eth).toFixed(2) : null;
   const worth = eth ? +(usdOf(meta.base, got.base) + usdOf(meta.quote, got.quote)).toFixed(2) : null;
-  const done = { ok: true, dex: meta.dex.name, pool: meta.pool, ids, txs, received: { [meta.base]: String(got.base) }, ...(action === "claim" ? { claimedUsd: worth } : { outUsd: worth }) };
+  const done = { ok: true, dex: meta.dex.name, pool: meta.pool, ids, txs, received: { [meta.base]: String(got.base) }, ...(parked ? { rewards: gauge.rewards } : {}),
+    ...(gauge.loose?.length ? { note: `Reward masuk, tapi NFT #${gauge.loose.join(", #")} belum ke-stake lagi. NFT-nya aman di wallet.` } : {}), ...(action === "claim" ? { claimedUsd: worth } : { outUsd: worth }) };
   if (action === "close" || action === "claim") return done;
 
   const settle = async (token, before, amount) => token === ZERO ? amount : waitForDelta(() => balanceOf(token, owner, provider), before, amount);

@@ -4,6 +4,8 @@ import test from "node:test";
 import * as L from "../../ink_terminal/executor/lib.mjs";
 import { nativeReceived, received } from "../../ink_terminal/executor/ink.mjs";
 
+import { gaugeHolding, pending, rewardsIn, stakedOf } from "../../ink_terminal/executor/gauge.mjs";
+
 const T = "0x" + "11".repeat(20), ME = "0x" + "22".repeat(20);
 const meta = (quoteIs0, tick = 1000, tickSpacing = 60) => ({ tick, tickSpacing, quoteIs0, quoteDec: 18, quoteSymbol: "ETH" });
 
@@ -81,4 +83,38 @@ test("native proceeds add back L2 gas and the L1 fee, tolerate dust, refuse a re
   assert.equal(await nativeReceived(rc, ME, provider(hex(base + 100n - 25n)), now), 100n);
   assert.equal(await nativeReceived(rc, ME, provider(hex(base - 26n)), now), 0n);
   await assert.rejects(nativeReceived(rc, ME, provider(hex(base - 10n ** 15n)), now));
+});
+
+// ---- staked NFTs ----
+const { ethers } = L, G1 = "0x" + "33".repeat(20), RWD = "0x" + "44".repeat(20), AERO = Object.entries(L.V3_DEXS).find(([, d]) => d.key === "aero-v3");
+const pad = a => ethers.zeroPadValue(a, 32), xfer = (token, to, n) => ({ address: token, topics: [ethers.id("Transfer(address,address,uint256)"), pad(G1), pad(to)], data: ethers.toBeHex(n, 32) });
+const chainWith = (answers, simulate) => {
+  const mc = new ethers.Interface(["function aggregate3((address target, bool allowFailure, bytes callData)[] calls) view returns ((bool success, bytes returnData)[])"]);
+  return { _isProvider: true, getNetwork: async () => ({ chainId: 57073n }), resolveName: async n => n, send: simulate,
+    call: async tx => mc.encodeFunctionResult("aggregate3", [mc.decodeFunctionData("aggregate3", tx.data)[0].map(c => { const a = answers(c.target.toLowerCase(), c.callData.slice(0, 10), c.callData); return [a != null, a ?? "0x"]; })]) };
+};
+const id4 = s => ethers.id(s).slice(0, 10), word = v => ethers.toBeHex(v, 32), abi = ethers.AbiCoder.defaultAbiCoder();
+
+test("staked NFTs are found through every gauge", async () => {
+  const p = chainWith((to, f) => f === id4("allPoolsLength()") ? word(to === AERO[0] ? 2 : 0) : f === id4("allPools(uint256)") ? pad(T) : f === id4("gauge()") ? (to === T ? pad(G1) : null)
+    : f === id4("stakedValues(address)") ? abi.encode(["uint256[]"], [[7n, 9n]]) : null);
+  const got = await stakedOf(ME, p);
+  assert.deepEqual(got.slice(0, 2).map(x => [x.id, x.gauge, x.dex.key]), [[7n, G1, "aero-v3"], [9n, G1, "aero-v3"]]);
+  await assert.rejects(stakedOf(ME, chainWith(() => null)), "an unread list is not an empty one");
+});
+
+test("only the pool's own gauge may hold the NFT, and only for this wallet", async () => {
+  const m = { pool: T, dex: AERO[1] }, p = mine => chainWith((to, f) => f === id4("gauge()") ? pad(G1) : f === id4("stakedContains(address,uint256)") ? word(mine) : null);
+  assert.equal(await gaugeHolding(m, 7n, G1, ME, p(1)), G1);
+  assert.equal(await gaugeHolding(m, 7n, G1, ME, p(0)), null);
+  assert.equal(await gaugeHolding(m, 7n, RWD, ME, p(1)), null);
+});
+
+test("reward: asked where the gauge answers, else read from a replayed withdrawal, else unknown", async () => {
+  const m = { token0: T, token1: L.WETH }, velo = chainWith((to, f) => f === id4("earned(address,uint256)") ? word(5) : pad(RWD));
+  assert.deepEqual(await pending(m, G1, 7n, ME, velo), [{ token: RWD, raw: "5" }]);
+  const sim = status => async method => { assert.equal(method, "eth_simulateV1"); return [{ calls: [{ status, logs: [xfer(RWD, ME, 8n), xfer(T, ME, 99n), xfer(RWD, G1, 3n)] }] }]; };
+  assert.deepEqual(await pending(m, G1, 7n, ME, chainWith(() => null, sim("0x1"))), [{ token: RWD, raw: "8" }]);
+  assert.equal(await pending(m, G1, 7n, ME, chainWith(() => null, sim("0x0"))), null);
+  assert.deepEqual(rewardsIn([xfer(RWD, ME, 1n), xfer(RWD, ME, 2n)], m, ME), [{ token: RWD, raw: "3" }]);
 });

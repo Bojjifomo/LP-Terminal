@@ -5,10 +5,11 @@ from contextvars import ContextVar
 sign_deadline = ContextVar("sign_deadline", default=0)
 operation_id = ContextVar("execution_operation", default="")
 _trace = ContextVar("execution_trace", default="")
+rpc_env = ContextVar("execution_rpc", default=None)      # another RPC for this one attempt, see rpc_switch.py
 
 
 def child_env(env):
-    return {**env, "LP_EXEC_TRACE": _trace.get(),
+    return {**env, **(rpc_env.get() or {}), "LP_EXEC_TRACE": _trace.get(),
             "LP_SIGN_DEADLINE_MS": str(sign_deadline.get() or "")}
 
 
@@ -183,6 +184,7 @@ def guarded(directory, chain, action, params, execute):
         if fingerprint in recent:
             return {**busy, "error": "Duplicate operation"}
         record = dict(chain=chain, action=action, id=str(params.get("id") or "")[:120],
+                      pool=str(params.get("pool") or "")[:120],
                       operationId=uuid.uuid4().hex, started=time.time(), status="running", recent=recent)
         if chain == "solana":
             record.update(fingerprint=fingerprint, explicitKey=bool(key), auto=bool(params.get("_auto")))

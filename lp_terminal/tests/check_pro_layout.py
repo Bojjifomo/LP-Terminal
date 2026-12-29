@@ -119,7 +119,7 @@ def main(shots: Path | None):
                 if shots:
                     page.screenshot(path=str(shots / f"pro-{name}-{w}.png"), full_page=True)
 
-            nav = "#bottomnav" if w < 761 else "nav:not(.bottomnav)"
+            nav = "#poolTabs" if w < 761 else "nav:not(.bottomnav)"
             page.route("**/*", route)
             page.goto(url)
             page.wait_for_selector("html[data-chain=elysium]")
@@ -132,6 +132,8 @@ def main(shots: Path | None):
             mode["v"] = "real"
             if page.locator("#actPanel .actlist").is_visible():
                 page.click("#actPanel [data-acttoggle]") if page.locator("#actPanel [data-acttoggle]").count() else page.locator("#actPanel > *").first.click()
+            if w < 761:
+                page.click("#bottomnav [data-view=pools]")
             page.click(f"{nav} [data-view=pro]")
             page.wait_for_selector("#viewPro .pa-state.err")
             ok("offline" in page.inner_text("#dpMain"), "offline message")
@@ -212,10 +214,12 @@ def main(shots: Path | None):
             page.wait_for_timeout(200)
             ok(posted[-1] == ("/api/pro/race/close", {"id": "r1"}), "close sent")
             ok(not page.locator("#stWallet").is_visible(), "regular wallet numbers hidden here")
-            page.click(f"{nav} [data-view=portfolio]")
+            page.click("#bottomnav [data-view=home]" if w < 761 else f"{nav} [data-view=portfolio]")
             ok(not page.locator("#viewPro").is_visible() and page.evaluate("!document.body.classList.contains('prov')"), "leaving the section")
 
             # remembered view must not open a section another chain doesn't have
+            if w < 761:
+                page.click("#bottomnav [data-view=pools]")
             page.click(f"{nav} [data-view=pro]")
             page.keyboard.press("5")
             page.wait_for_selector("html[data-chain=ink]")

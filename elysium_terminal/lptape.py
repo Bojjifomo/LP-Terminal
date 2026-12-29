@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 
 from . import chain
-from .keccak import topic
+from lp_terminal.adapters.evm.keccak import topic
 
 T_MODIFY = topic("ModifyLiquidity(bytes32,address,int24,int24,int256,bytes32)")
 T_MINT = topic("Mint(address,address,int24,int24,uint128,uint256,uint256)")

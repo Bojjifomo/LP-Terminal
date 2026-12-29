@@ -28,7 +28,7 @@ PARAMS = ("pool", "id", "ids", "symbol", "token", "usd", "sol", "slices", "top",
           "slippageBps", "pct", "to", "via", "maxloss", "minusd", "_auto", "_convert")
 RESULT = ("status", "stage", "reason", "error", "swapError", "note", "sent", "retryable", "requiresAttention", "notReady", "locked",
           "hash", "hashes", "completedStages", "failedPosition", "leftover", "left", "ladder", "delivery", "programCode", "logs")
-_SECRET = re.compile(r"(PRIVATE|SECRET|KEYPAIR|MNEMONIC|SEED|TOKEN|PASSWORD|API_?KEY|_KEY$|_PIN$|_RPC_URL$|_RPC_URLS$)", re.I)
+_SECRET = re.compile(r"(PRIVATE|SECRET|KEYPAIR|MNEMONIC|SEED|TOKEN|PASSWORD|API_?KEY|_KEY$|_PIN$|NTFY_TOPIC$|_RPC_URL$|_RPC_URLS$)", re.I)
 
 _lock = threading.RLock()
 _op: contextvars.ContextVar = contextvars.ContextVar("backlog_op", default=None)

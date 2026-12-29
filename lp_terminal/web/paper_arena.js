@@ -94,8 +94,8 @@ window.PaperArena = (function () {
   function races() {
     const you = r => r.strategies.find(s => s.id === "you"), best = r => r.strategies.filter(s => s.id !== "you").sort((a, b) => b.netUsd - a.netUsd)[0];
     const line = r => { const y = you(r), b = best(r); return `<button class="pa-race" data-race="${esc(r.id)}" aria-pressed="${r.id === sel}">
-        <span><b>${esc(r.symbol)}</b><small>${esc(chainName[r.chain])} · ${usd(r.capitalUsd)} · ${esc({ real: "posisi real", practice: "practice", standalone: "manual", sample: "contoh" }[r.source] || r.source)}</small></span>
-        <span class="pa-num ${y ? tone(y.netUsd) : ""}"><small>Lu</small>${y ? signed(y.netUsd) : "–"}</span><span class="pa-num ${tone(b.netUsd)}"><small>${esc(b.name)}</small>${signed(b.netUsd)}</span>
+        <span><b>${esc(r.symbol)}</b><small>${esc(chainName[r.chain])} · ${usd(r.capitalUsd)} · ${esc({ real: "posisi real", practice: "practice", standalone: "manual", wallet: "range wallet lain", sample: "contoh" }[r.source] || r.source)}</small></span>
+        <span class="pa-num ${y ? tone(y.netUsd) : ""}"><small>${r.source === "wallet" ? "Wallet" : "Lu"}</small>${y ? signed(y.netUsd) : "–"}</span><span class="pa-num ${tone(b.netUsd)}"><small>${esc(b.name)}</small>${signed(b.netUsd)}</span>
         <span class="pa-num"><small>${r.live ? "berjalan" : esc(r.reason)}</small>${hours(r.hours)}</span><span class="pa-tag">${r.live ? (r.error ? "error" : r.feedStatus === "rate_limited" || r.feedStatus === "stale" ? "candle telat" : "jalan") : "terkunci"}</span></button>`; };
     const wait = p => `<div class="pa-race wait"><span><b>${esc(p.symbol)}</b><small>${esc(chainName[p.chain])} · ${usd(p.capitalUsd)}</small></span><span class="${p.failed ? "neg" : "muted"}">${esc(p.note)}</span><button class="btn" data-close="${esc(p.id)}">Batalkan</button></div>`;
     const n = data.pending.length + data.open.length + data.closed.length;

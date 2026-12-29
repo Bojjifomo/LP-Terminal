@@ -27,7 +27,8 @@ from pathlib import Path
 from . import __version__, engines
 from dlmm_pro import api as dlmm_pro
 from ink_terminal import alerts as ink_alerts, engine as ink, preflight as ink_preflight
-from .core import execution, cockpit, preflight, problems, solana_recovery
+from .core import cashbook, execution, cockpit, limits, pending_open, preflight, problems, rpc_switch, solana_recovery
+from .core import wallet_copy, wire_signal
 from .adapters.evm.adapter import EvmAdapter
 from .adapters.solana.adapter import SolanaAdapter
 from .cli import DATA, REPO_ROOT, load_chain_config, load_env, practice_mode
@@ -266,6 +267,8 @@ def _fetch_portfolio_live(cid: str, w: str, cfg: dict, force: bool = True) -> di
         if pf is None:
             pf = ad.portfolio(w, cfg, force=force)
         preflight.observe(cid, pf)
+        _cash_seen(cid, w, pf)
+        _grant_rules(cid, w, pf)
         if pf.get("error"):
             backlog.error("baca portfolio", cid, message=str(pf["error"]))
         for warning in pf.get("warnings") or []:
@@ -364,6 +367,7 @@ def get_portfolio(chain_id: str, wallet_override: str = "", force: bool = False)
         "closed": _recent_closes(cid),
         "autoCheckSec": max(30, int(float(cfg["web"].get("autoExitCheckMin", 1)) * 60)),
         "practice": practice_mode(),
+        "phone": notify.channels(),
         "exitsCfg": cfg.get("exits") or {},
         "tpChoices": list(TP_CHOICES),
         "presets": {k: v["label"] for k, v in AUTO_PRESETS.items()},
@@ -539,6 +543,37 @@ def _arena_before_trade(cid: str, action: str, params: dict) -> list[str]:
         return []
 
 
+def _found_pool(cid: str, pool: str) -> dict | None:
+    """A pool the list does not hold, looked up by its address. None when it is already in the list."""
+    if _cached_pool_row(cid, pool)[0] is not None or cid not in ("solana", "bnb", "ink"):
+        return None
+    search = {"solana": engines.solana_search, "bnb": engines.bnb_search, "ink": ink.search}[cid]
+    return next((r for r in search(pool, [], load_chain_config(cid)) if str(r.get("pool")).lower() == pool.lower()), None)
+
+
+def race_wallet(cid: str, body: dict) -> dict:
+    """One tap in the wallet finder: that wallet's last range against the TA strategies, on paper."""
+    wallet = str(body.get("wallet") or "")
+    opens = wallet_copy.last_opens(DATA, cid, wallet)
+    if not opens:
+        raise ValueError("Belum ada posisi wallet ini yang range-nya kebaca.")
+    arena = get_arena()
+    if not arena.feed.enabled:
+        raise ValueError("Mode offline: candle nggak bisa diambil, race nggak dimulai.")
+    pools = list(dict.fromkeys(o["pool"] for o in opens))
+    pools.sort(key=lambda p: _cached_pool_row(cid, p)[0] is None)            # stable: known pools first, then newest
+    for i, pool in enumerate(pools):
+        facts = _paper_facts(cid, pool, _found_pool(cid, pool) if i < 3 else None)
+        if facts is None:
+            continue
+        got = next(o for o in opens if o["pool"] == pool)
+        setup = {**got["setup"], "name": f"Wallet {wallet[:6]}…{wallet[-4:]}"}
+        liq = paper_arena.active_liquidity(cid, _cached_pool_row(cid, pool)[0] or {}, engines)
+        return {"ok": True, **arena.launch(facts, body.get("usd") or 500, setup=setup, source="wallet", link={"wallet": wallet}, onchain_liq=liq),
+                "symbol": facts["symbol"], "lo": setup["lo"], "hi": setup["hi"], "slices": setup["slices"], "approx": got["approx"], "openedAt": got["ts"]}
+    raise ValueError("Pool yang terakhir dipakai wallet ini nggak ada di daftar pool sekarang.")
+
+
 def _arena_after_trade(cid: str, action: str, params: dict, result: dict, ids: list[str]) -> None:
     """Start or lock the shadow race for a finished action, on another thread, with copies."""
     try:
@@ -553,11 +588,7 @@ def _arena_after_trade(cid: str, action: str, params: dict, result: dict, ids: l
                 needs_row = arena.feed.enabled and arena.settings["autoShadow"] and action in ("open", "tight-open", "reenter")
                 facts = liq = setup = None
                 if needs_row:
-                    hint = None
-                    if _cached_pool_row(cid, pool)[0] is None and cid in ("solana", "bnb", "ink"):
-                        search = {"solana": engines.solana_search, "bnb": engines.bnb_search, "ink": ink.search}[cid]
-                        hint = next((r for r in search(pool, [], load_chain_config(cid)) if str(r.get("pool")).lower() == pool.lower()), None)
-                    facts = _paper_facts(cid, pool, hint)
+                    facts = _paper_facts(cid, pool, _found_pool(cid, pool))
                     liq = paper_arena.active_liquidity(cid, _cached_pool_row(cid, pool)[0] or {}, engines)
                     setup = _trade_setup(cid, action, params)
                 usd = paper_arena.num(params.get("usd"))
@@ -696,6 +727,8 @@ def arena_post(cid: str, path: str, body: dict) -> dict:
         return {"ok": True, "settings": arena.set_settings(body)}
     if path == "/api/paper-arena/close":
         return arena.close(str(body.get("id") or ""))
+    if path == "/api/paper-arena/wallet":
+        return race_wallet(cid, body)
     if path == "/api/paper-arena/launch":
         pool = str(body.get("pool") or "")
         facts = _paper_facts(cid, pool, body.get("row"))
@@ -760,12 +793,98 @@ def _reopen_gap(raw: dict | None) -> str:
         return ""
 
 
+def _limit_refusal(action: str, params: dict) -> dict | None:
+    """The owner's total limits. Costs nothing while they are off."""
+    rules = limits.load(DATA)
+    if not any(rules.values()) or action not in ("open", "tight-open", "reenter", "flip"):
+        return None
+    with _CACHE_LOCK:
+        kept = {k: v for k, v in _PF_CACHE.items() if isinstance(v, dict)}
+    deployed = 0.0
+    for cid in chains.ALL_CHAINS:
+        wallet = str(ADAPTERS[cid].wallet_from_env() or "")
+        pf = kept.get(f"{cid}:{wallet.lower()}") or (_jload(DATA / cid / "pf_cache.json", {}) or {}).get("data") or {}
+        deployed += sum(paper_arena.num(r.get("valueUsd"), 0.0) or 0.0 for r in pf.get("rows") or [])
+    return limits.refusal(rules, action, params, deployed, cashbook.today(DATA))
+
+
+def _cash_before(cid: str, action: str, params: dict) -> dict:
+    """What cashbook.note needs about the position, read before the trade empties the portfolio cache."""
+    try:
+        row, pf, _ = _position_row(cid, params)
+        strategy = ""
+        if action in ("open", "tight-open"):
+            s = _trade_setup(cid, action, params)
+            strategy = f"Tight {s['widthPct']:g}%" if s["kind"] == "tight" else f"Ladder {s['top']:g} sampai -{s['bottom']:g}%"
+            row = {k: v for k, v in (row or {}).items() if k in ("token", "symbol", "pool", "priceUsd", "tokenUsd", "rewards")}
+        pool_row, native = _cached_pool_row(cid, str(params.get("pool") or (row or {}).get("pool") or ""))
+        row = {**{k: (pool_row or {}).get(k) for k in ("token", "symbol", "pool", "priceUsd")}, **{k: v for k, v in (row or {}).items() if v is not None}}
+        if pf is None:
+            with _CACHE_LOCK:
+                pf = next((v for k, v in _PF_CACHE.items() if k.startswith(cid + ":")), None)
+        px = {"ethUsd": next((v for k in ("ethUsd", "solUsd", "bnbUsd") if (v := (pf or {}).get(k))), None) or native}
+        return {"wallet": str(params.get("wallet") or ADAPTERS[cid].wallet_from_env() or "").strip(), "row": row, "pf": px,
+                "strategy": strategy or str((row or {}).get("kind") or "")}
+    except Exception as exc:                             # bookkeeping never stops a trade
+        backlog.error("siapin jurnal bersih", cid, exc)
+        return {}
+
+
+def _cash_after(cid: str, action: str, params: dict, result: dict, before: dict) -> None:
+    try:
+        cashbook.note(DATA, cid, action, params, result, **before)
+    except Exception as exc:
+        backlog.error("tulis jurnal bersih", cid, exc)
+
+
+def _cash_read(cid: str, method: str, args: list):
+    if engines._offline():
+        raise ValueError("Offline")
+    if cid == "solana":
+        return lptape._evm_rpc_try([lptape._solana_rpc_url()], method, args, timeout=12.0)
+    return pending_open._evm_read(cid, method, args)
+
+
+def _cash_logs(cid: str, address: str, topics: list, start: int, end: int) -> list[dict]:
+    urls = [u for u in dict.fromkeys([(os.environ.get(chains.CHAINS[cid]["envRpc"]) or "").strip(), *rpc_switch._public(cid)]) if u]
+    return lptape._evm_get_logs_chunked(urls, address, topics, start, end, chunk=10000)
+
+
+_CASH_FOUND: list[dict] = []
+
+
+def _cash_seen(cid: str, wallet: str, pf: dict) -> None:
+    try:
+        if practice_mode() or engines._offline() or wallet.lower() != str(ADAPTERS[cid].wallet_from_env() or "").lower():
+            return
+        _CASH_FOUND.extend(cashbook.seen(DATA, cid, wallet, pf))
+    except Exception as exc:
+        backlog.error("cek posisi yang ditutup di luar", cid, exc)
+
+
+def _cash_loop() -> None:
+    while True:
+        time.sleep(30)
+        try:
+            if engines._offline():
+                continue
+            while _CASH_FOUND:
+                cashbook.record_outside(DATA, [_CASH_FOUND.pop(0)], _cash_read, _cash_logs)
+            cashbook.settle(DATA, _cash_read)
+        except Exception as exc:
+            backlog.error("baca uang masuk dan keluar", None, exc)
+
+
 def _run_trade_action(chain_id: str, action: str, params: dict, decision) -> dict:
+    stop = _limit_refusal(action, params)
+    if stop:
+        return stop
     arena_ids = _arena_before_trade(chain_id, action, params)
     if practice_mode():
         res = _dispatch(chain_id, action, params)
         _arena_after_trade(chain_id, action, params, res, arena_ids)
         return res
+    cash = _cash_before(chain_id, action, params)
     seen: dict = {}
     def execute():
         if params.get("_auto") and cockpit.paused(DATA):
@@ -801,7 +920,8 @@ def _run_trade_action(chain_id: str, action: str, params: dict, decision) -> dic
                 res["swap"] = sale
         return res
     try:
-        result = execution.guarded(DATA, chain_id, action, params, backlog.watch(execute))
+        waiting = pending_open.refusal(DATA, chain_id, action, params)
+        result = waiting or execution.guarded(DATA, chain_id, action, params, backlog.watch(execute))
     except Exception as exc:
         backlog.exception(exc)
         # An unreadable trace or failed final write cannot prove non-submission.
@@ -828,7 +948,9 @@ def _run_trade_action(chain_id: str, action: str, params: dict, decision) -> dic
                 if key.startswith(chain_id + ":"):
                     del _PF_CACHE[key]
         _alert(chain_id, result.get("id") or params.get("id"), result)
+    _cash_after(chain_id, action, params, result, cash)
     _new_position(chain_id, action, params, result)
+    _wish_rule(chain_id, action, params, result)
     _arena_after_trade(chain_id, action, params, result, arena_ids)
     return result
 
@@ -853,6 +975,57 @@ def _new_position(cid: str, action: str, params: dict, result: dict) -> None:
                 STORES[cid].turn_off(gid)
     except Exception as exc:                             # the trade itself is already done
         backlog.error("matiin auto posisi baru", cid, exc)
+
+
+_wish_lock = threading.Lock()
+
+
+def _wish_rule(cid: str, action: str, params: dict, result: dict) -> None:
+    """The rules picked in the open form. The position gets them once the portfolio shows it (_grant_rules)."""
+    if not result.get("ok") or result.get("dryRun") or result.get("noop"):
+        return
+    try:
+        path = DATA / cid / "auto_wishes.json"
+        if cid in ("rh", "solana") and action in ("open", "close", "closeswap") and path.is_file():
+            with _wish_lock:                             # the id is the pool here: an old wish must not reach the next position
+                _jsave(path, [w for w in _jload(path, []) if w["pool"].lower() != str(params.get("pool") or "").lower()])
+        if action not in ("open", "tight-open"):
+            return
+        preset = AUTO_PRESETS.get(str(params.get("autoPreset") or ""))
+        rule = {k: v for k, v in (preset or params.get("rule") or {}).items() if k != "label"}
+        if auto.is_empty(auto.clean_rule(rule)):
+            return
+        with _wish_lock:
+            wishes = [w for w in _jload(path, []) if time.time() - w["t"] < 86400]
+            wishes.append({"t": time.time(), "rule": rule, "pool": str(params.get("pool") or ""), "symbol": params.get("symbol"),
+                           "ids": [str(x) for x in result.get("positions") or []], "wallet": str(ADAPTERS[cid].wallet_from_env() or "").lower()})
+            _jsave(path, wishes)
+        result["ruleArmed"] = True
+    except Exception as exc:
+        backlog.error("pasang auto posisi baru", cid, exc)
+        result["ruleError"] = "Rule auto nggak kepasang. Pasang dari tombol Auto di posisinya."
+
+
+def _grant_rules(cid: str, wallet: str, pf: dict) -> None:
+    path = DATA / cid / "auto_wishes.json"
+    if not path.is_file():
+        return
+    try:
+        with _wish_lock:
+            wishes, left = _jload(path, []), []
+            for w in wishes:
+                row = next((r for r in pf.get("rows") or [] if str(r.get("pool") or "").lower() == w["pool"].lower()
+                            and (not w["ids"] or set(w["ids"]) & {str(p.get("tokenId")) for p in r.get("positions") or []}
+                                 or str(r.get("id")) in (f"sol-{w['pool'][:10]}", f"rh-{w['pool'][:10]}"))), None)
+                if w["wallet"] != wallet.lower() or row is None:
+                    if time.time() - w["t"] < 86400:
+                        left.append(w)
+                    continue
+                STORES[cid].set_rule(str(row["id"]), w["rule"], {"pool": row.get("pool"), "symbol": row.get("symbol") or w["symbol"]}, time.time())
+            if left != wishes:
+                _jsave(path, left)
+    except Exception as exc:
+        backlog.error("pasang auto posisi baru", cid, exc)
 
 
 def _partial_claim(claim, sale):
@@ -1019,24 +1192,39 @@ _NETWORK_REFUSALS = {"rpc_degraded", "rpc_429", "rpc_circuit_open", "rpc_unsynce
                      "stale_snapshot", "expired_before_signature"}
 
 
-def _auto_cycle(chain_id: str, store, pf: dict, snapshot: dict, say=None) -> list[dict]:
+def _auto_cycle(chain_id: str, store, pf: dict, snapshot: dict, say=None, read_again=None) -> list[dict]:
     """One check of every rule. A network refusal keeps the time the price has already been out of
     range: the rule tries again at the next check instead of waiting for the whole hold time again."""
     held: dict[str, dict] = {}
+    second: dict[str, dict] = {}
+
+    def _reread(row):
+        """The position once more, a few seconds later and from the chain."""
+        fresh = read_again()
+        found = next((r for r in fresh.get("rows") or [] if r.get("id") == row["id"]), None)
+        if fresh.get("error") or fresh.get("stale") or fresh.get("degraded"):
+            found = None
+        if found is not None:
+            # Two readings agree by now, so the clock of the pre-sign check starts when the second one was done.
+            second[row["id"]] = {**fresh, "t": time.time()}
+        return found, bool(fresh.get("partial") or fresh.get("error"))
 
     def _exec(action, rule, row, decision):
         act_map = {"exit": "closeswap", "reentry": "reenter", "flip": "flip", "claim": "claim"}
-        res = run_trade_action(chain_id, act_map.get(action, action), {
-            "id": row["id"], "pool": row.get("pool"), "symbol": row.get("symbol"),
-            "ids": [p["tokenId"] for p in row.get("positions") or [] if "tokenId" in p],
-            "to": decision.get("to"), "_auto": True,
-            "_convert": decision.get("swapToken"), "token": row.get("token"),
-        }, decision=snapshot)
+        asof = second.get(row["id"], snapshot) if decision.get("confirmed") else snapshot
+        with rpc_switch.using(chain_id, int(decision.get("attempt") or 0)):
+            res = run_trade_action(chain_id, act_map.get(action, action), {
+                "id": row["id"], "pool": row.get("pool"), "symbol": row.get("symbol"),
+                "ids": [p["tokenId"] for p in row.get("positions") or [] if "tokenId" in p],
+                "to": decision.get("to"), "_auto": True,
+                "_convert": decision.get("swapToken"), "token": row.get("token"),
+            }, decision=asof)
         if res.get("notReady") and not res.get("sent") and res.get("reason") in _NETWORK_REFUSALS and rule.get("outSince"):
             held[row["id"]] = {"outSince": rule["outSince"], "outSide": rule.get("outSide")}
         return res
 
-    done = auto.run_once(store, pf.get("rows") or [], bool(pf.get("partial")), time.time(), _exec, say=say)
+    done = auto.run_once(store, pf.get("rows") or [], bool(pf.get("partial") or pf.get("error")), time.time(), _exec, say=say,
+                         reread=_reread if read_again else None)
     for gid, hold in held.items():
         rule = store.view()["rules"].get(gid) or {}
         if rule.get("status") == "armed" and not rule.get("outSince"):
@@ -1056,24 +1244,33 @@ def _chain_auto_loop(chain_id: str) -> None:
     while True:
         cfg = load_chain_config(chain_id)
         wait_s = max(30, int(float(cfg["web"].get("autoExitCheckMin", 1)) * 60))
-        time.sleep(wait_s)
+        time.sleep(auto.next_wait(store, wait_s))
         try:
             if cockpit.paused(DATA):
                 continue
             ad = ADAPTERS[chain_id]
             w, has_key = _resolve_auto_wallet(chain_id)
             if not w or not has_key:
+                auto.cannot_watch(store, "wallet", time.time())
                 continue
             tkey = f"auto:{chain_id}"
             feed.task_start(tkey, chain_id, "auto", f"[{ad.meta['short']}] Cek auto rules", detail="Evaluasi TP/SL/Trail/Claim…")
             try:
                 read_started = time.time()
-                pf = get_portfolio(chain_id, w, force=True)
+                try:
+                    pf = get_portfolio(chain_id, w, force=True)
+                except Exception:
+                    auto.cannot_watch(store, "portfolio", time.time())
+                    raise
                 stamp = pf.get("t")
                 decision_snapshot = {**pf, "t": min(read_started, stamp)
                                      if type(stamp) in (float, int) and 0 < stamp <= time.time() else 0}
 
-                _auto_cycle(chain_id, store, pf, decision_snapshot,
+                def read_again():
+                    time.sleep(3)
+                    return get_portfolio(chain_id, w, force=True)
+
+                _auto_cycle(chain_id, store, pf, decision_snapshot, read_again=read_again,
                             say=lambda txt: notify.send(f"[{ad.meta['short']}] {txt}"))
             finally:
                 feed.task_end(tkey)
@@ -1281,6 +1478,11 @@ class Handler(BaseHTTPRequestHandler):
                 scope = q.get("scope") or ch
                 rows = [{k: v for k, v in r.items() if k != "pricePath"} for r in journal.load(DATA, scope)]
                 return self._json(journal.review(rows, days))
+            if u.path == "/api/wire":
+                return self._json(wire_signal.read() if not engines._offline() else {"ok": True, "signal": None})
+            if u.path == "/api/net":
+                rules = limits.load(DATA)
+                return self._json({**cashbook.view(DATA, max(0.0, paper_arena.num(q.get("days"), 30.0) or 0.0)), "limits": rules, "today": cashbook.today(DATA)})
             if u.path == "/api/ta-range":
                 usd = paper_arena.num(q.get("usd"), 500.0)
                 return self._json(ta_view(ch, q.get("pool") or "", q, min(1e7, max(1.0, usd))))
@@ -1359,7 +1561,7 @@ class Handler(BaseHTTPRequestHandler):
         if STATIC not in f.parents or not f.is_file():
             return self._send(404, b"not found", "text/plain")
         ctype = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
-                 ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png"}.get(f.suffix, "application/octet-stream")
+                 ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".json": "application/manifest+json"}.get(f.suffix, "application/octet-stream")
         self._send(200, f.read_bytes(), ctype)
 
     def do_POST(self):
@@ -1498,6 +1700,14 @@ class Handler(BaseHTTPRequestHandler):
                 with _CACHE_LOCK:
                     _POOL_CACHE.pop(ch, None)
                 return self._json({"ok": True, "cfg": load_chain_config(ch, True)})
+            if u.path == "/api/limits":
+                try:
+                    return self._json({"ok": True, "limits": limits.save(DATA, body)})
+                except ValueError as exc:
+                    return self._json({"ok": False, "error": str(exc)}, 400)
+            if u.path == "/api/auto/notify-test":
+                return self._json({"ok": notify.send("🚨 Tes dari LP Terminal. Kalau ini nyampe, notif darurat stop loss juga nyampe."),
+                                   "phone": notify.channels()})
             if u.path == "/api/auto/global":
                 g = STORES[ch].set_global(body)
                 return self._json({"ok": True, "auto": {**STORES[ch].view(), "global": g}})
@@ -1528,7 +1738,7 @@ class Handler(BaseHTTPRequestHandler):
                 if body.get("remove"):
                     STORES[ch].set_rule(gid, {}, None, time.time())
                 else:
-                    STORES[ch].patch(gid, {"status": "armed", "msg": "dilanjutkan manual", "fails": 0, "outSince": None})
+                    STORES[ch].patch(gid, {"status": "armed", "msg": "dilanjutkan manual", "fails": 0, "outSince": None, "trouble": None, "hit": None})
                 return self._json({"ok": True, "auto": STORES[ch].view()})
             if u.path.startswith("/api/trade/"):
                 if "expectedPractice" in body and body["expectedPractice"] is not practice_mode():
@@ -1603,6 +1813,7 @@ def serve(host: str = "0.0.0.0", port: int = 8899) -> None:
                      daemon=True, name="solana-finality").start()
     threading.Thread(target=_arena_loop, daemon=True, name="paper-arena").start()
     threading.Thread(target=dlmm_pro.loop, args=(lambda: DATA,), daemon=True, name="dlmm-pro-arena").start()
+    threading.Thread(target=_cash_loop, daemon=True, name="cashbook").start()
     threading.Thread(target=_backlog_loop, daemon=True, name="backlog").start()
     threading.Thread(target=_path_loop, daemon=True, name="position-paths").start()
     for cid in chains.ALL_CHAINS:

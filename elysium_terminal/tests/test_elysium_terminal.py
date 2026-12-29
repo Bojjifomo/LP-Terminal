@@ -9,7 +9,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from elysium_terminal import activity, chain, filters, pools, portfolio, settings, web
+from lp_terminal.core import filters
+from elysium_terminal import activity, chain, pools, portfolio, settings, web
 from elysium_terminal import cli
 
 CFG = json.loads((Path(__file__).resolve().parents[1] / "config.json").read_text())
@@ -251,9 +252,13 @@ class Leftovers(unittest.TestCase):
 
     def test_close_without_sale_counts_as_done_and_is_retried(self):
         res = {"ok": False, "sent": True, "leftover": {"pool": "0xpool", "token": "0xtok", "amount": "1000"}}
-        with mock.patch.object(web, "run_trade", return_value=res):
-            out = web.do_exit({"pool": "0xpool", "positions": [{"tokenId": 7}], "symbol": "KNTQ"}, "0xw", self.cfg)
-        self.assertTrue(out["ok"])
+        with mock.patch.object(web, "run_trade", side_effect=lambda *a, **k: dict(res)):
+            row = {"pool": "0xpool", "positions": [{"tokenId": 7}], "symbol": "KNTQ"}
+            by_hand = web.do_exit(row, "0xw", self.cfg)
+            out = web.do_exit(row, "0xw", self.cfg, auto_=True)
+        self.assertFalse(by_hand["ok"])                    # a click says that the swap failed
+        self.assertIn("antrean auto-retry", by_hand["note"])
+        self.assertTrue(out["ok"])                         # a rule is finished: the sale has its own queue
         self.assertEqual(web.leftovers()["0xpool|0xtok"]["status"], "selling")
 
     def test_partial_then_sold(self):

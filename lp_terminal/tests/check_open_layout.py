@@ -57,7 +57,12 @@ def main(shots: Path | None) -> int:
                 r.fulfill(json={"ok": False, "error": "test"})
 
             page.route("**/api/trade/open*", refuse)
+            page.route("**/api/wire*", lambda r: r.fulfill(json={"ok": True, "signal": {"key": "defensive", "label": "Defensif", "headline": "Dolar kuat dan arus ETF keluar menekan pasar.",
+                "best": [{"name": "AI", "pct": 4.2}], "worst": [{"name": "Meme", "pct": -6.1}], "ageMin": 4}}))
             page.goto(f"http://127.0.0.1:{srv.server_port}/")
+            if w < 761:                                    # the phone starts on its positions
+                page.wait_for_selector("#viewHome .ph-top")
+                page.click("#bottomnav [data-view=pools]")
             page.wait_for_selector(".pcard" if w < 761 else "#pools tr[data-pool]")
             page.wait_for_function("() => trade.info")     # a late /api/config would undo the settings below
             # live wording, but nothing can be sent: the trade route above always refuses
@@ -66,6 +71,10 @@ def main(shots: Path | None) -> int:
             page.evaluate("() => { state.data.maxPositionUsd = 500; openZap(state.data.rows[0], 100); }")
             page.wait_for_selector(".rb-pick")
             ok(page.locator("#rbKeep").count() == 0, "no question before anything is typed")
+            page.wait_for_selector("#zWire >> text=Defensif")
+            ok(page.input_value("#zAuto") == "" and page.locator("#zAuto option").count() == 5, "auto starts off")
+            page.select_option("#zAuto", "scalp")
+            look("pick", "#modalCard")
             page.fill("#zBottom", "65")
             page.wait_for_selector("#rbBody >> text=Range lu −65%")
             ok("→ −65%" in page.inner_text("#zOpen"), "button names the typed range")

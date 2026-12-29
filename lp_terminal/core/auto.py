@@ -26,6 +26,11 @@ Bid-ask flip (from DLMM Flip Terminal), per rule: off / alert / auto.
   alert = say so once and show the button; auto = send it. An ask left below the price for
   staleAskHours is reported once (no fees down there).
 
+A take profit, stop loss, trailing or breakeven stop must close, or say that it cannot:
+  two readings   one odd price never closes a position: the second reading comes right after the first
+  keeps trying   a try that sent nothing is repeated, a little later each time, also after three failures
+  trouble        the rule notes why it cannot watch or close, the card shows it and the phone gets an alert
+
 A rule belongs to the position it was set on. A re-entry, a flip, or a new position in the same pool
 starts with everything off, also when it was opened outside this terminal: the PnL of the new position
 starts at zero, so an old take profit could close it while the whole trade is still at a loss.
@@ -49,6 +54,12 @@ FLIP_MODES = ("off", "alert", "auto")
 _ALIAS = {"rebalance": "reentry"}      # rules saved before re-entry replaced the two-sided rebalance
 CLAIM_MODES = ("off", "claim", "claim_swap")
 MAX_FAILS = 3
+STOPS = ("tp", "sl", "trailDrop", "beAt")            # the parts that close a position on its PnL
+STOP_TRIGGERS = ("tp", "sl", "trail", "be")
+JUMP_PCT = 5.0          # two readings further apart than this (in PnL points) need a third one
+READ_AGREE_SEC = 300    # a hit at the check before this one counts as the first reading
+BLIND_ALERT_SEC, HIT_ALERT_SEC, ALERT_AGAIN_SEC = 180, 45, 1800
+RETRY_SEC = 35          # just over the pause of the RPC circuit breaker
 GROW_SEC = 180          # a ladder can show up slice by slice right after its rule was set
 NEW_OFF = "Posisi baru, semua auto dimatiin. Nyalain lagi kalau mau."
 
@@ -153,6 +164,16 @@ def is_empty(rule: dict) -> bool:
     return (not rule.get("tp") and not rule.get("sl") and not rule.get("trailDrop") and not rule.get("beAt")
             and rule.get("above", "hold") == "hold" and rule.get("below", "hold") == "hold"
             and rule.get("flip", "off") == "off" and rule.get("claimMode", "off") == "off")
+
+
+def has_stop(rule: dict) -> bool:
+    return any(rule.get(k) for k in STOPS)
+
+
+def next_wait(store: "Store", usual: float) -> float:
+    """Sooner than usual while a stop cannot watch or has not closed yet."""
+    rules = store.view()["rules"].values()
+    return min(usual, RETRY_SEC) if any(r.get("status") == "armed" and r.get("trouble") for r in rules) else usual
 
 
 def _day(now: float) -> str:
@@ -445,7 +466,7 @@ class Store:
             rule.update({k: v for k, v in patch.items() if v is not None})
             for k in [k for k, v in patch.items() if v is None]:
                 rule.pop(k, None)
-            for k in ("outSince", "outSide", "askOutSince", "staleNotified", "peakPnlPct", "trailStopPct"):
+            for k in ("outSince", "outSide", "askOutSince", "staleNotified", "peakPnlPct", "trailStopPct", "trouble", "hit", "goneAt"):
                 rule.pop(k, None)
             d["rules"][new] = rule
             self._write(d)
@@ -457,7 +478,7 @@ class Store:
             if rule is None or rule.get("status") == "done":
                 return False
             self.patch(gid, {"status": "done", "msg": msg, "fails": 0, **dict.fromkeys(
-                ("pos", "outSince", "outSide", "askOutSince", "staleNotified", "flipReady", "flipNotified", "peakPnlPct", "trailStopPct"))})
+                ("pos", "trouble", "hit", "goneAt", "limitDay", "outSince", "outSide", "askOutSince", "staleNotified", "flipReady", "flipNotified", "peakPnlPct", "trailStopPct"))})
             return True
 
     def same_position(self, gid: str, rule: dict, row: dict, partial: bool, now: float) -> dict | None:
@@ -527,15 +548,86 @@ class Store:
         return out
 
 
-def run_once(store, rows, partial, now, execute, say=None):
+def worry(store: Store, gid: str, code: str, now: float, *, hit: bool = False, tried: bool = False,
+          symbol=None, why: str = "", stopped: bool = False) -> None:
+    """A stop could not watch (hit=False) or fired without closing (hit=True). Alerts once it lasts, then every half hour."""
+    from . import notify
+    with store._lock:
+        rule = store.view()["rules"].get(gid)
+        if rule is None or not has_stop(rule):
+            return
+        old = rule.get("trouble") or {}
+        same = bool(old) and bool(old.get("hit")) == hit
+        t = {"code": code, "hit": hit, "why": why[:160], "since": old["since"] if same else now, "at": now,
+             "tries": int(old.get("tries") or 0) + 1 if same and tried else int(tried),
+             "alertAt": old.get("alertAt") if same else None}
+        if tried:
+            t["next"] = now + min(300, RETRY_SEC * 2 ** max(0, t["tries"] - 3))
+        lasted = now - t["since"]
+        due = stopped or (lasted >= (HIT_ALERT_SEC if hit else BLIND_ALERT_SEC)
+                          and now - float(t["alertAt"] or 0) >= ALERT_AGAIN_SEC)
+        if due:
+            t["alertAt"] = now
+        store.patch(gid, {"trouble": t})
+    name = symbol or rule.get("symbol") or gid
+    if not same:
+        store.log({"ts": now, "id": gid, "symbol": name, "kind": "trouble", "code": code, "hit": hit, "why": why[:160]})
+    if due:
+        notify.guard(store.dir.name, name, code, lasted / 60, hit, rule.get("pnlPct"), stopped)
+
+
+def calm(store: Store, gid: str, now: float, say=None) -> None:
+    """The stop can watch again. Says so only when the phone was told that it could not."""
+    rule = store.view()["rules"].get(gid) or {}
+    t = rule.get("trouble")
+    if not t:
+        return
+    store.patch(gid, {"trouble": None})
+    store.log({"ts": now, "id": gid, "symbol": rule.get("symbol"), "kind": "calm", "code": t.get("code")})
+    if t.get("alertAt") and say:
+        say(f"👌 Stop {rule.get('symbol') or gid} jaga lagi, datanya udah kebaca.")
+
+
+def cannot_watch(store: Store, code: str, now: float, why: str = "") -> None:
+    """The whole check failed: no portfolio, no wallet. Every armed stop is blind."""
+    for gid, rule in store.view()["rules"].items():
+        if rule.get("status") == "armed" and has_stop(rule):
+            hit = bool((rule.get("trouble") or {}).get("hit"))
+            worry(store, gid, code, now, hit=hit, why=why)
+
+
+def _confirm(rule: dict, row: dict, d: dict, g: dict, now: float, reread) -> tuple[dict | None, dict, str]:
+    """A second reading for a stop. Returns the decision to use (None = not confirmed yet), its row, and why not."""
+    last = rule.get("hit") or {}
+    pnl = row.get("pnlPct")
+    before = last.get("trigger") == d.get("trigger") and 0 < now - float(last.get("at") or 0) <= READ_AGREE_SEC
+    for attempt in range(2):
+        try:
+            fresh, partial = reread(row)
+        except Exception:
+            fresh, partial = None, True
+        if fresh is None or partial or fresh.get("pnlPct") is None:
+            # the check before this one read the same thing: that is the second reading
+            return (d, row, "") if before else (None, row, "bacaan kedua belum dapat")
+        again = decide(rule, fresh, g, now)
+        if again.get("trigger") not in STOP_TRIGGERS:
+            return again, fresh, "bacaan pertama nggak kebukti"
+        if attempt or abs(float(fresh["pnlPct"]) - float(pnl)) <= JUMP_PCT:
+            return again, fresh, ""
+        pnl = fresh["pnlPct"]
+    return None, row, ""
+
+
+def run_once(store, rows, partial, now, execute, say=None, reread=None):
+    """reread(row) -> (the same position read again, partial). Without it one reading is enough (tests, simulations)."""
     from .execution import exclusive
     with exclusive(store.dir / "auto-tick.lock") as acquired:
         if not acquired:
             return []
-        return _run_once(store, rows, partial, now, execute, say)
+        return _run_once(store, rows, partial, now, execute, say, reread)
 
 
-def _run_once(store: Store, rows: list[dict], partial: bool, now: float, execute, say=None) -> list[dict]:
+def _run_once(store: Store, rows: list[dict], partial: bool, now: float, execute, say=None, reread=None) -> list[dict]:
     """Check every armed rule against the portfolio that was just read.
 
     execute(action, rule, row, decision) -> dict from the executor:
@@ -555,9 +647,16 @@ def _run_once(store: Store, rows: list[dict], partial: bool, now: float, execute
             continue
         row = by_id.get(gid)
         if row is None:
-            if not partial:
-                store.patch(gid, {"status": "done", "msg": "posisi sudah nggak ada", "checkedAt": now})
+            if partial:
+                worry(store, gid, "position", now, hit=bool((rule.get("trouble") or {}).get("hit")))
+            elif reread and has_stop(rule) and not rule.get("goneAt"):
+                store.patch(gid, {"goneAt": now, "msg": "posisi nggak kebaca, dicek sekali lagi"})
+            else:                                         # one empty answer of a node must not switch a stop off
+                store.patch(gid, {"status": "done", "msg": "posisi sudah nggak ada", "checkedAt": now,
+                                  "trouble": None, "hit": None, "goneAt": None})
             continue
+        if rule.get("goneAt"):
+            rule = store.patch(gid, {"goneAt": None})
         same = store.same_position(gid, rule, row, partial, now)
         if same is None:
             with store._lock:
@@ -569,6 +668,37 @@ def _run_once(store: Store, rows: list[dict], partial: bool, now: float, execute
             continue
         rule = same
         d = decide(rule, row, g, now)
+        trouble, stop = rule.get("trouble") or {}, d.get("trigger") in STOP_TRIGGERS
+        if stop and now < float(trouble.get("next") or 0) - 5:
+            continue                                      # it just failed: a short pause before the next try
+        peak, was = d["patch"].get("peakPnlPct"), rule.get("peakPnlPct")
+        if reread and not stop and rule.get("trailDrop") and peak is not None and was is not None and peak - was > JUMP_PCT:
+            # a jump that is not real would put the trailing stop far too high
+            try:
+                fresh, part = reread(row)
+            except Exception:
+                fresh, part = None, True
+            seen = None if fresh is None or part else fresh.get("pnlPct")
+            if seen is None or abs(seen - row["pnlPct"]) > JUMP_PCT:
+                d["patch"].update(peakPnlPct=was, trailStopPct=rule.get("trailStopPct"))
+        if stop and reread and not g.get("paused"):
+            asked = d
+            d, row, doubt = _confirm(rule, row, d, g, now, reread)
+            if d is None:
+                store.patch(gid, {"hit": {"trigger": asked["trigger"], "at": now}, "checkedAt": now, "pnlPct": row.get("pnlPct"),
+                                  "msg": f"{asked['reason']}. Nunggu bacaan kedua."})
+                worry(store, gid, "unconfirmed", now, hit=True, symbol=row.get("symbol"))
+                continue
+            stop = d.get("trigger") in STOP_TRIGGERS
+            d["confirmed"] = stop
+            if doubt:
+                store.log({"ts": now, "id": gid, "symbol": row.get("symbol"), "kind": "doubt", "reason": asked["reason"],
+                           "again": row.get("pnlPct")})
+        if stop:
+            d["patch"]["hit"] = {"trigger": d["trigger"], "at": now}
+            d["attempt"] = int(trouble.get("tries") or 0) if trouble.get("hit") else 0
+        else:
+            d["patch"]["hit"] = None
         d["patch"]["msg"] = "" if d["action"] != "none" else d["reason"]
         with store._lock:
             if store.view()["rules"].get(gid) != rule:
@@ -576,6 +706,11 @@ def _run_once(store: Store, rows: list[dict], partial: bool, now: float, execute
             if d["action"] not in ("none", "notify"):
                 d["patch"].update(status="running", msg=d["reason"])
             rule = store.patch(gid, d["patch"])
+        if not stop and has_stop(rule):
+            if row.get("pnlPct") is None:
+                worry(store, gid, "price", now, symbol=row.get("symbol"))
+            else:
+                calm(store, gid, now, say)
         if d["action"] == "none":
             continue
         if d["action"] == "notify":
@@ -585,8 +720,9 @@ def _run_once(store: Store, rows: list[dict], partial: bool, now: float, execute
             done.append({"id": gid, "ok": True, "action": "notify", "msg": d["reason"]})
             continue
         sym = row.get("symbol") or gid
-        store.log({"ts": now, "id": gid, "symbol": sym, "kind": "fire", "action": d["action"], "reason": d["reason"]})
-        say(f"🎯 AUTO {sym} ({gid}): {d['reason']}")
+        if not d.get("attempt") and rule.get("limitDay") != _day(now):   # said once, not at every new try
+            store.log({"ts": now, "id": gid, "symbol": sym, "kind": "fire", "action": d["action"], "reason": d["reason"]})
+            say(f"🎯 AUTO {sym} ({gid}): {d['reason']}")
         try:
             res = execute(d["action"], rule, row, d) or {}
         except Exception as exc:                      # the executor bridge itself broke
@@ -595,10 +731,15 @@ def _run_once(store: Store, rows: list[dict], partial: bool, now: float, execute
             res = {**res, "ok": False, "sent": True, "notReady": False}
         if res.get("locked") and res.get("sent") is False and not res.get("requiresAttention"):
             store.patch(gid, {"status": "armed", "msg": "Wallet sibuk, tunggu cek berikutnya"})
+            if stop:
+                worry(store, gid, "busy", now, hit=True, symbol=sym)
             done.append({"id": gid, "ok": False, "action": d["action"], "locked": True})
             continue
         if res.get("notReady") and not res.get("sent"):                             # on chain it is not crossed yet: wait, count nothing
-            store.patch(gid, {"status": "armed", "msg": res.get("error") or "belum ketembus on-chain, nunggu", "outSince": None})
+            store.patch(gid, {"status": "armed", "msg": res.get("error") or "belum ketembus on-chain, nunggu", "outSince": None,
+                              "limitDay": _day(now) if res.get("status") == "limit" else None})
+            if stop:
+                worry(store, gid, "refused", now, hit=True, tried=True, symbol=sym, why=str(res.get("error") or ""))
             continue
         if res.get("ok") and res.get("noop"):             # nothing to do, nothing sent, nothing counted
             if d["action"] == "claim":
@@ -617,22 +758,28 @@ def _run_once(store: Store, rows: list[dict], partial: bool, now: float, execute
                 patch = {"status": "failed", "msg": "Revert di chain. Auto berhenti agar gas tidak terpakai lagi."}
             elif res.get("sent") or res.get("retryable") is not True or res.get("sent") is not False:
                 patch = {"status": "attention", "msg": f"berhenti di tengah: {err}. Token mungkin ada di wallet. Tidak diulang otomatis."}
+            elif stop:                                    # nothing was sent: a stop never gives up
+                patch = {"status": "armed", "msg": f"belum nutup, sudah {fails}× nyoba: {err}"}
             elif fails >= MAX_FAILS:
                 patch = {"status": "failed", "msg": f"gagal {fails}×: {err}"}
             else:
                 patch = {"status": "armed", "msg": f"gagal ({fails}/{MAX_FAILS}), dicoba lagi setelah cooldown: {err}"}
             store.patch(gid, {**patch, "fails": fails, "lastFire": now})
+            if stop and patch["status"] == "armed":
+                worry(store, gid, "failed", now, hit=True, tried=True, symbol=sym, why=err)
+            elif stop and patch["status"] == "failed":
+                worry(store, gid, "reverted", now, hit=True, symbol=sym, stopped=True)
             store.log({"ts": now, "id": gid, "symbol": sym, "kind": "fail", "action": d["action"], "error": err,
                        "sent": bool(res.get("sent"))})
             if patch["status"] == "attention":
                 notify.critical(store.dir.name, gid, {**res, "requiresAttention": True})
-            else:
-                say(f"❌ AUTO {sym}: {patch['status']}")
+            elif not (stop and patch["status"] == "armed" and fails > 1):
+                say(f"❌ AUTO {sym}: {'belum nutup, dicoba lagi' if stop and patch['status'] == 'armed' else patch['status']}")
             done.append({"id": gid, "ok": False, "action": d["action"], "msg": patch["msg"]})
             continue
         if d["action"] == "exit":
             msg = "simulasi close lolos (practice, tidak ada yang dikirim)" if dry else "closed + swapped"
-            store.patch(gid, {**fired, "status": "done", "msg": msg, "fails": 0})
+            store.patch(gid, {**fired, "status": "done", "msg": msg, "fails": 0, "trouble": None, "hit": None})
         elif d["action"] == "claim":
             cn = int(rule.get("claimCount") or 0) + (0 if dry else 1)
             sw_txt = " + swap → USDC" if d.get("swapToken") else ""

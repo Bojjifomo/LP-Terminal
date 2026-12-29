@@ -81,10 +81,8 @@
 | `elysium_terminal/cli.py` | 277 | Elysium Terminal CLI. | `env_files`, `load_env`, `practice_mode`, `env_report`, `load_config`, `append`, `notify`, `make_index` |
 | `elysium_terminal/depth.py` | 110 | Liquidity depth of one pool around a range: how much liquidity sits at each price. | `window`, `segments`, `read` |
 | `elysium_terminal/feed.py` | 116 | 📡 Aktivitas: what the executor is doing right now, step by step, for the panel in the corner. | `configure`, `clear`, `start`, `step`, `finish`, `recent` |
-| `elysium_terminal/filters.py` | 147 | Entry check for one pool: gates (must pass), flags (warnings), and the verdict. | `best_fee_pct_day`, `fee_pace_24h`, `vol_mcap_24h`, `vol_mcap_fit`, `evaluate`, `max_position_usd`, `planned_size_usd` |
 | `elysium_terminal/groups.py` | 117 | Which position NFTs belong together, so two opens in the same pool stay two rows. | `tag_of`, `load`, `register`, `prune`, `group_positions` |
 | `elysium_terminal/journal.py` | 143 | 📊 Jurnal + Review: what each position you closed made, and which entry rules it went against. | `load`, `record`, `chains`, `review`, `to_csv` |
-| `elysium_terminal/keccak.py` | 61 | Keccak-256 (the Ethereum hash) in pure Python (copied from rh_wallet_finder). | `keccak256`, `selector`, `topic` |
 | `elysium_terminal/kyber.py` | 34 | KyberSwap aggregator quotes for the 🔁 Swap window (read only; the sale itself runs in executor/swap.mjs). | `quote` |
 | `elysium_terminal/lptape.py` | 175 | LP tape (from LP Web): who added or pulled liquidity in a pool lately, how much, and where. | `amounts`, `decode`, `Tape` |
 | `elysium_terminal/market.py` | 86 | DexScreener on chain id `elysium`: TVL, mcap, icons. Free, no key. | `pairs`, `search` |
@@ -228,8 +226,6 @@
 | `rh_terminal/activity.py` | 235 | On-chain swap index: every Uniswap V4 pool quoted in USDG or ETH that is trading now. | `lp_fee`, `Index` |
 | `rh_terminal/chain.py` | 453 | Robinhood Chain (4663) reads: JSON-RPC with fallback, Multicall3, logs, ABI helpers. | `urlopen`, `get_json`, `RpcError`, `LogRangeError`, `endpoints`, `rpc_urls`, `max_log_span`, `health` |
 | `rh_terminal/cli.py` | 310 | RH Terminal CLI. | `env_files`, `secrets_file`, `read_secrets`, `load_env`, `practice_mode`, `env_report`, `load_config`, `append` |
-| `rh_terminal/filters.py` | 147 | Entry check for one pool: gates (must pass), flags (warnings), and the verdict. | `best_fee_pct_day`, `fee_pace_24h`, `vol_mcap_24h`, `vol_mcap_fit`, `evaluate`, `max_position_usd`, `planned_size_usd` |
-| `rh_terminal/keccak.py` | 61 | Keccak-256 (the Ethereum hash) in pure Python (copied from rh_wallet_finder). | `keccak256`, `selector`, `topic` |
 | `rh_terminal/market.py` | 85 | DexScreener: TVL, market cap, price changes, buys/sells, pool age, icon. Free, no key. | `pairs`, `search` |
 | `rh_terminal/node.py` | 187 | Bridge to the Node executor (ethers), which holds the key and signs. | `ready`, `last_json`, `run`, `key_configured`, `trade_wallet`, `ladder_args` |
 | `rh_terminal/pools.py` | 264 | Pool table: chain index + DexScreener + token metadata -> one row per pool, with the | `quote_ok`, `mark_clones`, `Book` |
@@ -302,8 +298,32 @@ Watch-only DLMM Pro section inside Solana. Not a chain: it is not in `chains.ALL
 
 - `lp_terminal/core/preflight.py` and `lp_terminal/executors/preflight.mjs` — live unified open, tight-open, flip, reenter and auto gates. A read-only probe uses the primary trading RPC. `LP_SNAPSHOT_MAX_AGE_SEC` defaults to 30 seconds (positive, up to 300). A degraded RPC probe or observed rate limit trips a process-local 30-second chain cooldown. An invalid pool fails its own request without starting a chain cooldown. The first signature must meet the deadline. Subsequent legs retain their own checks.
 - `lp_terminal/executors/evm/bnb_rpc.mjs` — shared BNB chain, primary RPC and V4 state view constants.
-- `lp_terminal/core/notify.py` — optional Telegram critical alerts with the existing bot and chat configuration. In-memory delivery queue (64), 1.1 seconds between sends and 60-second operation deduplication. Local reconciliation remains authoritative. Offline mode disables delivery.
+- `lp_terminal/core/notify.py` — optional critical alerts to the phone by Telegram and/or ntfy (`NTFY_TOPIC`), and `guard` for a stop loss that cannot watch or close. In-memory delivery queue (64), 1.1 seconds between sends and 60-second operation deduplication. Local reconciliation remains authoritative. Offline mode disables delivery.
 - `lp_terminal/tests/test_ops.py`, `lp_terminal/executors/evm/tests/test_parity.mjs` — offline alert, circuit-breaker, snapshot and cross-executor regression checks.
+
+- `lp_terminal/core/auto.py` exits (TP, SL, trailing, breakeven): two readings before a close, retries that never give up while nothing was sent, and `trouble` on the rule when it cannot watch or close (`worry`, `calm`, `cannot_watch`, `next_wait`).
+- `lp_terminal/core/rpc_switch.py` — another RPC address for one retry of an exit (`choice`, `using`). Same pre-sign checks.
+- `lp_terminal/core/pending_open.py` — before an open: did the previous open of unknown outcome land after all (`refusal`). Read-only, no click, no permanent lock.
+- `lp_terminal/tests/test_stop_loss.py`, `lp_terminal/tests/check_stop_layout.py` — the three above, offline, and the line on the position card.
+
+### Net result and total limits
+
+- `lp_terminal/core/cashbook.py` — what a position really made, from the balance change of each own transaction (`note` after a trade, `settle` in a background loop, `seen`/`find_outside` for closes in another app, `journeys`/`view` for the screen). Files: `data/cash_ops.jsonl`, `cash_tx.json`, `cash_seen.json`. `journal.py` and Review keep the marks from before a close.
+- `lp_terminal/core/limits.py` — the owner's limits over all chains (`data/limits.json`): money in positions, loss per day. Opens, re-entries and flips wait, closes never do.
+- `lp_terminal/web/net_journal.js` — the Catatan tab. `lp_terminal/tests/test_cashbook.py` — offline tests of all three.
+
+### Open form extras, other wallets, staking
+
+- Rules picked in the open form (`autoPreset`, or `rule` of the tight form) are kept in `data/<chain>/auto_wishes.json` by `web._wish_rule` and set once the portfolio shows the position (`web._grant_rules`). Off unless picked.
+- `lp_terminal/core/wire_signal.py` — market mood of The Wire (`LP_WIRE_URL`, default local port 8800) in the open form. Information only.
+- `lp_terminal/core/wallet_copy.py` — the last ranges of another wallet from the wallet finders' databases (all chains, read-only). `web.race_wallet` races one on paper; such races stay out of the leaderboard.
+- `ink_terminal/executor/gauge.mjs` — Aerodrome and Velodrome NFTs staked in a gauge: found, reward read, taken out before a close, claimed. `engine._price_rewards` adds the reward to the fees.
+- Tests: `lp_terminal/tests/test_open_extras.py`, `test_ink.mjs`, `test_ink.py`.
+
+### Phone screens
+
+- `lp_terminal/web/phone.js`, `phone.css`, `manifest.json` — up to 760 px: "Posisi lo" (every chain in one list, what needs the owner first), four tabs, pool filters behind one button, and the Catatan tab (also on desktop). A tap on a card of another chain switches the chain and ends at the normal position card and confirmation.
+- `lp_terminal/tests/check_phone_layout.py` — browser check of the above.
 
 ### Stage 4 Solana recovery
 

@@ -29,7 +29,9 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import chain, filters, node, pools, portfolio, settings
+from lp_terminal.core import filters
+
+from . import chain, node, pools, portfolio, settings
 from .cli import DATA, append, env_report, load_config, load_env, make_index, notify, practice_mode
 
 STATIC = Path(__file__).resolve().parent / "web"

@@ -8,7 +8,7 @@
   OPEN     gates pass, no flag
 
 Market context (volume pace, buyers vs sellers) is shown as info and never moves the level.
-These are starting values for Elysium, not a backtested spec: tune them in ⚙.
+These are starting values for the EVM chains, not a backtested spec: tune them in ⚙.
 """
 from __future__ import annotations
 

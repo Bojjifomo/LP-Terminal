@@ -9,7 +9,9 @@ import json
 import threading
 import time
 
-from . import chain, filters, market
+from lp_terminal.core import filters
+
+from . import chain, market
 
 META_TTL = 6 * 3600
 
@@ -115,7 +117,7 @@ class Book:
             return
         name_sel = chain.selector("name()") if hasattr(chain, "selector") else "06fdde03"
         try:
-            from .keccak import selector
+            from lp_terminal.adapters.evm.keccak import selector
             name_sel = selector("name()")
         except Exception:
             name_sel = "06fdde03"
