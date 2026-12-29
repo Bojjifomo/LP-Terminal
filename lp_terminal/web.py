@@ -61,6 +61,7 @@ def _git_version() -> str:
 
 
 VERSION = _git_version()
+UPDATE_NOTE = os.environ.get("LP_UPDATE_NOTE", "").strip()[:240]      # from the launcher: why this is still the old version
 
 
 def init_runtime() -> None:
@@ -1350,7 +1351,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(backlog.view())
             if u.path == "/api/backlog/report":
                 try:
-                    return self._json({"ok": True, "text": backlog.report(q.get("id"), practice_mode(), VERSION)})
+                    return self._json({"ok": True, "text": backlog.report(q.get("id"), practice_mode(), VERSION + (f" ({UPDATE_NOTE})" if UPDATE_NOTE else ""))})
                 except ValueError as exc:
                     return self._json({"ok": False, "error": str(exc)}, 404)
             if u.path.startswith("/api/pro/"):
@@ -1372,7 +1373,7 @@ class Handler(BaseHTTPRequestHandler):
                         idx_status = eng.STATE["book"].index_status()
                 return self._json({
                     "chain": ch, "order": list(chains.CHAIN_ORDER), "chains": list(chains.ALL_CHAINS),
-                    "cfg": cfg, "version": VERSION, "executor": None,
+                    "cfg": cfg, "version": VERSION, "updateNote": UPDATE_NOTE, "executor": None,
                     "index": idx_status,
                     "maxPositionUsd": filters.max_position_usd(cfg), "rpc": {},
                     "practice": practice_mode(),

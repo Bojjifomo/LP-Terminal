@@ -2733,7 +2733,11 @@ document.querySelectorAll("#bottomnav button, #poolTabs button").forEach(b => b.
   trade.info = state.cfg && state.cfg.trade;
   initDesk();
   const ver = state.cfg && state.cfg.version;
-  if (ver && ver.commit) { $("#ver").textContent = ver.commit; $("#ver").title = `versi ${ver.commit} · ${ver.date} · branch ${ver.branch}`; }
+  if (ver) $("#ver").textContent = ver;
+  if (state.cfg?.updateNote) {
+    $("#updateNote").textContent = `⚠ ${state.cfg.updateNote}`;
+    $("#updateNote").classList.remove("hidden");
+  }
   paintWallet();
   $("#wallet").value = (trade.info && trade.info.wallet) || store.get("wallet", "") || (state.cfg && state.cfg.wallet) || "";
   try { setView(narrow() ? "home" : store.get("view", "pools")); } catch (e) { setView("pools"); }

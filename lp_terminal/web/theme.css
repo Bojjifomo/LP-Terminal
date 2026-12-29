@@ -549,6 +549,7 @@ body .top {background:#0e1520; box-shadow:none; border-top:0; border-bottom:1px 
 #autoState, #matched, .breakdown, dialog p, dialog dt {color:var(--muted)}
 #ops #pauseAll {color:#ffcbc5; border-color:#99594e; background:#3a2024}
 #ops #pauseAll.resume {color:#94efd2; border-color:#387866; background:#13322c}
+#updateNote {flex:none; padding:8px 14px; background:#3a2024; border-bottom:1px solid #99594e; color:#ffcbc5; font:600 13px/1.4 var(--sans); overflow-wrap:anywhere}
 #notice {background:#382a14; border:0; border-bottom:1px solid #876032; color:#ffdc99; font-weight:600}
 #rangeFilter button[aria-pressed=true] {background:#193a4c; border-color:#4794b8; color:#addef7}
 .rangeViz, .breakdown b, #matched, dialog code, dialog dd {font-family:var(--mono)}
