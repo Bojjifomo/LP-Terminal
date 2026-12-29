@@ -1,6 +1,6 @@
 """Real on-chain engine bridges for Elysium, Robinhood Chain, and Solana DLMM.
 
-Lazily initializes the full on-chain engines (`elysium_terminal`, `lp_terminal.adapters.rh`, and
+Lazily initializes the full on-chain engines (`lp_terminal.adapters.elysium`, `lp_terminal.adapters.rh`, and
 `lp_terminal.adapters.solana`) and dispatches EVERY trade command (`open`, `tight-open`,
 `close`, `claim`, `closeswap`, `reenter`, `flip`, `swap`, `cleanup`, `ladder-plan`)
 through each chain's real battle-tested executor with proper row/NFT ID resolution.
@@ -36,20 +36,14 @@ def ensure_elysium():
     load_env(reload=True)
     _sync_practice_env()
     with _boot_lock:
-        import elysium_terminal.cli as e_cli
-        import elysium_terminal.pools as e_pools
-        import elysium_terminal.web as e_web
+        from .adapters.elysium import engine as e_eng
         if not _booted.get("elysium"):
             load_env(reload=True)
             _sync_practice_env()
             cfg = load_chain_config("elysium")
-            e_web.Handler.cfg = cfg
-            ix = e_cli.make_index(cfg)
-            e_web.STATE["ix"] = ix
-            e_web.STATE["book"] = e_pools.Book(ix, cfg)
-            ix.start()
+            e_eng.boot(cfg).start()
             _booted["elysium"] = True
-        return e_web
+        return e_eng
 
 
 def ensure_rh():
@@ -188,7 +182,7 @@ def ladder_plan(chain_id: str, body: dict, cfg: dict) -> dict:
         eng = ensure_elysium()
         if eng is None:
             return {"ok": False, "error": "engine elysium offline"}
-        import elysium_terminal.node as e_node
+        from .adapters.elysium import node as e_node
         args = e_node.ladder_args(pool, usd, slices, top, bottom, eng.STATE["ix"].eth_usd())
         return e_node.run("open_ladder.mjs", args + ["--plan"] + eng._key_args(pool), timeout=90)
     if chain_id == "rh":
@@ -224,14 +218,14 @@ def _unsent(message):
 
 
 def execute_elysium(action: str, body: dict, wallet: str, cfg: dict, store, on_step=None) -> dict:
-    """Dispatch any trade command on Elysium through elysium_terminal's real executors."""
+    """Dispatch any trade command on Elysium through its executors."""
     eng = ensure_elysium()
     if eng is None:
         return {"ok": True, "dryRun": True, "practice": True, "chain": "elysium", "action": action, "note": "offline practice"}
     _sync_practice_env()
-    eng.Handler.cfg = cfg
-    import elysium_terminal.node as e_node
-    import elysium_terminal.tight as e_tight
+    eng.use(cfg)
+    from .adapters.elysium import node as e_node
+    from .core import tight as e_tight
 
     if on_step:
         on_step(f"Cek wallet & key Elysium untuk {action}…")
@@ -1072,8 +1066,8 @@ def tight_plan_for(chain_id: str, body: dict) -> dict | None:
     eng = ensure_elysium()
     if eng is None:
         return None
-    import elysium_terminal.chain as e_chain
-    import elysium_terminal.tight as e_tight
+    from .adapters.elysium import chain as e_chain
+    from .core import tight as e_tight
     pool = str(body.get("pool") or "").lower()
     row = eng._snapshot_row(pool)
     if not row or row.get("tick") is None:

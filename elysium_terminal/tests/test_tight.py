@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from elysium_terminal import tight
+from lp_terminal.core import tight
 
 
 def _points(now, n=8, span=3300, px=1.0):

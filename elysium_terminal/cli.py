@@ -14,13 +14,12 @@ import json
 import os
 import re
 import sys
-import urllib.parse
 from pathlib import Path
 
-from . import chain
+from lp_terminal.adapters.elysium import DATA, chain
+from lp_terminal.adapters.elysium.engine import make_index, practice_mode
 
 HERE = Path(__file__).resolve().parent
-DATA = HERE / "data"
 
 _FROM_FILE: dict[str, str] = {}
 
@@ -54,13 +53,6 @@ def load_env(reload: bool = False) -> None:
                 seen.add(k)
             elif ours:
                 seen.add(k)
-
-
-def practice_mode() -> bool:
-    raw = os.environ.get("ELYSIUM_PRACTICE_MODE")
-    if raw is None or not str(raw).strip():
-        return True
-    return str(raw).strip().lower() in ("1", "true", "yes", "on")
 
 
 def env_report() -> list[str]:
@@ -106,29 +98,6 @@ def load_config(path: str | None = None, overlay: bool = True) -> dict:
     return settings.apply(cfg, None if overlay else {})
 
 
-def append(name: str, row: dict) -> None:
-    DATA.mkdir(exist_ok=True)
-    with open(DATA / name, "a") as f:
-        f.write(json.dumps(row, default=str) + "\n")
-
-
-def notify(text: str) -> None:
-    print(text, flush=True)
-    token = os.environ.get("ELYSIUM_TG_BOT_TOKEN") or os.environ.get("DLMM_TG_BOT_TOKEN")
-    chat = os.environ.get("ELYSIUM_TG_CHAT_ID") or os.environ.get("DLMM_TG_CHAT_ID")
-    if token and chat:
-        try:
-            body = urllib.parse.urlencode({"chat_id": chat, "text": text[:4000], "disable_web_page_preview": "true"}).encode()
-            chain.urlopen(f"https://api.telegram.org/bot{token}/sendMessage", timeout=10, data=body).read()
-        except Exception as exc:
-            print(f"  (telegram failed: {exc})", file=sys.stderr)
-
-
-def make_index(cfg: dict):
-    from . import activity
-    return activity.Index(DATA, backfill_hours=float(cfg["scan"]["backfillHours"]), poll_sec=float(cfg["scan"]["pollSec"]))
-
-
 def cmd_web(a, cfg):
     from . import web
     port = a.port or int(os.environ.get("ELYSIUM_WEB_PORT") or 8893)
@@ -140,7 +109,7 @@ def _money(v, d=0):
 
 
 def cmd_screen(a, cfg):
-    from . import pools
+    from lp_terminal.adapters.elysium import pools
     ix = make_index(cfg)
     print("Baca swap dari chain…", flush=True)
     try:
@@ -175,7 +144,7 @@ def cmd_screen(a, cfg):
 
 
 def cmd_portfolio(a, cfg):
-    from . import node, pools, portfolio
+    from lp_terminal.adapters.elysium import node, pools, portfolio
     wallet = a.wallet or (node.trade_wallet().get("address")) or os.environ.get("ELYSIUM_WALLET")
     if not wallet:
         sys.exit("wallet: --wallet 0x.. (atau ELYSIUM_PRIVATE_KEY / ELYSIUM_WALLET di .env)")
@@ -192,7 +161,7 @@ def cmd_portfolio(a, cfg):
 
 
 def cmd_open(a, cfg):
-    from . import node
+    from lp_terminal.adapters.elysium import node
     pos = cfg["position"]
     hype = None
     try:
@@ -222,7 +191,7 @@ def cmd_open(a, cfg):
 
 
 def cmd_doctor(a, cfg):
-    from . import node
+    from lp_terminal.adapters.elysium import node
     print("== .env ==")
     for line in env_report():
         print(" ", line)

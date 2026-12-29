@@ -28,7 +28,7 @@ Kode:
 
 ```bash
 cd ~ && git clone https://github.com/Bojjifomo/Capstone1.git
-cd ~/Capstone1/elysium_terminal/executor && npm install
+cd ~/Capstone1/lp_terminal/executors/evm && npm install
 ```
 
 ---
@@ -133,7 +133,7 @@ Refresh pool + portfolio tiap 2 menit (⚙ → Web).
 Tutup jendela server, lalu:
 
 ```bash
-cd ~/Capstone1 && git pull && cd elysium_terminal/executor && npm install
+cd ~/Capstone1 && git pull && cd lp_terminal/executors/evm && npm install
 ```
 
 Double-click lagi. Refresh halaman di HP.
@@ -149,7 +149,7 @@ Double-click lagi. Refresh halaman di HP.
 | 🔒 read-only | Klik chipnya, atau `python3 -m elysium_terminal doctor`. |
 | Port kepake | `ELYSIUM_WEB_PORT=8895`, double-click lagi. |
 | Pool kosong / chip merah | Tunggu index. Error SSL: `python3 -m pip install --user certifi`. |
-| Node / npm | `brew install node` lalu `cd ~/Capstone1/elysium_terminal/executor && npm install`. |
+| Node / npm | `brew install node` lalu `cd ~/Capstone1/lp_terminal/executors/evm && npm install`. |
 | Close+swap revert | Harga jual lebih jelek dari max loss (⚙ Risk, default 5%). Token tetap di wallet. |
 
 ---

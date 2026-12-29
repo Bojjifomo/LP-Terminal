@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from elysium_terminal import auto, depth, groups
+from lp_terminal.adapters.elysium import auto, depth, groups
 
 POOL = "0x" + "ab" * 32
 PM = "0x1d1c51b9d07fd27d36412a2b66cc23d19eb3e518"

@@ -1,4 +1,4 @@
-"""The one Node runner, and the Robinhood engine in its new place. No network, no wallet."""
+"""The one Node runner, and the Robinhood and Elysium engines in their new place. No network, no wallet."""
 import json
 import os
 import re
@@ -9,7 +9,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from lp_terminal.adapters import rh
+from lp_terminal.adapters import elysium, rh
+from lp_terminal.adapters.elysium import node as ely_node
 from lp_terminal.adapters.rh import node
 from lp_terminal.core import node_runner
 
@@ -54,6 +55,42 @@ class Runner(unittest.TestCase):
         self.assertTrue(self.go("console.log('hello')")["requiresAttention"])
 
 
+class Record(unittest.TestCase):
+    def test_a_failure_while_counting_never_reaches_the_trade(self):
+        def broken():
+            raise RuntimeError("no links")
+        with tempfile.TemporaryDirectory() as d:
+            log = Path(d) / "u.jsonl"
+            node_runner.record(log, ROOT / "rpc_monitor" / "meter.py", "x", broken, "swap.mjs", ["--dry-run"],
+                               {"ok": True, "rpc": {"byHost": {"public": 2}}})
+            self.assertEqual(json.loads(log.read_text())["mode"], "dry-run")
+
+
+class ElysiumHome(unittest.TestCase):
+    def test_saved_data_stays_in_the_old_folder(self):
+        self.assertEqual(elysium.DATA, ROOT / "elysium_terminal" / "data")
+        self.assertEqual(ely_node.USAGE_LOG, elysium.DATA / "rpc_usage.jsonl")
+
+    def test_every_executor_script_is_there(self):
+        for f in ("lib", "wallet", "open_ladder", "close", "reenter", "swap", "cleanup", "tight"):
+            self.assertTrue((ely_node.EXECUTOR / f"{f}.mjs").is_file(), f)
+
+    def test_only_steps_reach_the_activity_and_the_robinhood_key_stays_out(self):
+        got = []
+        def fake(cmd, env, on_step=None, plain=True, **k):
+            on_step("sent", hash_="0x1", ok=True)
+            self.assertFalse(plain)
+            self.assertNotIn("RH_PRIVATE_KEY", env)
+            return {"ok": True}
+        with patch.object(ely_node, "ready", return_value=None), patch.object(ely_node.node_runner, "run", fake), \
+                patch.dict(os.environ, {"RH_PRIVATE_KEY": "fixture"}):
+            ely_node.run("swap.mjs", [], on_progress=got.append)
+        self.assertEqual(got, [{"msg": "sent", "hash": "0x1", "ok": True}])
+
+    def test_the_sale_after_a_close_waits_for_the_token(self):
+        self.assertIn("if (b >= tokOut) break;", (ely_node.EXECUTOR / "reenter.mjs").read_text())
+
+
 class RobinhoodHome(unittest.TestCase):
     def test_saved_data_stays_in_the_old_folder(self):
         self.assertEqual(rh.DATA, ROOT / "rh_terminal" / "data")
@@ -75,10 +112,10 @@ class RobinhoodHome(unittest.TestCase):
             with patch.object(node, "MODULES", (new,)), patch.object(node.shutil, "which", return_value="node"):
                 self.assertIn("npm install", node.ready())
 
-    def test_the_app_does_not_lean_on_the_old_page(self):
+    def test_the_app_does_not_lean_on_the_old_pages(self):
         for f in (ROOT / "lp_terminal").rglob("*.py"):
             if "tests" not in f.parts:
-                self.assertIsNone(re.search(r"^\s*(from|import) rh_terminal", f.read_text(), re.M), f)
+                self.assertIsNone(re.search(r"^\s*(from|import) (rh|elysium)_terminal", f.read_text(), re.M), f)
 
 
 if __name__ == "__main__":

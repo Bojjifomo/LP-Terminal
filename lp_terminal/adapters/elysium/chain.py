@@ -18,6 +18,8 @@ import urllib.request
 
 from lp_terminal.adapters.evm.keccak import keccak256, selector, topic
 
+from . import DATA
+
 CHAIN_ID = 99901
 PUBLIC_RPCS = ("https://rpc.elysium.kinetiq.xyz",)
 
@@ -133,10 +135,10 @@ def _meter_hit(url, outcome="ok", n=1):
         try:
             import importlib.util
             import sys
-            from pathlib import Path
+            from . import REPO
             mod = sys.modules.get("rpc_meter")
             if mod is None:
-                path = Path(__file__).resolve().parents[1] / "rpc_monitor" / "meter.py"
+                path = REPO / "rpc_monitor" / "meter.py"
                 spec = importlib.util.spec_from_file_location("rpc_meter", path)
                 mod = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(mod)
@@ -170,8 +172,8 @@ _cool: dict[str, float] = {}
 # Daily request budget. Public RPC is always tried first. Alchemy is only appended
 # when the public endpoints failed AND today's Alchemy count is under the cap.
 _budget_lock = threading.Lock()
-_BUDGET_PATH = __import__("pathlib").Path(__file__).resolve().parent / "data" / "rpc_budget.json"
-_USAGE_PATH = __import__("pathlib").Path(__file__).resolve().parent / "data" / "rpc_usage.jsonl"
+_BUDGET_PATH = DATA / "rpc_budget.json"
+_USAGE_PATH = DATA / "rpc_usage.jsonl"
 _budget = {"day": "", "public": 0, "alchemy": 0, "skipped": 0, "errors": 0}
 _usage_pending = {"public": 0, "alchemy": 0, "errors": 0, "skipped": 0}
 _budget_loaded = False

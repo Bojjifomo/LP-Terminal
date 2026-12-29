@@ -112,7 +112,7 @@ class SignConvention(unittest.TestCase):
             src = (ROOT / path).read_text()
             i = src.index(start)
             return src[i:src.index(end, i)].replace("export ", "")
-        LIBS = {"elysium": "elysium_terminal/executor/lib.mjs", "rh": "lp_terminal/executors/evm/rh/lib.mjs"}
+        LIBS = {"elysium": "lp_terminal/executors/evm/lib.mjs", "rh": "lp_terminal/executors/evm/rh/lib.mjs"}
         evm = {c: cut(LIBS[c], "export function planLadder(", "\n}\n") + "\n}" for c in ("elysium", "rh")}
         bnb_file = "lp_terminal/executors/evm/bnb_v3.mjs"
         bnb = cut(bnb_file, "function alignDown", "async function fetchBnbUsd")
