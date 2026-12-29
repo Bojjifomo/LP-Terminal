@@ -68,7 +68,7 @@ def solana_rows(pool: dict, positions: list[dict]) -> list[dict]:
 
 
 def _sync_solana(wallet: str, book: dict, save) -> None:
-    from dlmm_terminal import api
+    from ..adapters.solana import api
     book.setdefault("pools", {})
     for i, pool in enumerate(api.portfolio(wallet)):
         key, closed = pool["poolAddress"], pool.get("lastClosedAt") or 0
