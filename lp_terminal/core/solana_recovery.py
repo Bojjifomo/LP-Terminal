@@ -12,7 +12,7 @@ from . import execution
 
 def _read(method, params):
     from .. import engines
-    from dlmm_terminal.node import rpc_url
+    from lp_terminal.adapters.solana.node import rpc_url
     if engines._offline() or method not in (
             "getGenesisHash", "getSignatureStatuses", "getBlockHeight", "getTransaction"):
         raise ValueError("Read unavailable")

@@ -17,7 +17,7 @@ import statistics
 import time
 from datetime import datetime, timezone
 
-from . import api, filters
+from lp_terminal.adapters.solana import api, filters
 
 # Features matched against the habitat band. Kept to what the wallet *chooses*
 # (pool type, age, size, fee activity); price-move features failed the spec's unseen-token test.

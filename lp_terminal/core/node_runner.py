@@ -49,7 +49,7 @@ def record(log: Path, meter: Path, bot: str, links, script: str, args: list[str]
                 mod.hit(bot, url, "ok", int(n))
     except Exception:
         pass
-    mode = next((a[2:] for a in args if a in ("--plan", "--dry-run")), "send")
+    mode = next((a[2:] for a in args if a in ("--plan", "--dry-run", "--build")), "send")
     try:
         log.parent.mkdir(exist_ok=True)
         with open(log, "a") as f:

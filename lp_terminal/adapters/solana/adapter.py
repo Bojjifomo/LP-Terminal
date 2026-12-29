@@ -4,13 +4,11 @@ from __future__ import annotations
 import json
 import os
 import time
-from pathlib import Path
 
 from ...core import filters
-from ..base import BaseAdapter, http_json, mark_clones, ping_payload, rank_ping, run_node, share
+from ..base import BaseAdapter, http_json, mark_clones, ping_payload, rank_ping, share
 from . import jupiter
 
-EXECUTOR_DIR = Path(__file__).resolve().parents[2] / "executors" / "solana"
 USDC_MINT = jupiter.USDC_MINT
 WSOL_MINT = jupiter.WSOL_MINT
 
@@ -217,8 +215,4 @@ class SolanaAdapter(BaseAdapter):
                 on_step(f"[practice] simulasi {action} di Solana DLMM ({params.get('symbol') or params.get('token') or params.get('pool') or ''})")
             return {"ok": True, "dryRun": True, "practice": True, "chain": "solana", "action": action,
                     "note": f"Simulasi {action} di Solana DLMM lolos (LP_PRACTICE_MODE=true)"}
-        cli = EXECUTOR_DIR / "cli.mjs"
-        if not cli.is_file():
-            return {"ok": False, "error": "Solana executor cli.mjs belum tersedia"}
-        cmd = ["node", str(cli), "--action", action, "--params", json.dumps(params)]
-        return run_node(cmd, EXECUTOR_DIR, timeout=300, on_step=on_step)
+        return {"ok": False, "error": "Transaksi Solana lewat engines.execute_solana", "sent": False, "retryable": True}

@@ -11,7 +11,7 @@ import json
 import time
 import urllib.request
 
-from . import api
+from lp_terminal.adapters.solana import api
 
 DEX = "https://api.dexscreener.com/latest/dex/pairs/solana/"
 

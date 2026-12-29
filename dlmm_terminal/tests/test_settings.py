@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from dlmm_terminal import settings
+from lp_terminal.adapters.solana import settings
 
 
 class SettingsTest(unittest.TestCase):

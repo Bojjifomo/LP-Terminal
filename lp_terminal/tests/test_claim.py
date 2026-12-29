@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
-from dlmm_terminal import node
+from lp_terminal.adapters.solana import node
 from lp_terminal import engines, web
 from lp_terminal.core import auto, execution
 

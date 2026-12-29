@@ -200,7 +200,7 @@ class ResolvedOutcomes(unittest.TestCase):
 
     def test_launch_failure_no_review(self):
         from lp_terminal.adapters.base import run_node
-        from dlmm_terminal import node as sol
+        from lp_terminal.adapters.solana import node as sol
         from lp_terminal.adapters.elysium import node as ely
         from lp_terminal.adapters.rh import node as rh
         with patch("subprocess.Popen",side_effect=OSError):

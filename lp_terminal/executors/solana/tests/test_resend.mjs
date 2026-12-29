@@ -5,8 +5,8 @@ import {mkdtempSync, mkdirSync, copyFileSync, writeFileSync, readFileSync, rmSyn
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {spawn} from "node:child_process";
-import {sliceFate} from "./recovery.mjs";
-import {settleSlice} from "./safety.mjs";
+import {sliceFate} from "../recovery.mjs";
+import {settleSlice} from "../safety.mjs";
 
 function chain(patch={}) {
   const asked=[];
@@ -71,13 +71,12 @@ test("other failures are never settled as dropped",async()=>{
 // The real open_ladder.mjs, with a chain that drops chosen sends (numbered from 1).
 async function ladder(env) {
   const root=mkdtempSync(join(tmpdir(),"lp-resend-"));
-  const dir=join(root,"dlmm_terminal","executor");
+  const dir=join(root,"lp_terminal","executors","solana");
   const stub=(name,body)=>{mkdirSync(join(dir,"node_modules",name),{recursive:true});writeFileSync(join(dir,"node_modules",name,"index.js"),body);};
   try {
     mkdirSync(dir,{recursive:true});
-    mkdirSync(join(root,"lp_terminal","executors"),{recursive:true});
-    for (const name of ["open_ladder","safety","ladder","recovery","../../lp_terminal/executors/trace"])
-      copyFileSync(new URL(name+".mjs",import.meta.url),join(dir,name+".mjs"));
+    for (const name of ["open_ladder","safety","ladder","recovery","../trace"])
+      copyFileSync(new URL("../"+name+".mjs",import.meta.url),join(dir,name+".mjs"));
     writeFileSync(join(dir,"keys.mjs"),'export const loadSigner=()=>({publicKey:"owner"});');
     writeFileSync(join(dir,"rpc.mjs"),`
       import {appendFileSync} from "node:fs";

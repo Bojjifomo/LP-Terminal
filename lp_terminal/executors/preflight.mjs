@@ -75,10 +75,10 @@ export async function solanaSnapshot(connection,createPair,clock) {
 async function snapshot(chain,pool) {
   if (process.env.LP_OFFLINE==="1") throw Error("Offline");
   if (chain==="solana") {
-    const require=createRequire(new URL("../../dlmm_terminal/executor/rpc.mjs",import.meta.url));
+    const require=createRequire(new URL("./solana/rpc.mjs",import.meta.url));
     const {Connection,PublicKey}=require("@solana/web3.js");
     const sdk=require("@meteora-ag/dlmm");
-    const {keyedUrl,PUBLIC_RPC}=await import("../../dlmm_terminal/executor/rpc.mjs");
+    const {keyedUrl,PUBLIC_RPC}=await import("./solana/rpc.mjs");
     const {read,why}=retryOnce();
     const connection=new Connection(keyedUrl()||PUBLIC_RPC,{
       commitment:"confirmed",disableRetryOnRateLimit:true,fetch:read

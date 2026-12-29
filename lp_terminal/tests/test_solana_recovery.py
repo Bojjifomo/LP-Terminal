@@ -275,7 +275,7 @@ class Recovery(unittest.TestCase):
         self.assertTrue(self.state()["requiresAttention"])
 
     def test_activity_attention_and_executor_keep_the_same_intent(self):
-        from dlmm_terminal import node
+        from lp_terminal.adapters.solana import node
         from lp_terminal import engines, web
         cfg={"trade":{"maxLossPct":5}, "position":{"ladderSlices":3, "rangeBottomPct":65}}
         for action in ("reenter", "closeswap"):

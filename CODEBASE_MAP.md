@@ -19,32 +19,11 @@
 | `dlmm_terminal/__init__.py` | 4 | DLMM terminal: entry filter + exit monitor for SOL-quoted Meteora DLMM pools. | – |
 | `dlmm_terminal/__main__.py` | 3 | – | – |
 | `dlmm_terminal/activity.py` | 53 | Fee activity over the last 24h, from hourly history: catches "dead, then suddenly alive" | `features`, `revived`, `describe` |
-| `dlmm_terminal/api.py` | 133 | Tiny Meteora DLMM data API client (stdlib only, no key needed). | `urlopen`, `get`, `pool`, `list_pools`, `ohlcv`, `open_portfolio`, `position_pnl`, `portfolio` |
 | `dlmm_terminal/benchmark.py` | 236 | Benchmark wallet: what kind of pools a proven LP wallet enters, and does a live pool look like that. | `group_entries`, `entry_features`, `build`, `profile`, `bands_for`, `match`, `candidate_dims` |
 | `dlmm_terminal/blast.py` | 218 | Top-N pool blast: one Telegram message every N minutes, laid out like the | `vol_mcap_fit`, `dex_5m`, `token_stats`, `row`, `top`, `ago`, `layer2`, `filter_text` |
-| `dlmm_terminal/cli.py` | 886 | DLMM terminal CLI. | `env_files`, `load_env`, `env_report`, `load_config`, `append`, `read_rows`, `notify`, `candles_1h` |
-| `dlmm_terminal/exits.py` | 119 | Exit rules for an open SOL-only DLMM position (spec section 4). | `Tick`, `State`, `evaluate` |
-| `dlmm_terminal/filters.py` | 190 | Entry filter: features -> gates -> flags -> decision (spec sections 1, 5). | `sol_side`, `token_of`, `to_token_in_sol`, `fee_apr`, `features`, `max_position_sol`, `planned_size_sol`, `gates` |
-| `dlmm_terminal/install_signal.sh` | 127 | bin/sh | – |
-| `dlmm_terminal/node.py` | 199 | Bridge to the Node executor (Meteora SDK) and a raw-transaction relay. | `rpc_url`, `ready`, `log_rpc`, `last_json`, `run`, `key_configured`, `trade_wallet`, `ladder_args` |
-| `dlmm_terminal/settings.py` | 163 | Settings you change from the web (⚙): a flat overlay on config.json in data/settings.json. | `get_path`, `set_path`, `load`, `apply`, `clean`, `save`, `reset`, `form` |
-| `dlmm_terminal/web.py` | 787 | DLMM terminal, web version: Meteora DLMM SOL pools with the spec v1 entry check, | `dex_market`, `verdict`, `token_pools`, `pool_rows`, `ping_rows`, `prefs_load`, `prefs_set`, `watchlist` |
-| `dlmm_terminal/executor/claim_fee.mjs` | 97 | Claim accrued swap fees from one Meteora DLMM position WITHOUT removing liquidity or closing it. | `arg` |
-| `dlmm_terminal/executor/test_claim.mjs` | 101 | Offline Meteora SDK fee checks and simulated claim transport. | `claim` |
-| `dlmm_terminal/executor/cleanup.mjs` | 92 | Wallet cleanup: sell leftover tokens to SOL (Jupiter) and close empty token accounts (their rent comes back). | – |
-| `dlmm_terminal/executor/close_position.mjs` | 97 | Close one Meteora DLMM position: remove 100% liquidity, claim fees, close the account. | `arg` |
-| `dlmm_terminal/executor/flip_bidask.mjs` | 152 | Native Meteora DLMM Bid-Ask Flip on Solana (same bin range width as previous position, NO swap). | `child`, `tokenBalance` |
-| `dlmm_terminal/executor/keys.mjs` | 21 | The trading key, from the environment only (never from a request): | `loadSigner` |
-| `dlmm_terminal/executor/ladder.mjs` | 34 | RH ladder plan, the same as MET.planLadder in "MET Pool". Pure: no RPC. | `planLadder` |
-| `dlmm_terminal/executor/open_ladder.mjs` | 271 | Open a SOL-only ladder on a Meteora DLMM pool, RH style: `slices` positions of equal | `buildSlice`, `sendWithRetry` |
-| `dlmm_terminal/executor/reenter.mjs` | 148 | Close ladder positions of one pool, sell the token that came out back to SOL, and (re-entry) open the | `child` |
-| `dlmm_terminal/executor/rpc.mjs` | 116 | One place that decides which RPC a script talks to, and counts every request, so the | `PUBLIC_RPC`, `isTransientFetchError`, `resilientFetch`, `countingFetch`, `keyedUrl`, `tradeConnection`, `withReadConnection`, `rpcStats` |
-| `dlmm_terminal/executor/sell.mjs` | 33 | Sell a token the wallet holds for SOL (Jupiter, else its Meteora DLMM pool), with the max-loss guard. | – |
-| `dlmm_terminal/executor/swap.mjs` | 220 | Sell a token for SOL: Jupiter first, then straight into the token's Meteora DLMM SOL pool when | `WSOL`, `getJson`, `jupQuote`, `bestDlmmPool`, `dlmmQuote`, `dlmmPools`, `simErr`, `logSale` |
-| `dlmm_terminal/executor/test_ladder.mjs` | 22 | node dlmm_terminal/executor/test_ladder.mjs — the RH ladder plan (no RPC). | – |
-| `dlmm_terminal/executor/test_resend.mjs` | 185 | A dropped ladder slice is signed again only after `sliceFate` (recovery.mjs) proves it can never land. | `fate`, `ladder` |
-| `dlmm_terminal/executor/test_rpc.mjs` | 58 | Offline test for HTTP/2 GOAWAY / UND_ERR_INFO retry in rpc.mjs | – |
-| `dlmm_terminal/executor/wallet.mjs` | 8 | Prints the trading wallet's address (never the key): {"ok":true,"pubkey":"..."} | – |
+| `dlmm_terminal/cli.py` | 862 | DLMM terminal CLI. | `env_files`, `load_env`, `env_report`, `load_config`, `read_rows`, `notify`, `candles_1h` |
+| `dlmm_terminal/install_signal.sh` | 130 | bin/sh | – |
+| `dlmm_terminal/web.py` | 515 | DLMM terminal, web version: Meteora DLMM SOL pools with the spec v1 entry check, | `ping_rows`, `prefs_load`, `prefs_set`, `watchlist` |
 | `dlmm_terminal/scriptable/DLMM Rules.js` | 1006 | icon-color: deep-purple; icon-glyph: filter; | `tieQuotient`, `pyFixed`, `makeConfig`, `getPath`, `setPath`, `applySettings`, `cleanSetting`, `settingsScreen` |
 | `dlmm_terminal/scriptable/MET Pool.js` | 4145 | Variables used by Scriptable. | `readSettings`, `writeSettings`, `normStrategy`, `reloadConfig`, `specLog`, `specLogRows`, `fmtSol`, `fmtUsd` |
 | `dlmm_terminal/scriptable/MET Portfolio.js` | 4492 | Variables used by Scriptable. | `readSettings`, `writeSettings`, `exitFrom`, `reloadSettings`, `pingRanks`, `exitStatePath`, `loadExitState`, `saveExitState` |
@@ -54,10 +33,10 @@
 | `dlmm_terminal/scriptable/stamp_rules.py` | 43 | Stamp dlmm_terminal/config.json and data/benchmark.json into "DLMM Rules.js". | `strip_notes`, `stamp`, `main` |
 | `dlmm_terminal/scriptable/test_rules.mjs` | 44 | MET Portfolio's exit rules, run outside Scriptable: node dlmm_terminal/scriptable/test_rules.mjs | – |
 | `dlmm_terminal/scriptable/tests/harness_pool.mjs` | 85 | Runs "MET Pool.js" (app mode) in Node against the live Meteora API, with Scriptable's UI classes stubbed, | – |
-| `dlmm_terminal/scriptable/tests/make_golden.py` | 124 | Record what the Python terminal says about a fixed set of pools, so the JavaScript twin in | `strip_notes`, `main` |
+| `dlmm_terminal/scriptable/tests/make_golden.py` | 125 | Record what the Python terminal says about a fixed set of pools, so the JavaScript twin in | `strip_notes`, `main` |
 | `dlmm_terminal/scriptable/tests/test_dlmm_rules.mjs` | 157 | "DLMM Rules" (phone) against Python's own answers. Run: node dlmm_terminal/scriptable/tests/test_dlmm_rules.mj | `check`, `same` |
 | `dlmm_terminal/share/PANDUAN.md` | 128 | DLMM Terminal — Panduan Mulai | – |
-| `dlmm_terminal/share/build_share.sh` | 24 | bin/bash | – |
+| `dlmm_terminal/share/build_share.sh` | 36 | bin/bash | – |
 | `dlmm_terminal/tests/__init__.py` | 0 | – | – |
 | `dlmm_terminal/tests/test_auto_exit.py` | 84 | – | `AutoExitTest` |
 | `dlmm_terminal/tests/test_benchmark.py` | 237 | – | `pos`, `BenchmarkTests`, `BlastTests`, `RevivalTests`, `GmgnFilterTests` |
@@ -103,7 +82,7 @@
 | `lp_terminal/__init__.py` | 2 | LP Terminal — Unified Multi-Chain LP Terminal (Elysium · Robinhood Chain · Solana DLMM). | – |
 | `lp_terminal/__main__.py` | 4 | – | – |
 | `lp_terminal/cli.py` | 88 | CLI entrypoint for LP Terminal (`python3 -m lp_terminal web`). | `load_env`, `practice_mode`, `load_chain_config`, `main` |
-| `lp_terminal/engines.py` | 1887 | Real on-chain engine bridges for Elysium, Robinhood Chain, and Solana DLMM. | `ensure_elysium`, `ensure_rh`, `record_rh_flip`, `normalize_rh_portfolio`, `ladder_plan`, `execute_elysium`, `execute_rh`, `ensure_solana` |
+| `lp_terminal/engines.py` | 1884 | Real on-chain engine bridges for Elysium, Robinhood Chain, and Solana DLMM. | `ensure_elysium`, `ensure_rh`, `record_rh_flip`, `normalize_rh_portfolio`, `ladder_plan`, `execute_elysium`, `execute_rh`, `ensure_solana` |
 | `lp_terminal/import_env.py` | 182 | Import existing .env files from elysium_terminal, rh_terminal, and dlmm_terminal into LP-Terminal. | `parse_env`, `find_sources`, `build_merged`, `import_all`, `main` |
 | `lp_terminal/web.py` | 1831 | Unified Multi-Chain Web Server for LP Terminal (Elysium · Robinhood Chain · Solana DLMM). | `init_runtime`, `get_watchlist`, `toggle_watchlist`, `is_allowed_address`, `get_pools`, `get_portfolio`, `get_overview`, `run_trade_action` |
 | `lp_terminal/adapters/__init__.py` | 1 | Chain adapters for LP Terminal (EVM: Elysium + RH; Solana: Meteora DLMM). | – |
@@ -136,9 +115,15 @@
 | `lp_terminal/adapters/rh/node.py` | 76 | Bridge to the Node executor (ethers), which holds the key and signs. | `ready`, `run`, `key_configured`, `trade_wallet`, `ladder_args` |
 | `lp_terminal/adapters/rh/pools.py` | 266 | Pool table: chain index + DexScreener + token metadata -> one row per pool, with the | `quote_ok`, `mark_clones`, `Book` |
 | `lp_terminal/adapters/rh/portfolio.py` | 316 | A wallet's Uniswap V4 positions on Robinhood Chain, one row per ladder (pool), from chain state. | `amounts`, `single_sided_quote`, `position_ids`, `read_positions`, `unclaimed`, `wallet_balances`, `exit_events`, `portfolio` |
-| `lp_terminal/adapters/solana/__init__.py` | 1 | Solana Meteora DLMM + Jupiter adapter package. | – |
-| `lp_terminal/adapters/solana/adapter.py` | 224 | Solana Meteora DLMM Adapter (pools via Meteora API, quotes via Jupiter -> USDC). | `SolanaAdapter` |
+| `lp_terminal/adapters/solana/__init__.py` | 8 | Solana package. Code here, saved data stays in `dlmm_terminal/data`. | `HOME`, `DATA` |
+| `lp_terminal/adapters/solana/adapter.py` | 218 | Solana Meteora DLMM Adapter (pools via Meteora API, quotes via Jupiter -> USDC). | `SolanaAdapter` |
 | `lp_terminal/adapters/solana/jupiter.py` | 32 | Jupiter swap quotes for Solana tokens -> USDC. | `quote` |
+| `lp_terminal/adapters/solana/api.py` | 133 | Tiny Meteora DLMM data API client (stdlib only, no key needed). | `urlopen`, `get`, `pool`, `list_pools`, `ohlcv`, `open_portfolio`, `position_pnl`, `portfolio` |
+| `lp_terminal/adapters/solana/engine.py` | 307 | Meteora pool table with its verdicts, one wallet's positions and leftovers, for LP Terminal and the old DLMM page. | `verdict`, `token_pools`, `pool_rows`, `leftovers`, `wallet_sol`, `append`, `ticks_for_wallet`, `portfolio` |
+| `lp_terminal/adapters/solana/exits.py` | 119 | Exit rules for an open SOL-only DLMM position (spec section 4). | `Tick`, `State`, `evaluate` |
+| `lp_terminal/adapters/solana/filters.py` | 190 | Entry filter: features -> gates -> flags -> decision (spec sections 1, 5). | `sol_side`, `token_of`, `to_token_in_sol`, `fee_apr`, `features`, `max_position_sol`, `planned_size_sol`, `gates` |
+| `lp_terminal/adapters/solana/node.py` | 97 | Bridge to the Node executor (Meteora SDK). | `rpc_url`, `ready`, `modules`, `environment`, `log_rpc`, `last_json`, `run`, `key_configured`, `trade_wallet`, `ladder_args` |
+| `lp_terminal/adapters/solana/settings.py` | 164 | Settings you change from the web (⚙): a flat overlay on config.json in data/settings.json. | `get_path`, `set_path`, `load`, `apply`, `clean`, `save`, `reset`, `form` |
 | `lp_terminal/core/__init__.py` | 1 | Shared chain-agnostic core modules for LP Terminal. | – |
 | `lp_terminal/core/auto.py` | 666 | Auto rules per position: take profit, stop loss, and what to do when the price leaves the range. | `clean_global`, `clean_rule`, `is_empty`, `next_to_price`, `decide_claim`, `decide`, `Store`, `run_once` |
 | `lp_terminal/core/backlog.py` | 466 | Today's record of every action, executor output, timing and error, scrubbed of secrets and deleted at midnight. Never raises into a trade. | `scrub`, `begin`, `step`, `exception`, `watch`, `end`, `tap`, `error`, `report` |
@@ -159,7 +144,7 @@
 | `lp_terminal/core/settings.py` | 174 | Unified per-chain Settings overlay on top of config.json (data/<chain>/settings.json). | `deep_merge`, `get_path`, `set_path`, `load_overlay`, `apply`, `clean`, `save_overlay`, `form` |
 | `lp_terminal/core/ta_range.py` | 413 | Candle cache (TTL, single flight, 429 backoff), ATR/VWAP/pivots/regime, 1-5 slice ladders, TA to live ladder sign translation. | `offline`, `RateLimited`, `clean_candles`, `fetch_gecko`, `CandleFeed`, `aggregate`, `atr`, `ema` |
 | `lp_terminal/core/tight.py` | 411 | Tight-range LP math and pair signals. | `align_range`, `range_status`, `value_split`, `quote_swap_frac`, `gross_yield`, `net_estimate`, `assess`, `realized_move` |
-| `lp_terminal/core/node_runner.py` | 121 | Runs one Node executor script and reads its answer. Elysium and Robinhood use it. | `run`, `record`, `ethers` |
+| `lp_terminal/core/node_runner.py` | 121 | Runs one Node executor script and reads its answer. Elysium, Robinhood and Solana use it. | `run`, `record`, `ethers` |
 | `lp_terminal/executors/evm/bnb_v3.mjs` | 1163 | BNB Smart Chain (56) V3 LP & Swap Executor (PancakeSwap V3 + Uniswap V3 + KyberSwap BSC) | `parseArgs`, `getProvider`, `getSigner`, `readSlot0`, `poolMeta`, `alignDown`, `alignUp`, `pctToTicks` |
 | `lp_terminal/executors/evm/cleanup.mjs` | 32 | Sell leftover tokens (from ladders) back to the pool's quote. USDC, HYPE and WHYPE are never sold. | – |
 | `lp_terminal/executors/evm/close.mjs` | 58 | Close (decrease + collect + burn) or claim fees. One transaction. | `closePositions` |
@@ -179,7 +164,22 @@
 | `lp_terminal/executors/evm/rh/wallet.mjs` | 6 | Prints the trading wallet's address (never the key): {"ok":true,"address":"0x..."} | – |
 | `lp_terminal/executors/evm/tests/test_live_sim.mjs` | 126 | Live read-only simulation on Elysium. Sends nothing. | `main` |
 | `lp_terminal/executors/evm/tests/test_offline.mjs` | 100 | Encoding + ladder math. No RPC, nothing is sent. | – |
-| `lp_terminal/executors/solana/cli.mjs` | 90 | Solana DLMM + Jupiter executor CLI for LP Terminal. | `main` |
+| `lp_terminal/executors/solana/claim_fee.mjs` | 97 | Claim accrued swap fees from one Meteora DLMM position WITHOUT removing liquidity or closing it. | `arg` |
+| `lp_terminal/executors/solana/cleanup.mjs` | 92 | Wallet cleanup: sell leftover tokens to SOL (Jupiter) and close empty token accounts (their rent comes back). | – |
+| `lp_terminal/executors/solana/close_position.mjs` | 123 | Close one Meteora DLMM position: remove 100% liquidity, claim fees, close the account. | `arg` |
+| `lp_terminal/executors/solana/flip_bidask.mjs` | 179 | Native Meteora DLMM Bid-Ask Flip on Solana (same bin range width as previous position, NO swap). | `child`, `tokenBalance` |
+| `lp_terminal/executors/solana/keys.mjs` | 21 | The trading key, from the environment only (never from a request): | `loadSigner` |
+| `lp_terminal/executors/solana/ladder.mjs` | 34 | RH ladder plan, the same as MET.planLadder in "MET Pool". Pure: no RPC. | `planLadder` |
+| `lp_terminal/executors/solana/open_ladder.mjs` | 271 | Open a SOL-only ladder on a Meteora DLMM pool, RH style: `slices` positions of equal | `buildSlice`, `sendWithRetry` |
+| `lp_terminal/executors/solana/reenter.mjs` | 231 | Close ladder positions of one pool, sell the token that came out back to SOL, and (re-entry) open the | `child` |
+| `lp_terminal/executors/solana/rpc.mjs` | 156 | One place that decides which RPC a script talks to, and counts every request, so the | `PUBLIC_RPC`, `isTransientFetchError`, `resilientFetch`, `countingFetch`, `keyedUrl`, `tradeConnection`, `withReadConnection`, `rpcStats` |
+| `lp_terminal/executors/solana/sell.mjs` | 32 | Sell a token the wallet holds for SOL (Jupiter, else its Meteora DLMM pool), with the max-loss guard. | – |
+| `lp_terminal/executors/solana/swap.mjs` | 284 | Sell a token for SOL: Jupiter first, then straight into the token's Meteora DLMM SOL pool when | `WSOL`, `getJson`, `jupQuote`, `bestDlmmPool`, `dlmmQuote`, `dlmmPools`, `simErr`, `logSale` |
+| `lp_terminal/executors/solana/tests/test_claim.mjs` | 100 | Offline Meteora SDK fee checks and simulated claim transport. | `claim` |
+| `lp_terminal/executors/solana/tests/test_ladder.mjs` | 22 | node lp_terminal/executors/solana/tests/test_ladder.mjs — the RH ladder plan (no RPC). | – |
+| `lp_terminal/executors/solana/tests/test_resend.mjs` | 184 | A dropped ladder slice is signed again only after `sliceFate` (recovery.mjs) proves it can never land. | `fate`, `ladder` |
+| `lp_terminal/executors/solana/tests/test_rpc.mjs` | 58 | Offline test for HTTP/2 GOAWAY / UND_ERR_INFO retry in rpc.mjs | – |
+| `lp_terminal/executors/solana/wallet.mjs` | 8 | Prints the trading wallet's address (never the key): {"ok":true,"pubkey":"..."} | – |
 | `lp_terminal/tests/__init__.py` | 0 | – | – |
 | `lp_terminal/tests/test_lp_terminal.py` | 519 | Unit and HTTP integration tests for LP Terminal (core + adapters + web API). | `TestCore`, `TestWebServer` |
 | `lp_terminal/tests/test_claim.py` | 100 | Grouped Solana fee claims, skipped slices, partial outcomes and Auto. | `TestClaim` |
@@ -279,15 +279,15 @@ Watch-only DLMM Pro section inside Solana. Not a chain: it is not in `chains.ALL
 | `lp_terminal/tests/test_dlmm_pro_wallets.py` | 345 | Wallet list, profiles, buckets, polling rules, slow RPC | – |
 | `lp_terminal/tests/test_dlmm_pro.mjs` | 37 | Simulator tick maths and error wording | – |
 | `lp_terminal/tests/check_pro_layout.py` | 235 | Browser check at 390x844 and 1280x800 | `main` |
-| `lp_terminal/tests/test_node_runner.py` | 122 | The Node runner and the Robinhood engine in its place. | – |
+| `lp_terminal/tests/test_node_runner.py` | 152 | The Node runner and the Robinhood, Elysium and Solana engines in their place. | – |
 
 ### Execution safety (offline tests use LP_OFFLINE=1 and LP_PRACTICE_MODE=true)
 - `lp_terminal/core/execution.py` — chain interlock, private operation state, subprocess validation.
 - `lp_terminal/executors/trace.mjs` — append-only public transaction identifiers for the current action.
 - `lp_terminal/executors/evm/safety.mjs` — price, integer minimum, submission and receipt checks.
-- `dlmm_terminal/executor/safety.mjs` — signed submission, receipts, range and price checks.
+- `lp_terminal/executors/solana/safety.mjs` — signed submission, receipts, range and price checks.
 - `lp_terminal/tests/test_execution_adversarial.py`, `lp_terminal/executors/evm/tests/test_execution_adversarial.mjs`,
-  `dlmm_terminal/executor/test_execution_adversarial.mjs` — offline fault injection.
+  `lp_terminal/executors/solana/tests/test_execution_adversarial.mjs` — offline fault injection.
 - `lp_terminal/core/cockpit.py` — execution status, manual review, global auto pause and checklist preview for the web terminal.
 - `lp_terminal/tests/test_cockpit.py`, `lp_terminal/tests/test_desk.mjs`, `lp_terminal/tests/check_layout.py` — offline API, UI state and responsive browser checks.
 
@@ -324,12 +324,12 @@ Watch-only DLMM Pro section inside Solana. Not a chain: it is not in `chains.ALL
 
 ### Stage 4 Solana recovery
 
-- `dlmm_terminal/executor/recovery.mjs` — classify unsent attempts, simulate signed bytes, match receipts by signature, pack compatible withdrawals and calculate the reopen budget.
+- `lp_terminal/executors/solana/recovery.mjs` — classify unsent attempts, simulate signed bytes, match receipts by signature, pack compatible withdrawals and calculate the reopen budget.
 - `lp_terminal/core/solana_recovery.py` — read-only background status checks on recorded Solana open, reenter and closeswap signatures. Never signs or rearms rules. Partial execution, missing evidence and unverified old signatures stay on hold. Finalized receipts must match the recorded signature. The monitor never continues a stopped ladder.
-- `dlmm_terminal/executor/test_recovery.mjs`, `lp_terminal/tests/test_solana_recovery.py` and `lp_terminal/tests/test_desk.mjs` — offline SDK, RPC, interlock and UI state tests.
+- `lp_terminal/executors/solana/tests/test_recovery.mjs`, `lp_terminal/tests/test_solana_recovery.py` and `lp_terminal/tests/test_desk.mjs` — offline SDK, RPC, interlock and UI state tests.
 
 ### Multi-chain execution recovery
 
 - `lp_terminal/core/execution.py` releases a failed operation automatically only for a known unsent result or one matching, definitive negative outcome with no completed leg. Conflicting evidence keeps the wallet locked.
-- `dlmm_terminal/executor/rpc.mjs` and `safety.mjs` track first-attempt preflight rejections and observe the original signature via the Solana SDK subscription and recent HTTP status in parallel. A fresh, atomic DLMM creation can also be verified by the matching funded position account. Extended slices require confirmation for each chunk. A second transport attempt invalidates preflight refusal evidence. Opens, withdrawals, claims and flips use default RPC forwarding. Reentry, close-and-swap and flip can combine two or three compatible DLMM withdrawals into one signed transaction. Simulated post-state and confirmed receipt must both show closed accounts. Unsupported layouts retain sequential closes. During observation the executor may forward the identical signed bytes up to twice after repeated missing statuses while the blockhash remains valid. The last expired open is visible in Attention until the next Solana operation replaces it. `swap.mjs` tightens the minimum when pool costs consume part of the loss budget.
+- `lp_terminal/executors/solana/rpc.mjs` and `safety.mjs` track first-attempt preflight rejections and observe the original signature via the Solana SDK subscription and recent HTTP status in parallel. A fresh, atomic DLMM creation can also be verified by the matching funded position account. Extended slices require confirmation for each chunk. A second transport attempt invalidates preflight refusal evidence. Opens, withdrawals, claims and flips use default RPC forwarding. Reentry, close-and-swap and flip can combine two or three compatible DLMM withdrawals into one signed transaction. Simulated post-state and confirmed receipt must both show closed accounts. Unsupported layouts retain sequential closes. During observation the executor may forward the identical signed bytes up to twice after repeated missing statuses while the blockhash remains valid. The last expired open is visible in Attention until the next Solana operation replaces it. `swap.mjs` tightens the minimum when pool costs consume part of the loss budget.
 - `lp_terminal/executors/evm/safety.mjs` recovers matching hashes and receipts after transport errors. BNB uses integer ladder allocations and waits for ERC-20 balances to reflect receipt proceeds.

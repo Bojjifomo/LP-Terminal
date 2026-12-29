@@ -2,7 +2,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { createRequire } from "node:module";
 import { trackedSend } from "./rpc.mjs";
 import { simulateSigned, readReceipt, packCloses, sliceFate } from "./recovery.mjs";
-import { trace, beforeFirstSignature } from "../../lp_terminal/executors/trace.mjs";
+import { trace, beforeFirstSignature } from "../trace.mjs";
 
 export function chunks(active, width, isX, limit=69) {
   if (![active,width,limit].every(Number.isSafeInteger) || width<1 || limit<1 || width>100000)

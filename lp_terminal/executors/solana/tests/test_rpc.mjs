@@ -1,7 +1,7 @@
 // Offline test for HTTP/2 GOAWAY / UND_ERR_INFO retry in rpc.mjs
-// Run: node dlmm_terminal/executor/test_rpc.mjs
+// Run: node lp_terminal/executors/solana/tests/test_rpc.mjs
 import assert from "node:assert/strict";
-import { isTransientFetchError, resilientFetch } from "./rpc.mjs";
+import { isTransientFetchError, resilientFetch } from "../rpc.mjs";
 
 // 1) Exact error shape seen on Node.js v26.13.0 (HTTP/2 GOAWAY code 0 / UND_ERR_INFO)
 const goawayCause = Object.assign(new Error('HTTP/2: "GOAWAY" frame received with code 0'), { code: "UND_ERR_INFO" });

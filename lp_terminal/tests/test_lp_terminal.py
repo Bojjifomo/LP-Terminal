@@ -301,7 +301,7 @@ class TestWebServer(unittest.TestCase):
         from unittest.mock import patch
         from lp_terminal import engines, web
         from lp_terminal.core import feed
-        import dlmm_terminal.node as d_node
+        from lp_terminal.adapters.solana import node as d_node
 
         # 1) Live ephemeral tasks in feed.recent()
         feed.task_start("pools:solana", "solana", "scan", "[SOL] Scan pools", detail="Ambil pool DLMM…")
@@ -328,7 +328,7 @@ class TestWebServer(unittest.TestCase):
         self.assertEqual(len(latest["steps"]), 2)
         self.assertEqual(latest["steps"][1]["hash"], "5xSigTest")
 
-        # 3) dlmm_terminal.node.run streams live non-JSON stdout/stderr lines via Popen before final JSON
+        # 3) adapters.solana.node.run streams live non-JSON stdout/stderr lines via Popen before final JSON
         with tempfile.TemporaryDirectory() as td:
             script = Path(td) / "mock_exec.mjs"
             script.write_text(
@@ -437,7 +437,7 @@ class TestWebServer(unittest.TestCase):
             self.assertEqual(st.view()["rules"]["v4-2"]["status"], "done")
 
         # 3) _resolve_auto_wallet finds Solana wallet even with only DLMM_PRIVATE_KEY
-        import dlmm_terminal.node as d_node
+        from lp_terminal.adapters.solana import node as d_node
         web.init_runtime()
         with patch.dict(os.environ, {"DLMM_PRIVATE_KEY": "fakekey", "SOLANA_PRIVATE_KEY": "", "SOLANA_WALLET": ""}, clear=False), \
              patch.object(d_node, "trade_wallet", return_value={"ok": True, "pubkey": "4rEqgTestWallet"}):

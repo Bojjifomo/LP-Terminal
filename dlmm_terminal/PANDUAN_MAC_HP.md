@@ -40,7 +40,7 @@ cd ~ && git clone https://github.com/Bojjifomo/Capstone1.git
 Pasang executor (yang ngirim transaksi) dan sertifikat SSL Python:
 
 ```bash
-cd ~/Capstone1/dlmm_terminal/executor && npm install
+cd ~/Capstone1/lp_terminal/executors/solana && npm install
 ```
 
 ```bash
@@ -158,7 +158,7 @@ cd ~/Capstone1 && git pull
 ```
 
 ```bash
-cd ~/Capstone1/dlmm_terminal/executor && npm install
+cd ~/Capstone1/lp_terminal/executors/solana && npm install
 ```
 
 Double-click `Buka DLMM Web.command` lagi (di Mac mini). Di HP / MacBook: refresh halaman.

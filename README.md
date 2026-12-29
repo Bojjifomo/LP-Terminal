@@ -24,7 +24,7 @@ lp_terminal/
 │   └── solana/            # Adapter Solana (Meteora DLMM + Jupiter → USDC + Helius RPC)
 ├── executors/
 │   ├── evm/               # Node.js EVM executors (open, tight, close, reenter, swap, cleanup)
-│   └── solana/            # Node.js Solana executor (Jupiter → USDC + Meteora DLMM)
+│   └── solana/            # Node.js Solana executor (Meteora DLMM + Jupiter → SOL)
 └── web/                   # 1 Web UI responsif (Desktop + iPhone bottom nav)
 ```
 

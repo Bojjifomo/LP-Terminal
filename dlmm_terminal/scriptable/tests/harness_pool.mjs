@@ -35,7 +35,7 @@ const FM = { local: () => ({
   fileExists: p => fs.existsSync(p), readString: p => fs.readFileSync(p, "utf8"), writeString: (p, s) => fs.writeFileSync(p, s),
   remove: p => fs.rmSync(p, { force: true }),
 }) };
-const key = (await import("node:child_process")).execFileSync("node", ["-e", "const {Keypair}=require('@solana/web3.js');const b=require('bs58');console.log((b.default||b).encode(Keypair.generate().secretKey))"], { cwd: here("../../executor"), encoding: "utf8" }).trim();
+const key = (await import("node:child_process")).execFileSync("node", ["-e", "const {Keypair}=require('@solana/web3.js');const b=require('bs58');console.log((b.default||b).encode(Keypair.generate().secretKey))"], { cwd: here("../../../lp_terminal/executors/solana"), encoding: "utf8" }).trim();
 const secrets = { ...require(here("../MET Secrets.example.js")), SOLANA_PRIVATE_KEY: key, HELIUS_API_KEY: "00000000-0000-4000-8000-000000000000", PRACTICE_MODE: true, BANKROLL_SOL: 20 };
 const importModule = name => {
   if (name === "MET Secrets" || name === "METSecrets") return secrets;

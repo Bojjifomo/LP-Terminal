@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import copy
 import json
-from pathlib import Path
 
-PATH = Path(__file__).resolve().parent / "data" / "settings.json"
+from . import DATA
+
+PATH = DATA / "settings.json"
 
 # (dotted path, group, label, kind, extra). kind: num | int | bool | select | numnull (empty = off/no limit).
 # A path segment that is a number indexes a list (flags.nightEntryLocalHours.0).

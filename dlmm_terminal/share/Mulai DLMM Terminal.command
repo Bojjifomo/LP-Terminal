@@ -18,9 +18,9 @@ if ! command -v node >/dev/null 2>&1; then
   say "Node.js belum ada. Install versi LTS dari https://nodejs.org/ lalu jalanin file ini lagi."
   open "https://nodejs.org/"; read -r -p "Enter buat tutup." _; exit 1
 fi
-if [ ! -d dlmm_terminal/executor/node_modules/@meteora-ag/dlmm ]; then
+if [ ! -d lp_terminal/executors/solana/node_modules/@meteora-ag/dlmm ] && [ ! -d dlmm_terminal/executor/node_modules/@meteora-ag/dlmm ]; then
   say "Install Meteora SDK (sekali aja, ±1 menit)…"
-  (cd dlmm_terminal/executor && npm install --no-audit --no-fund) || { read -r -p "npm install gagal. Enter buat tutup." _; exit 1; }
+  (cd lp_terminal/executors/solana && npm install --no-audit --no-fund) || { read -r -p "npm install gagal. Enter buat tutup." _; exit 1; }
 fi
 # macOS Python from python.org sometimes lacks HTTPS certificates; certifi fixes that.
 "$PY" -c "import certifi" 2>/dev/null || "$PY" -m pip install --user --quiet certifi 2>/dev/null

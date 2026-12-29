@@ -117,7 +117,7 @@ class SignConvention(unittest.TestCase):
         bnb_file = "lp_terminal/executors/evm/bnb_v3.mjs"
         bnb = cut(bnb_file, "function alignDown", "async function fetchBnbUsd")
         cls.js = f"""
-import {{ planLadder as solPlan }} from {json.dumps((ROOT / 'dlmm_terminal/executor/ladder.mjs').as_uri())};
+import {{ planLadder as solPlan }} from {json.dumps((ROOT / 'lp_terminal/executors/solana/ladder.mjs').as_uri())};
 const sqrtAt = t => Math.pow(1.0001, t / 2), ticksBelow = p => Math.log(1 / (1 - p / 100)) / Math.log(1.0001);
 const evm = {{ elysium: (() => {{ {evm['elysium']}; return planLadder; }})(), rh: (() => {{ {evm['rh']}; return planLadder; }})() }};
 const STABLES = new Set(["usdt"]);
