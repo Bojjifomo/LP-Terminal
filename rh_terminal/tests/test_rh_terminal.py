@@ -8,7 +8,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from rh_terminal import activity, chain, filters, portfolio, settings
+from lp_terminal.core import filters
+from rh_terminal import activity, chain, portfolio, settings
 from rh_terminal.cli import read_secrets
 
 CFG = json.loads((Path(__file__).resolve().parents[1] / "config.json").read_text())

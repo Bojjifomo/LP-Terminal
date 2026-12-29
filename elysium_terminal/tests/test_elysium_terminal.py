@@ -9,7 +9,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from elysium_terminal import activity, chain, filters, pools, portfolio, settings, web
+from lp_terminal.core import filters
+from elysium_terminal import activity, chain, pools, portfolio, settings, web
 from elysium_terminal import cli
 
 CFG = json.loads((Path(__file__).resolve().parents[1] / "config.json").read_text())

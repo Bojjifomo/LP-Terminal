@@ -16,7 +16,7 @@ import time
 import urllib.error
 import urllib.request
 
-from .keccak import keccak256, selector, topic
+from lp_terminal.adapters.evm.keccak import keccak256, selector, topic
 
 CHAIN_ID = 99901
 PUBLIC_RPCS = ("https://rpc.elysium.kinetiq.xyz",)
