@@ -64,9 +64,7 @@ window.Phone = (function () {
         <button class="btn" data-click="swapBtn">Swap</button><button class="btn" data-click="cleanupBtn">Cleanup</button><button class="btn" data-do="activity">Aktivitas</button>
         <button class="btn" data-do="auto-settings">Batas auto</button><button class="btn" data-click="setBtn">Setelan</button><button class="btn" data-click="bellBtn">Notif browser</button>
         <button class="btn" data-click="keyBtn">Trading wallet</button><button class="btn" data-do="unit">Ganti $ / koin</button></div></section>`;
-    const rows = CHAINS.flatMap(([c]) => (data[c]?.closed || []).map(r => ({ ...r, c }))).sort((a, b) => b.ts - a.ts);
-    if (window.NetJournal) return window.NetJournal.show(el("notesMain"));
-    el("notesMain").innerHTML = rows.length ? `<ul class="ph-list">${rows.map(r => `<li><b>${esc(r.symbol)}</b> <span class="muted">${NAME[r.c]}</span></li>`).join("")}</ul>` : `<p class="ph-note">Belum ada yang ditutup dalam sehari terakhir.</p>`;
+    window.NetJournal.show(el("notesMain"));
   }
   // The card of one position, on its own chain. Another chain needs a reload; what was tapped waits for that, a minute at most.
   function go(c, id, act) {

@@ -4,7 +4,6 @@
 .ph-top h1 { font: 700 22px var(--sans); margin: 0; }
 .ph-note { margin: 0 14px 10px; font-size: 13px; line-height: 1.45; color: var(--muted); }
 .ph-note.warn { color: var(--yellow); }
-.ph-list { list-style: none; margin: 0 14px; padding: 0; }
 .ph-tools { padding: 6px 14px 20px; }
 .ph-tools h2 { font: 650 15px var(--sans); margin: 14px 0 8px; }
 .ph-tools > div { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; max-width: 760px; }
@@ -49,3 +48,23 @@
   .actpanel:not(.open, .busy) { display: none; }
   .bottomnav button span { font-size: 12px; }
 }
+
+/* Catatan: net result (net_journal.js) */
+.nj { padding: 0 14px; max-width: 980px; }
+.nj h2 { font: 650 15px var(--sans); margin: 20px 0 8px; }
+.nj p { font-size: 13px; line-height: 1.45; color: var(--muted); margin: 6px 0; }
+.nj-days { display: flex; gap: 6px; }
+.nj-big { font: 700 30px var(--sans); margin: 12px 0 2px; }
+.nj-parts { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px 18px; margin: 12px 0; }
+.nj-parts small { display: block; font-size: 12px; color: var(--muted); }
+.nj-parts b { font-size: 16px; }
+.nj-list { list-style: none; margin: 0; padding: 0; }
+.nj-list > li { padding: 10px 0; border-top: 1px solid var(--line); font-size: 13.5px; line-height: 1.45; }
+.nj-row { display: flex; justify-content: space-between; gap: 12px; }
+.nj-row > :first-child { min-width: 0; overflow-wrap: anywhere; }
+.nj-row > :last-child { white-space: nowrap; text-align: right; }
+.nj-sub { display: block; color: var(--muted); font-size: 12.5px; }
+.nj summary { cursor: pointer; min-height: 44px; display: block; }
+.nj-limits { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; align-items: end; }
+.nj-limits label { font-size: 13px; color: var(--text); }
+.nj-limits input { display: block; width: 100%; margin-top: 4px; padding: 9px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--surface-2); color: var(--text); font-size: 16px; }

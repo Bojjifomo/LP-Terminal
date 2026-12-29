@@ -26,7 +26,7 @@ jobs:
           for d in dlmm_terminal elysium_terminal rh_terminal; do python -m unittest discover -s "$d/tests" -t .; done
       - name: Check JavaScript syntax
         run: |
-          for f in app phone multichain backlog paper_arena payoff_sim range_bench edge_lab dlmm_pro dlmm_pro_wallets; do node --check "lp_terminal/web/$f.js"; done
+          for f in app phone net_journal multichain backlog paper_arena payoff_sim range_bench edge_lab dlmm_pro dlmm_pro_wallets; do node --check "lp_terminal/web/$f.js"; done
           node --check lp_terminal/executors/solana/cli.mjs
           for f in lp_terminal/executors/evm/*.mjs ink_terminal/executor/*.mjs dlmm_pro/executor/simulate.mjs; do node --check "$f"; done
       - name: Check Solana reentry and recovery offline

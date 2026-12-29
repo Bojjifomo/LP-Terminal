@@ -478,7 +478,7 @@ class Store:
             if rule is None or rule.get("status") == "done":
                 return False
             self.patch(gid, {"status": "done", "msg": msg, "fails": 0, **dict.fromkeys(
-                ("pos", "trouble", "hit", "goneAt", "outSince", "outSide", "askOutSince", "staleNotified", "flipReady", "flipNotified", "peakPnlPct", "trailStopPct"))})
+                ("pos", "trouble", "hit", "goneAt", "limitDay", "outSince", "outSide", "askOutSince", "staleNotified", "flipReady", "flipNotified", "peakPnlPct", "trailStopPct"))})
             return True
 
     def same_position(self, gid: str, rule: dict, row: dict, partial: bool, now: float) -> dict | None:
@@ -720,7 +720,7 @@ def _run_once(store: Store, rows: list[dict], partial: bool, now: float, execute
             done.append({"id": gid, "ok": True, "action": "notify", "msg": d["reason"]})
             continue
         sym = row.get("symbol") or gid
-        if not d.get("attempt"):                          # said once, not at every new try
+        if not d.get("attempt") and rule.get("limitDay") != _day(now):   # said once, not at every new try
             store.log({"ts": now, "id": gid, "symbol": sym, "kind": "fire", "action": d["action"], "reason": d["reason"]})
             say(f"🎯 AUTO {sym} ({gid}): {d['reason']}")
         try:
@@ -736,7 +736,8 @@ def _run_once(store: Store, rows: list[dict], partial: bool, now: float, execute
             done.append({"id": gid, "ok": False, "action": d["action"], "locked": True})
             continue
         if res.get("notReady") and not res.get("sent"):                             # on chain it is not crossed yet: wait, count nothing
-            store.patch(gid, {"status": "armed", "msg": res.get("error") or "belum ketembus on-chain, nunggu", "outSince": None})
+            store.patch(gid, {"status": "armed", "msg": res.get("error") or "belum ketembus on-chain, nunggu", "outSince": None,
+                              "limitDay": _day(now) if res.get("status") == "limit" else None})
             if stop:
                 worry(store, gid, "refused", now, hit=True, tried=True, symbol=sym, why=str(res.get("error") or ""))
             continue

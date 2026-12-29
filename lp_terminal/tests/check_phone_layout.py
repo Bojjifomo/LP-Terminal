@@ -39,6 +39,21 @@ BOOK = {
 }
 
 
+def seed_book(data: Path) -> None:
+    """Two finished positions on Robinhood: one re-entered, one closed in another app."""
+    usdg = "0x5fc5360d0400a0fd4f2af552add042d716f1d168"
+    ops, tx = [], {}
+    for i, (act, pid, usd, mark, more) in enumerate([
+            ("open", "a1", -500, {}, {"strategy": "Ladder 0 sampai -60%"}), ("reenter", "a1", 0, {"feesUsd": 9, "ilUsd": -4}, {"auto": True}),
+            ("closeswap", "a1", 521.5, {"feesUsd": 14, "ilUsd": -6}, {"auto": True}), ("open", "b1", -300, {}, {"strategy": "Tight 2%", "symbol": "NAMAKOINPANJANGSEKALI"}),
+            ("close", "b1", 270, {"feesUsd": 2, "ilUsd": -20}, {"outside": True, "symbol": "NAMAKOINPANJANGSEKALI"})]):
+        ops.append({"op": str(i), "ts": NOW - 90000 + i * 9000, "chain": "rh", "wallet": "0x1", "action": act, "ok": True, "auto": False, "ids": [pid], "pool": "0x" + pid,
+                    "symbol": "KOIN", "token": "0xt", "strategy": "", "hashes": [f"h{i}"], "px": {"native": 2000, "token": 1}, "mark": mark, **more})
+        tx[f"rh:h{i}"] = {"native": -0.0002, "gas": 0.0002, "tokens": {usdg: usd}, "block": i, "ok": True, "exact": True}
+    (data / "cash_ops.jsonl").write_text("".join(json.dumps(o) + "\n" for o in ops))
+    (data / "cash_tx.json").write_text(json.dumps(tx))
+
+
 def main(shots: Path | None) -> int:
     from playwright.sync_api import sync_playwright
     fails = []
@@ -50,6 +65,7 @@ def main(shots: Path | None) -> int:
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         web.init_runtime()
         web.DATA = Path(tmp)
+        seed_book(web.DATA)
         srv = ThreadingHTTPServer(("127.0.0.1", 0), web.Handler)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         url = f"http://127.0.0.1:{srv.server_port}/"
@@ -124,14 +140,23 @@ def main(shots: Path | None) -> int:
         page.click("#bottomnav [data-view=arena]")
         ok(page.locator("#viewArena").is_visible(), "Latihan")
         page.click("#bottomnav [data-view=notes]")
+        page.wait_for_selector(".nj-big")
+        text = page.inner_text("#notesMain")
+        ok("-$10,50" in text and "Ladder 0 sampai -60%" in text and "Batas total" in text, "net result " + text[:160])
+        page.locator("#notesMain summary", has_text="KOIN").last.click()
+        ok("re-entry" in page.inner_text("#notesMain"), "the steps of one position")
         look("catatan", "#viewNotes")
+        page.fill("#njLoss", "75")
+        page.click("[data-nj=save]")
+        page.wait_for_selector("#njMsg >> text=Tersimpan")
+        ok(json.loads((web.DATA / "limits.json").read_text())["maxLossDayUsd"] == 75, "limit saved")
         ok(not any('"view"' in (p or "") for p in prefs), "the phone does not move the Mac to another view")
         with browser.new_page(viewport={"width": 1280, "height": 800}) as wide:
             wide.on("pageerror", lambda e: fails.append("pageerror " + str(e)))
             wide.goto(url)
             wide.wait_for_function("() => window.__elyStarted && state.cfg")
             wide.click("nav:not(.bottomnav) [data-view=notes]")
-            wide.wait_for_selector("#viewNotes .ph-tools")
+            wide.wait_for_selector(".nj-big")
             ok(not wide.evaluate(FIT, "#viewNotes") and wide.locator("#poolTabs").is_hidden(), "desktop Catatan")
             if shots:
                 wide.screenshot(path=str(shots / "phone-wide.png"))

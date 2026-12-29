@@ -310,6 +310,12 @@ Watch-only DLMM Pro section inside Solana. Not a chain: it is not in `chains.ALL
 - `lp_terminal/core/pending_open.py` — before an open: did the previous open of unknown outcome land after all (`refusal`). Read-only, no click, no permanent lock.
 - `lp_terminal/tests/test_stop_loss.py`, `lp_terminal/tests/check_stop_layout.py` — the three above, offline, and the line on the position card.
 
+### Net result and total limits
+
+- `lp_terminal/core/cashbook.py` — what a position really made, from the balance change of each own transaction (`note` after a trade, `settle` in a background loop, `seen`/`find_outside` for closes in another app, `journeys`/`view` for the screen). Files: `data/cash_ops.jsonl`, `cash_tx.json`, `cash_seen.json`. `journal.py` and Review keep the marks from before a close.
+- `lp_terminal/core/limits.py` — the owner's limits over all chains (`data/limits.json`): money in positions, loss per day. Opens, re-entries and flips wait, closes never do.
+- `lp_terminal/web/net_journal.js` — the Catatan tab. `lp_terminal/tests/test_cashbook.py` — offline tests of all three.
+
 ### Phone screens
 
 - `lp_terminal/web/phone.js`, `phone.css`, `manifest.json` — up to 760 px: "Posisi lo" (every chain in one list, what needs the owner first), four tabs, pool filters behind one button, and the Catatan tab (also on desktop). A tap on a card of another chain switches the chain and ends at the normal position card and confirmation.

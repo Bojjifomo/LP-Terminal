@@ -27,7 +27,7 @@ from pathlib import Path
 from . import __version__, engines
 from dlmm_pro import api as dlmm_pro
 from ink_terminal import alerts as ink_alerts, engine as ink, preflight as ink_preflight
-from .core import execution, cockpit, pending_open, preflight, problems, rpc_switch, solana_recovery
+from .core import cashbook, execution, cockpit, limits, pending_open, preflight, problems, rpc_switch, solana_recovery
 from .adapters.evm.adapter import EvmAdapter
 from .adapters.solana.adapter import SolanaAdapter
 from .cli import DATA, REPO_ROOT, load_chain_config, load_env, practice_mode
@@ -266,6 +266,7 @@ def _fetch_portfolio_live(cid: str, w: str, cfg: dict, force: bool = True) -> di
         if pf is None:
             pf = ad.portfolio(w, cfg, force=force)
         preflight.observe(cid, pf)
+        _cash_seen(cid, w, pf)
         if pf.get("error"):
             backlog.error("baca portfolio", cid, message=str(pf["error"]))
         for warning in pf.get("warnings") or []:
@@ -761,12 +762,98 @@ def _reopen_gap(raw: dict | None) -> str:
         return ""
 
 
+def _limit_refusal(action: str, params: dict) -> dict | None:
+    """The owner's total limits. Costs nothing while they are off."""
+    rules = limits.load(DATA)
+    if not any(rules.values()) or action not in ("open", "tight-open", "reenter", "flip"):
+        return None
+    with _CACHE_LOCK:
+        kept = {k: v for k, v in _PF_CACHE.items() if isinstance(v, dict)}
+    deployed = 0.0
+    for cid in chains.ALL_CHAINS:
+        wallet = str(ADAPTERS[cid].wallet_from_env() or "")
+        pf = kept.get(f"{cid}:{wallet.lower()}") or (_jload(DATA / cid / "pf_cache.json", {}) or {}).get("data") or {}
+        deployed += sum(paper_arena.num(r.get("valueUsd"), 0.0) or 0.0 for r in pf.get("rows") or [])
+    return limits.refusal(rules, action, params, deployed, cashbook.today(DATA))
+
+
+def _cash_before(cid: str, action: str, params: dict) -> dict:
+    """What cashbook.note needs about the position, read before the trade empties the portfolio cache."""
+    try:
+        row, pf, _ = _position_row(cid, params)
+        strategy = ""
+        if action in ("open", "tight-open"):
+            s = _trade_setup(cid, action, params)
+            strategy = f"Tight {s['widthPct']:g}%" if s["kind"] == "tight" else f"Ladder {s['top']:g} sampai -{s['bottom']:g}%"
+            row = {k: v for k, v in (row or {}).items() if k in ("token", "symbol", "pool", "priceUsd", "tokenUsd")}
+        pool_row, native = _cached_pool_row(cid, str(params.get("pool") or (row or {}).get("pool") or ""))
+        row = {**{k: (pool_row or {}).get(k) for k in ("token", "symbol", "pool", "priceUsd")}, **{k: v for k, v in (row or {}).items() if v is not None}}
+        if pf is None:
+            with _CACHE_LOCK:
+                pf = next((v for k, v in _PF_CACHE.items() if k.startswith(cid + ":")), None)
+        px = {"ethUsd": next((v for k in ("ethUsd", "solUsd", "bnbUsd") if (v := (pf or {}).get(k))), None) or native}
+        return {"wallet": str(params.get("wallet") or ADAPTERS[cid].wallet_from_env() or "").strip(), "row": row, "pf": px,
+                "strategy": strategy or str((row or {}).get("kind") or "")}
+    except Exception as exc:                             # bookkeeping never stops a trade
+        backlog.error("siapin jurnal bersih", cid, exc)
+        return {}
+
+
+def _cash_after(cid: str, action: str, params: dict, result: dict, before: dict) -> None:
+    try:
+        cashbook.note(DATA, cid, action, params, result, **before)
+    except Exception as exc:
+        backlog.error("tulis jurnal bersih", cid, exc)
+
+
+def _cash_read(cid: str, method: str, args: list):
+    if engines._offline():
+        raise ValueError("Offline")
+    if cid == "solana":
+        return lptape._evm_rpc_try([lptape._solana_rpc_url()], method, args, timeout=12.0)
+    return pending_open._evm_read(cid, method, args)
+
+
+def _cash_logs(cid: str, address: str, topics: list, start: int, end: int) -> list[dict]:
+    urls = [u for u in dict.fromkeys([(os.environ.get(chains.CHAINS[cid]["envRpc"]) or "").strip(), *rpc_switch._public(cid)]) if u]
+    return lptape._evm_get_logs_chunked(urls, address, topics, start, end, chunk=10000)
+
+
+_CASH_FOUND: list[dict] = []
+
+
+def _cash_seen(cid: str, wallet: str, pf: dict) -> None:
+    try:
+        if practice_mode() or engines._offline() or wallet.lower() != str(ADAPTERS[cid].wallet_from_env() or "").lower():
+            return
+        _CASH_FOUND.extend(cashbook.seen(DATA, cid, wallet, pf))
+    except Exception as exc:
+        backlog.error("cek posisi yang ditutup di luar", cid, exc)
+
+
+def _cash_loop() -> None:
+    while True:
+        time.sleep(30)
+        try:
+            if engines._offline():
+                continue
+            while _CASH_FOUND:
+                cashbook.record_outside(DATA, [_CASH_FOUND.pop(0)], _cash_read, _cash_logs)
+            cashbook.settle(DATA, _cash_read)
+        except Exception as exc:
+            backlog.error("baca uang masuk dan keluar", None, exc)
+
+
 def _run_trade_action(chain_id: str, action: str, params: dict, decision) -> dict:
+    stop = _limit_refusal(action, params)
+    if stop:
+        return stop
     arena_ids = _arena_before_trade(chain_id, action, params)
     if practice_mode():
         res = _dispatch(chain_id, action, params)
         _arena_after_trade(chain_id, action, params, res, arena_ids)
         return res
+    cash = _cash_before(chain_id, action, params)
     seen: dict = {}
     def execute():
         if params.get("_auto") and cockpit.paused(DATA):
@@ -830,6 +917,7 @@ def _run_trade_action(chain_id: str, action: str, params: dict, decision) -> dic
                 if key.startswith(chain_id + ":"):
                     del _PF_CACHE[key]
         _alert(chain_id, result.get("id") or params.get("id"), result)
+    _cash_after(chain_id, action, params, result, cash)
     _new_position(chain_id, action, params, result)
     _arena_after_trade(chain_id, action, params, result, arena_ids)
     return result
@@ -1307,6 +1395,9 @@ class Handler(BaseHTTPRequestHandler):
                 scope = q.get("scope") or ch
                 rows = [{k: v for k, v in r.items() if k != "pricePath"} for r in journal.load(DATA, scope)]
                 return self._json(journal.review(rows, days))
+            if u.path == "/api/net":
+                rules = limits.load(DATA)
+                return self._json({**cashbook.view(DATA, max(0.0, paper_arena.num(q.get("days"), 30.0) or 0.0)), "limits": rules, "today": cashbook.today(DATA)})
             if u.path == "/api/ta-range":
                 usd = paper_arena.num(q.get("usd"), 500.0)
                 return self._json(ta_view(ch, q.get("pool") or "", q, min(1e7, max(1.0, usd))))
@@ -1524,6 +1615,11 @@ class Handler(BaseHTTPRequestHandler):
                 with _CACHE_LOCK:
                     _POOL_CACHE.pop(ch, None)
                 return self._json({"ok": True, "cfg": load_chain_config(ch, True)})
+            if u.path == "/api/limits":
+                try:
+                    return self._json({"ok": True, "limits": limits.save(DATA, body)})
+                except ValueError as exc:
+                    return self._json({"ok": False, "error": str(exc)}, 400)
             if u.path == "/api/auto/notify-test":
                 return self._json({"ok": notify.send("🚨 Tes dari LP Terminal. Kalau ini nyampe, notif darurat stop loss juga nyampe."),
                                    "phone": notify.channels()})
@@ -1557,7 +1653,7 @@ class Handler(BaseHTTPRequestHandler):
                 if body.get("remove"):
                     STORES[ch].set_rule(gid, {}, None, time.time())
                 else:
-                    STORES[ch].patch(gid, {"status": "armed", "msg": "dilanjutkan manual", "fails": 0, "outSince": None})
+                    STORES[ch].patch(gid, {"status": "armed", "msg": "dilanjutkan manual", "fails": 0, "outSince": None, "trouble": None, "hit": None})
                 return self._json({"ok": True, "auto": STORES[ch].view()})
             if u.path.startswith("/api/trade/"):
                 if "expectedPractice" in body and body["expectedPractice"] is not practice_mode():
@@ -1632,6 +1728,7 @@ def serve(host: str = "0.0.0.0", port: int = 8899) -> None:
                      daemon=True, name="solana-finality").start()
     threading.Thread(target=_arena_loop, daemon=True, name="paper-arena").start()
     threading.Thread(target=dlmm_pro.loop, args=(lambda: DATA,), daemon=True, name="dlmm-pro-arena").start()
+    threading.Thread(target=_cash_loop, daemon=True, name="cashbook").start()
     threading.Thread(target=_backlog_loop, daemon=True, name="backlog").start()
     threading.Thread(target=_path_loop, daemon=True, name="position-paths").start()
     for cid in chains.ALL_CHAINS:
