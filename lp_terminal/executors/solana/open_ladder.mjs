@@ -199,7 +199,9 @@ for (const [i, s] of plan.slices.entries()) {
         // only needed after a preceding transaction in an extended slice.
         if (j>0) await dlmm.refetchStates();
         const current = await dlmm.getActiveBin();
-        checkPrice(reference,current.binId,lb.binStep,slippagePct);
+        // The price limit decides whether the ladder may start. Once a part is in, the bins are fixed and stopping
+        // leaves half a ladder: the rest goes in as planned, unless the price has reached this slice.
+        if (!created && !results.some(x=>x.ok)) checkPrice(reference,current.binId,lb.binStep,slippagePct);
         if (!sliceOk(s,current.binId)) throw Error("Bin crossed");
         txs[j].feePayer = owner;
         started=true;

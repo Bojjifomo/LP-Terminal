@@ -916,6 +916,12 @@ def _run_trade_action(chain_id: str, action: str, params: dict, decision) -> dic
                 if params.get("_auto") and cockpit.paused(DATA):
                     return preflight.rejected("auto_paused")
                 res = seen["result"] = _dispatch(chain_id, action, params)
+                if chain_id == "solana" and action == "reenter" and not params.get("_auto") and engines.reenter_again(res):
+                    backlog.step(backlog.current(), "Harga atau waktunya lewat, belum ada yang dikirim. Diulang sekali dari harga sekarang…")
+                    refusal = preflight.gate(chain_id, pool)
+                    if refusal:
+                        return refusal
+                    res = seen["result"] = _dispatch(chain_id, action, params)
         else:
             res = _dispatch(chain_id, action, params)
         if action == "claim" and params.get("_convert") and res.get("ok") and not res.get("dryRun") and not res.get("noop"):

@@ -241,6 +241,35 @@ class Operations(unittest.TestCase):
         self.assertFalse(rule.get("fails"))
         self.messages.assert_not_called()
 
+    def test_a_clicked_solana_reentry_starts_over_once_from_a_new_price(self):
+        expired={"ok":False,"sent":False,"retryable":True,"status":"expired","error":"x"}
+        moved={**expired,"status":"price_moved"}
+        def play(answers, mark=None, chain="solana", action="reenter", trace_text="", **extra):
+            seen=[]
+            def build(*_):
+                trace=execution.child_env({})["LP_EXEC_TRACE"]
+                self.assertFalse(Path(trace+".expired").exists())
+                seen.append(1)
+                if mark and len(seen)==1:
+                    Path(trace+".expired").write_text(mark)
+                Path(trace).write_text(trace_text)
+                return dict(answers[min(len(seen),len(answers))-1])
+            self.dispatch.side_effect=build
+            self.probe.reset_mock()
+            result=self.trade(chain,action,**extra)
+            return result, len(seen), self.probe.call_count
+        for first,mark in ((expired,"expired"),(moved,None)):
+            result,runs,gates=play([first,{"ok":True,"noop":True}],mark)
+            self.assertEqual((result["ok"],runs,gates),(True,2,2))
+        result,runs,_=play([moved])
+        self.assertEqual((result["ok"],result["sent"],runs),(False,False,2))
+        sent=json.dumps({"stage":"close_position","hash":"1"*88,"confirmed":False})
+        for kw in (dict(mark="circuit"),dict(chain="rh"),dict(action="open"),dict(_auto=True,decision={"t":time.time()}),
+                   dict(trace_text=sent)):
+            self.assertEqual(play([expired,{"ok":True}],**kw)[1],1,kw)
+        for bad in ({"sent":True},{"requiresAttention":True},{"signatures":["s"]},{"status":"position_missing"}):
+            self.assertEqual(play([{**expired,**bad},{"ok":True}])[1],1,bad)
+
     def test_circuit_trip_while_building(self):
         def build(*_):
             trace=execution.child_env({})["LP_EXEC_TRACE"]

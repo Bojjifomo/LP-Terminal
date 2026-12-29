@@ -13,15 +13,43 @@ const require = createRequire(import.meta.url);
 let _Connection = null;
 const getConnectionCtor = () => (_Connection ||= require("@solana/web3.js").Connection);
 
-// Node 22+/26 undici HTTP/2 sessions can drop mid-run with GOAWAY (code 0 / UND_ERR_INFO)
-// when Helius/Cloudflare/Solana RPC rotates connections. Prefer HTTP/1.1 when undici is
-// importable AND always retry transient fetch errors below.
-try {
-  const undici = await import("undici");
-  if (undici?.Agent && undici?.setGlobalDispatcher) {
-    undici.setGlobalDispatcher(new undici.Agent({ allowH2: false }));
+// Node 26 talks HTTP/2: every request shares one connection. When that line goes silent, all of them
+// wait on it, and so does a retry. HTTP/1.1 closes the line of a request that ran out of time, and a
+// retry gets a connection pool of its own. The Agent is the one inside Node; undici is not installed.
+let line = null;
+function freshLine() {
+  const now = [2, 1].map(n => globalThis[Symbol.for(`undici.globalDispatcher.${n}`)]).find(Boolean);
+  try { return now ? new now.constructor({ allowH2: false }) : undefined; } catch { return undefined; }
+}
+async function http1Fetch(input, init, attempt = 0) {
+  if (!line) { try { await fetch("data:,"); } catch {} line = freshLine(); }   // the first fetch creates Node's own agent
+  const own = attempt ? freshLine() : undefined;
+  const dispatcher = own ?? line;
+  try { return await fetch(input, dispatcher ? { ...init, dispatcher } : init); }
+  finally { own?.close?.().catch(() => {}); }                 // lets the running answer finish, then lets go
+}
+
+// Reads that had no time limit at all. One lost answer held a re-entry for a minute, until its price
+// was too old. A read changes nothing, so a silent one is asked again. Everything else keeps its own limit.
+const READ_MS = { getMultipleAccounts: 4000, getLatestBlockhash: 4000, getBalance: 4000, getTokenAccountsByOwner: 5000,
+  simulateTransaction: 6000, getProgramAccounts: 10000 };
+export async function timedRead(input, init, ms, { tries = 3, fetchImpl = http1Fetch, sleepFn = sleep } = {}) {
+  for (let attempt = 0; ; attempt++) {
+    const limit = AbortSignal.timeout(ms);
+    try {
+      const res = await fetchImpl(input, { ...init, signal: init?.signal ? AbortSignal.any([limit, init.signal]) : limit }, attempt);
+      if (attempt + 1 < tries && [429, 502, 503, 504].includes(res.status)) {
+        try { await res.body?.cancel?.(); } catch {}
+      } else {                                                // the body can stall too, so it is read inside the limit
+        return new Response(await res.arrayBuffer(), { status: res.status, statusText: res.statusText, headers: { "content-type": "application/json" } });
+      }
+    } catch (err) {
+      if (init?.signal?.aborted || !(limit.aborted || isTransientFetchError(err))) throw err;
+      if (attempt + 1 >= tries) throw limit.aborted ? Error("RPC timeout") : err;
+    }
+    await sleepFn(250 * (2 ** attempt));
   }
-} catch {}
+}
 
 export const PUBLIC_RPC = "https://api.mainnet-beta.solana.com";
 const stats = { calls: 0, byHost: {}, byMethod: {} };
@@ -48,7 +76,7 @@ export function isTransientFetchError(err) {
   return /GOAWAY|fetch failed|other side closed|socket hang up|ECONNRESET|ETIMEDOUT|UND_ERR_/i.test(msg);
 }
 
-export async function resilientFetch(input, init, { maxTries = 4, fetchImpl = fetch, sleepFn = sleep } = {}) {
+export async function resilientFetch(input, init, { maxTries = 4, fetchImpl = http1Fetch, sleepFn = sleep } = {}) {
   let lastErr;
   for (let attempt = 0; attempt < maxTries; attempt++) {
     try {
@@ -58,7 +86,7 @@ export async function resilientFetch(input, init, { maxTries = 4, fetchImpl = fe
         hdrs.set("connection", "close");
         reqInit = { ...(init || {}), headers: hdrs };
       }
-      const res = await fetchImpl(input, reqInit);
+      const res = await fetchImpl(input, reqInit, attempt);
       if (attempt + 1 < maxTries && (res.status === 429 || res.status === 502 || res.status === 503 || res.status === 504 || (res.status >= 520 && res.status <= 524))) {
         try { await res.body?.cancel?.(); } catch {}
         await sleepFn(250 * (2 ** attempt));
@@ -95,7 +123,7 @@ export async function trackedSend(send) {
   }
 }
 
-export function countingFetch(url, fetchImpl=fetch) {
+export function countingFetch(url, fetchImpl=http1Fetch) {
   const host = label(url);
   return (input, init) => {
     let methods = [];
@@ -108,6 +136,7 @@ export function countingFetch(url, fetchImpl=fetch) {
       stats.byHost[host] = (stats.byHost[host] || 0) + 1;
       stats.byMethod[m] = (stats.byMethod[m] || 0) + 1;
     }
+    if (methods.length===1 && READ_MS[methods[0]]) return timedRead(input,init,READ_MS[methods[0]],{fetchImpl});
     // A stalled HTTP response must not consume the entire confirmation window.
     // Give transport retries one shared deadline. Never cancel a caller's signal.
     if (methods.length===1 && ["sendTransaction","getSignatureStatuses","getTransaction","getAccountInfo","getBlockHeight"].includes(methods[0])) {
@@ -118,9 +147,9 @@ export function countingFetch(url, fetchImpl=fetch) {
     if (!context || methods.length!==1 || methods[0]!=="sendTransaction")
       return resilientFetch(input,init,{fetchImpl});
     const request=JSON.parse(init.body);
-    return resilientFetch(input,init,{fetchImpl:async (target,options)=>{
+    return resilientFetch(input,init,{fetchImpl:async (target,options,attempt)=>{
       context.attempts++;
-      const response=await fetchImpl(target,options);
+      const response=await fetchImpl(target,options,attempt);
       if (context.attempts===1 && response.ok) {
         try {
           const reply=await response.clone().json();
