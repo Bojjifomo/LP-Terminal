@@ -28,6 +28,7 @@ from . import __version__, engines
 from dlmm_pro import api as dlmm_pro
 from ink_terminal import alerts as ink_alerts, engine as ink, preflight as ink_preflight
 from .core import cashbook, execution, cockpit, limits, pending_open, preflight, problems, rpc_switch, solana_recovery
+from .core import wallet_copy, wire_signal
 from .adapters.evm.adapter import EvmAdapter
 from .adapters.solana.adapter import SolanaAdapter
 from .cli import DATA, REPO_ROOT, load_chain_config, load_env, practice_mode
@@ -267,6 +268,7 @@ def _fetch_portfolio_live(cid: str, w: str, cfg: dict, force: bool = True) -> di
             pf = ad.portfolio(w, cfg, force=force)
         preflight.observe(cid, pf)
         _cash_seen(cid, w, pf)
+        _grant_rules(cid, w, pf)
         if pf.get("error"):
             backlog.error("baca portfolio", cid, message=str(pf["error"]))
         for warning in pf.get("warnings") or []:
@@ -541,6 +543,37 @@ def _arena_before_trade(cid: str, action: str, params: dict) -> list[str]:
         return []
 
 
+def _found_pool(cid: str, pool: str) -> dict | None:
+    """A pool the list does not hold, looked up by its address. None when it is already in the list."""
+    if _cached_pool_row(cid, pool)[0] is not None or cid not in ("solana", "bnb", "ink"):
+        return None
+    search = {"solana": engines.solana_search, "bnb": engines.bnb_search, "ink": ink.search}[cid]
+    return next((r for r in search(pool, [], load_chain_config(cid)) if str(r.get("pool")).lower() == pool.lower()), None)
+
+
+def race_wallet(cid: str, body: dict) -> dict:
+    """One tap in the wallet finder: that wallet's last range against the TA strategies, on paper."""
+    wallet = str(body.get("wallet") or "")
+    opens = wallet_copy.last_opens(DATA, cid, wallet)
+    if not opens:
+        raise ValueError("Belum ada posisi wallet ini yang range-nya kebaca.")
+    arena = get_arena()
+    if not arena.feed.enabled:
+        raise ValueError("Mode offline: candle nggak bisa diambil, race nggak dimulai.")
+    pools = list(dict.fromkeys(o["pool"] for o in opens))
+    pools.sort(key=lambda p: _cached_pool_row(cid, p)[0] is None)            # stable: known pools first, then newest
+    for i, pool in enumerate(pools):
+        facts = _paper_facts(cid, pool, _found_pool(cid, pool) if i < 3 else None)
+        if facts is None:
+            continue
+        got = next(o for o in opens if o["pool"] == pool)
+        setup = {**got["setup"], "name": f"Wallet {wallet[:6]}…{wallet[-4:]}"}
+        liq = paper_arena.active_liquidity(cid, _cached_pool_row(cid, pool)[0] or {}, engines)
+        return {"ok": True, **arena.launch(facts, body.get("usd") or 500, setup=setup, source="wallet", link={"wallet": wallet}, onchain_liq=liq),
+                "symbol": facts["symbol"], "lo": setup["lo"], "hi": setup["hi"], "slices": setup["slices"], "approx": got["approx"], "openedAt": got["ts"]}
+    raise ValueError("Pool yang terakhir dipakai wallet ini nggak ada di daftar pool sekarang.")
+
+
 def _arena_after_trade(cid: str, action: str, params: dict, result: dict, ids: list[str]) -> None:
     """Start or lock the shadow race for a finished action, on another thread, with copies."""
     try:
@@ -555,11 +588,7 @@ def _arena_after_trade(cid: str, action: str, params: dict, result: dict, ids: l
                 needs_row = arena.feed.enabled and arena.settings["autoShadow"] and action in ("open", "tight-open", "reenter")
                 facts = liq = setup = None
                 if needs_row:
-                    hint = None
-                    if _cached_pool_row(cid, pool)[0] is None and cid in ("solana", "bnb", "ink"):
-                        search = {"solana": engines.solana_search, "bnb": engines.bnb_search, "ink": ink.search}[cid]
-                        hint = next((r for r in search(pool, [], load_chain_config(cid)) if str(r.get("pool")).lower() == pool.lower()), None)
-                    facts = _paper_facts(cid, pool, hint)
+                    facts = _paper_facts(cid, pool, _found_pool(cid, pool))
                     liq = paper_arena.active_liquidity(cid, _cached_pool_row(cid, pool)[0] or {}, engines)
                     setup = _trade_setup(cid, action, params)
                 usd = paper_arena.num(params.get("usd"))
@@ -698,6 +727,8 @@ def arena_post(cid: str, path: str, body: dict) -> dict:
         return {"ok": True, "settings": arena.set_settings(body)}
     if path == "/api/paper-arena/close":
         return arena.close(str(body.get("id") or ""))
+    if path == "/api/paper-arena/wallet":
+        return race_wallet(cid, body)
     if path == "/api/paper-arena/launch":
         pool = str(body.get("pool") or "")
         facts = _paper_facts(cid, pool, body.get("row"))
@@ -785,7 +816,7 @@ def _cash_before(cid: str, action: str, params: dict) -> dict:
         if action in ("open", "tight-open"):
             s = _trade_setup(cid, action, params)
             strategy = f"Tight {s['widthPct']:g}%" if s["kind"] == "tight" else f"Ladder {s['top']:g} sampai -{s['bottom']:g}%"
-            row = {k: v for k, v in (row or {}).items() if k in ("token", "symbol", "pool", "priceUsd", "tokenUsd")}
+            row = {k: v for k, v in (row or {}).items() if k in ("token", "symbol", "pool", "priceUsd", "tokenUsd", "rewards")}
         pool_row, native = _cached_pool_row(cid, str(params.get("pool") or (row or {}).get("pool") or ""))
         row = {**{k: (pool_row or {}).get(k) for k in ("token", "symbol", "pool", "priceUsd")}, **{k: v for k, v in (row or {}).items() if v is not None}}
         if pf is None:
@@ -919,6 +950,7 @@ def _run_trade_action(chain_id: str, action: str, params: dict, decision) -> dic
         _alert(chain_id, result.get("id") or params.get("id"), result)
     _cash_after(chain_id, action, params, result, cash)
     _new_position(chain_id, action, params, result)
+    _wish_rule(chain_id, action, params, result)
     _arena_after_trade(chain_id, action, params, result, arena_ids)
     return result
 
@@ -943,6 +975,57 @@ def _new_position(cid: str, action: str, params: dict, result: dict) -> None:
                 STORES[cid].turn_off(gid)
     except Exception as exc:                             # the trade itself is already done
         backlog.error("matiin auto posisi baru", cid, exc)
+
+
+_wish_lock = threading.Lock()
+
+
+def _wish_rule(cid: str, action: str, params: dict, result: dict) -> None:
+    """The rules picked in the open form. The position gets them once the portfolio shows it (_grant_rules)."""
+    if not result.get("ok") or result.get("dryRun") or result.get("noop"):
+        return
+    try:
+        path = DATA / cid / "auto_wishes.json"
+        if cid in ("rh", "solana") and action in ("open", "close", "closeswap") and path.is_file():
+            with _wish_lock:                             # the id is the pool here: an old wish must not reach the next position
+                _jsave(path, [w for w in _jload(path, []) if w["pool"].lower() != str(params.get("pool") or "").lower()])
+        if action not in ("open", "tight-open"):
+            return
+        preset = AUTO_PRESETS.get(str(params.get("autoPreset") or ""))
+        rule = {k: v for k, v in (preset or params.get("rule") or {}).items() if k != "label"}
+        if auto.is_empty(auto.clean_rule(rule)):
+            return
+        with _wish_lock:
+            wishes = [w for w in _jload(path, []) if time.time() - w["t"] < 86400]
+            wishes.append({"t": time.time(), "rule": rule, "pool": str(params.get("pool") or ""), "symbol": params.get("symbol"),
+                           "ids": [str(x) for x in result.get("positions") or []], "wallet": str(ADAPTERS[cid].wallet_from_env() or "").lower()})
+            _jsave(path, wishes)
+        result["ruleArmed"] = True
+    except Exception as exc:
+        backlog.error("pasang auto posisi baru", cid, exc)
+        result["ruleError"] = "Rule auto nggak kepasang. Pasang dari tombol Auto di posisinya."
+
+
+def _grant_rules(cid: str, wallet: str, pf: dict) -> None:
+    path = DATA / cid / "auto_wishes.json"
+    if not path.is_file():
+        return
+    try:
+        with _wish_lock:
+            wishes, left = _jload(path, []), []
+            for w in wishes:
+                row = next((r for r in pf.get("rows") or [] if str(r.get("pool") or "").lower() == w["pool"].lower()
+                            and (not w["ids"] or set(w["ids"]) & {str(p.get("tokenId")) for p in r.get("positions") or []}
+                                 or str(r.get("id")) in (f"sol-{w['pool'][:10]}", f"rh-{w['pool'][:10]}"))), None)
+                if w["wallet"] != wallet.lower() or row is None:
+                    if time.time() - w["t"] < 86400:
+                        left.append(w)
+                    continue
+                STORES[cid].set_rule(str(row["id"]), w["rule"], {"pool": row.get("pool"), "symbol": row.get("symbol") or w["symbol"]}, time.time())
+            if left != wishes:
+                _jsave(path, left)
+    except Exception as exc:
+        backlog.error("pasang auto posisi baru", cid, exc)
 
 
 def _partial_claim(claim, sale):
@@ -1395,6 +1478,8 @@ class Handler(BaseHTTPRequestHandler):
                 scope = q.get("scope") or ch
                 rows = [{k: v for k, v in r.items() if k != "pricePath"} for r in journal.load(DATA, scope)]
                 return self._json(journal.review(rows, days))
+            if u.path == "/api/wire":
+                return self._json(wire_signal.read() if not engines._offline() else {"ok": True, "signal": None})
             if u.path == "/api/net":
                 rules = limits.load(DATA)
                 return self._json({**cashbook.view(DATA, max(0.0, paper_arena.num(q.get("days"), 30.0) or 0.0)), "limits": rules, "today": cashbook.today(DATA)})

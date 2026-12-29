@@ -133,6 +133,14 @@ class Book(unittest.TestCase):
         _, js = self.done()
         self.assertEqual((js[0]["netUsd"], js[0]["exact"], round(js[0]["capDays"])), (-10, False, 200))
 
+    def test_gauge_reward_counts_at_its_price(self):
+        reward = "0x" + "7" * 40
+        self.op("open", [self.node.add(1, 0, [transfer(USDG, ME, TOKEN, 100_000000)], gas=0)])
+        self.op("close", [self.node.add(2, 0, [transfer(USDG, TOKEN, ME, 99_000000), transfer(reward, TOKEN, ME, 10 * 10 ** 18)], gas=0)],
+                mark={"rewards": [{"token": reward, "priceUsd": 0.4}]})
+        _, js = self.done()
+        self.assertAlmostEqual(js[0]["netUsd"], 3)
+
     def test_solana_amounts(self):
         tx = {"slot": 5, "transaction": {"message": {"accountKeys": [{"pubkey": "me"}, {"pubkey": "x"}]}}, "meta": {
             "err": None, "fee": 5000, "preBalances": [3 * 10 ** 9, 0], "postBalances": [2 * 10 ** 9, 0],

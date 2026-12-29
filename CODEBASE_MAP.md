@@ -316,6 +316,14 @@ Watch-only DLMM Pro section inside Solana. Not a chain: it is not in `chains.ALL
 - `lp_terminal/core/limits.py` — the owner's limits over all chains (`data/limits.json`): money in positions, loss per day. Opens, re-entries and flips wait, closes never do.
 - `lp_terminal/web/net_journal.js` — the Catatan tab. `lp_terminal/tests/test_cashbook.py` — offline tests of all three.
 
+### Open form extras, other wallets, staking
+
+- Rules picked in the open form (`autoPreset`, or `rule` of the tight form) are kept in `data/<chain>/auto_wishes.json` by `web._wish_rule` and set once the portfolio shows the position (`web._grant_rules`). Off unless picked.
+- `lp_terminal/core/wire_signal.py` — market mood of The Wire (`LP_WIRE_URL`, default local port 8800) in the open form. Information only.
+- `lp_terminal/core/wallet_copy.py` — the last ranges of another wallet from the wallet finders' databases (all chains, read-only). `web.race_wallet` races one on paper; such races stay out of the leaderboard.
+- `ink_terminal/executor/gauge.mjs` — Aerodrome and Velodrome NFTs staked in a gauge: found, reward read, taken out before a close, claimed. `engine._price_rewards` adds the reward to the fees.
+- Tests: `lp_terminal/tests/test_open_extras.py`, `test_ink.mjs`, `test_ink.py`.
+
 ### Phone screens
 
 - `lp_terminal/web/phone.js`, `phone.css`, `manifest.json` — up to 760 px: "Posisi lo" (every chain in one list, what needs the owner first), four tabs, pool filters behind one button, and the Catatan tab (also on desktop). A tap on a card of another chain switches the chain and ends at the normal position card and confirmation.

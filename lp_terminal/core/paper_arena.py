@@ -142,6 +142,12 @@ def _setup(setup: dict | None, usd: float, grid: float, bin_step) -> list[dict] 
     if setup.get("kind") == "tight":
         half = min(80.0, max(0.05, num(setup.get("widthPct"), 2.0) / 2))
         return ta_range.make_slices([half, -half], [1], usd, grid, bin_step)
+    if setup.get("kind") == "range":                     # another wallet's range: it may start above spot, dollars split evenly
+        lo, hi, n = max(-98.0, num(setup.get("lo"), -60.0)), num(setup.get("hi"), 0.0), max(1, min(12, int(num(setup.get("slices"), 1))))
+        if hi <= lo:
+            raise ValueError("range wallet ini nggak kebaca")
+        a, b = math.log(1 + hi / 100), math.log(1 + lo / 100)
+        return ta_range.make_slices([(math.exp(a + (b - a) * i / n) - 1) * 100 for i in range(n + 1)], [1] * n, usd, grid, bin_step)
     return ta_range.ladder_slices(num(setup.get("top"), 0.0), num(setup.get("bottom"), 60.0),
                                   int(num(setup.get("slices"), 5)), usd, grid=grid, bin_step=bin_step)
 
@@ -149,7 +155,7 @@ def _setup(setup: dict | None, usd: float, grid: float, bin_step) -> list[dict] 
 def strategies_for(ta: dict, facts: dict, usd: float, setup: dict | None) -> list[dict]:
     grid = ta_range.grid_ratio(facts["tickSpacing"], facts["binStep"], facts["feePct"])
     own = _setup(setup, usd, grid, facts["binStep"])
-    out = [{"id": "you", "name": NAMES["you"], "slices": own}] if own else []
+    out = [{"id": "you", "name": str(setup.get("name") or NAMES["you"])[:40], "slices": own}] if own else []
     out += ta_range.build_ladders(ta, usd, grid=grid, bin_step=facts["binStep"])
     for s in out:
         lo, hi = ta_range.envelope(s["slices"])
@@ -282,7 +288,9 @@ def token_key(r: dict) -> str:
 
 
 def leaderboard(results: list[dict]) -> dict:
-    """Cumulative ranking. Deltas and win rates only use races where both sides ran."""
+    """Cumulative ranking. Deltas and win rates only use races where both sides ran.
+    A race of another wallet's range says nothing about yours, so it stays out."""
+    results = [r for r in results if r.get("source") != "wallet"]
     rows, tokens = [], {token_key(r) for r in results}
     for sid in ORDER:
         mine = [(r, s) for r in results for s in r["strategies"] if s["id"] == sid]

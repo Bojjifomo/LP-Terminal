@@ -37,7 +37,7 @@ window.Phone = (function () {
     const watch = stopWatch(p, rule, (pf.auto || {}).global || {}, pf.autoCheckSec || 60);
     return `<article class="ph-card ${rule.trouble ? "bad" : ""}" data-c="${c}" data-id="${esc(p.id)}">
       <button class="ph-open" data-do="open"><span class="ph-row"><b>${esc(p.symbol)} / ${esc(p.quoteSymbol)}${p.ofPool > 1 ? ` #${p.nth}` : ""}</b><b class="${cls(p.pnlPct)}">${fmtPct(p.pnlPct, 1, true)}</b></span>
-        <span class="ph-sub">${NAME[c]} · ${dollars(p.valueUsd)} · ${where(p)} · fee ${dollars(p.feesUsd)}</span></button>
+        <span class="ph-sub">${NAME[c]} · ${dollars(p.valueUsd)} · ${where(p)} · fee ${dollars(p.feesUsd)}${p.staked ? " (di-stake)" : ""}</span></button>
       ${bar(p)}${watch || `<div class="stopline off"><b>Tanpa stop loss.</b> Pasang lewat Atur.</div>`}
       <div class="ph-btns"><button class="btn danger" data-do="swap">Tutup + jual</button><button class="btn" data-do="auto">Atur</button></div></article>`;
   }

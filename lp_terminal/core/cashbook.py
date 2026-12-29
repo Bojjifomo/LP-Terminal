@@ -94,7 +94,8 @@ def note(data, chain: str, action: str, params: dict, result: dict, *, wallet: s
         "auto": bool(params.get("_auto")), "ok": bool(result.get("ok")), "ids": list(dict.fromkeys(ids)), "pool": str(params.get("pool") or row.get("pool") or ""),
         "symbol": str(params.get("symbol") or row.get("symbol") or "")[:40], "token": token if chain == "solana" else token.lower(),
         "strategy": strategy, "hashes": found, "usd": _num(params.get("usd")),
-        "px": {"native": _num(pf.get("ethUsd") or pf.get("solUsd") or pf.get("bnbUsd")), "token": _num(row.get("tokenUsd") or row.get("priceUsd"))},
+        "px": {"native": _num(pf.get("ethUsd") or pf.get("solUsd") or pf.get("bnbUsd")), "token": _num(row.get("tokenUsd") or row.get("priceUsd")),
+               **({"rewards": {w["token"]: w["priceUsd"] for w in row["rewards"] if w.get("priceUsd")}} if row.get("rewards") else {})},
         "mark": _mark(row),
     })
 
@@ -284,6 +285,8 @@ def _usd(chain: str, flow: dict, px: dict, token: str) -> tuple[float, float, bo
             native += n
         elif at == token and px.get("token"):
             left += n * px["token"]
+        elif (px.get("rewards") or {}).get(at):              # what a gauge paid
+            left += n * px["rewards"][at]
         elif at == token:
             known = known and abs(n) < 1e-12
     if px.get("native"):

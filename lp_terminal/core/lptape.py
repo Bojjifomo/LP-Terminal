@@ -130,6 +130,12 @@ def discover_wallet_finder_db(chain_id: str) -> Path | None:
     elif cid == "elysium":
         env_key = "ELYSIUM_WALLET_DB"
         repo_names = ("elysium-wallet-finder", "elysium_wallet_finder")
+    elif cid == "ink":
+        env_key = "INKWF_DB"
+        repo_names = ("ink-wallet-finder", "ink_wallet_finder")
+    elif cid == "solana":
+        env_key = "SOLWF_DB"
+        repo_names = ("solana-wallet-finder", "solana_wallet_finder")
     else:
         return None
 
@@ -1227,16 +1233,49 @@ def get_lp_tape(
 # ── Public Entrypoint: Unified 4-Chain Smart Wallet Finder ───────────────────
 
 
+def _solana_finder(db_path: Path, limit: int, now: float) -> dict:
+    """solana-wallet-finder keeps one row per wallet and venue, with its own column names."""
+    head = {"chain": "solana", "routed": True, "externalPort": 8504, "source": "solana-wallet-finder (wallets.db)"}
+    conn = None
+    try:
+        conn = _ro_connect(db_path)
+        total = int(conn.execute("SELECT COUNT(DISTINCT addr) FROM wallets").fetchone()[0])
+        rows = [{"wallet": r["addr"], "score": round(r["score"], 1), "grade": _grade(r["score"]), "label": r["label"] or "", "starred": bool(r["starred"]),
+                 "ref": r["ref"] or "", "nPos": r["n"], "nOpen": r["n_open"] or 0, "nClosed": r["n"] - (r["n_open"] or 0),
+                 "pnlUsd": round(r["pnl"] or 0, 2), "feeUsd": round(r["fee"] or 0, 2), "depUsd": round(r["dep"] or 0, 2),
+                 "winRate": round(r["wins"] / r["closed"] * 100, 1) if r["closed"] else None, "lastSeen": r["last_seen"]}
+                for r in conn.execute("""
+                    SELECT w.addr, MAX(w.score) AS score, MAX(w.last_seen) AS last_seen, l.label, l.starred, l.ref,
+                           (SELECT COUNT(*) FROM positions p WHERE p.owner = w.addr) AS n,
+                           (SELECT SUM(close_ts IS NULL) FROM positions p WHERE p.owner = w.addr) AS n_open,
+                           (SELECT COUNT(*) FROM positions p WHERE p.owner = w.addr AND close_ts IS NOT NULL AND pnl_usd IS NOT NULL) AS closed,
+                           (SELECT COUNT(*) FROM positions p WHERE p.owner = w.addr AND close_ts IS NOT NULL AND pnl_usd > 0) AS wins,
+                           (SELECT SUM(pnl_usd) FROM positions p WHERE p.owner = w.addr AND close_ts IS NOT NULL) AS pnl,
+                           (SELECT SUM(fee_usd) FROM positions p WHERE p.owner = w.addr) AS fee,
+                           (SELECT SUM(dep_usd) FROM positions p WHERE p.owner = w.addr) AS dep
+                    FROM wallets w LEFT JOIN labels l ON l.addr = w.addr WHERE w.score IS NOT NULL
+                    GROUP BY w.addr ORDER BY COALESCE(l.starred, 0) DESC, score DESC LIMIT ?""", (limit,))]
+        return {"ok": True, "connected": True, **head, "dbAgeMin": max(0, int((now - db_path.stat().st_mtime) / 60)), "totalWallets": total, "rows": rows,
+                "note": f"Dibaca dari solana-wallet-finder ({total} wallet)."}
+    except Exception as exc:
+        return {"ok": False, "connected": False, **head, "rows": [], "error": str(exc)[:180]}
+    finally:
+        if conn is not None:
+            conn.close()
+
+
 def get_smart_wallets(data_dir: Path, chain_id: str, limit: int = 30) -> dict:
     """Return ranked Smart LP wallets: routed from external wallets.db (RH/Elysium) or built-in DB (Solana/BNB)."""
     cid = str(chain_id or "elysium").lower()
     limit = max(5, min(100, int(limit or 30)))
     now = time.time()
 
-    if cid in ("rh", "elysium"):
-        ext_port = 8501 if cid == "rh" else 8502
-        repo_name = "rh-wallet-finder" if cid == "rh" else "elysium-wallet-finder"
-        db_path = discover_wallet_finder_db(cid)
+    db_path = discover_wallet_finder_db(cid)
+    if cid == "solana" and db_path:
+        return _solana_finder(db_path, limit, now)
+    if cid in ("rh", "elysium") or (cid == "ink" and db_path):
+        ext_port = {"rh": 8501, "elysium": 8502, "ink": 8503}[cid]
+        repo_name = f"{cid}-wallet-finder"
         if not db_path:
             return {
                 "ok": True,
