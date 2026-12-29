@@ -116,6 +116,9 @@ def main(shots: Path | None):
             page.route("**/*", route)
             nav = "#bottomnav" if w < 761 else "nav:not(.bottomnav)"
             page.goto(url)
+            if w < 761:                                    # the phone starts on its positions
+                page.wait_for_selector("#viewHome .ph-top")
+                page.click("#bottomnav [data-view=pools]")
             page.wait_for_selector(".pcard" if w < 761 else "#pools tr[data-pool]")
 
             # payoff simulator in the pool detail, on each chain's sign convention
@@ -197,6 +200,9 @@ def main(shots: Path | None):
             ok(not list(Path(tmp).glob("*.jsonl")), "sample left no file")
             override["/api/paper-arena"] = (502, {"ok": False, "error": "boom"})
             page.reload()
+            if w < 761:                                    # the phone starts on its positions
+                page.wait_for_selector("#viewHome .ph-top")
+                page.click("#bottomnav [data-view=pools]")
             page.wait_for_selector(".pcard" if w < 761 else "#pools tr[data-pool]")
             page.click(f"{nav} [data-view=arena]")
             page.wait_for_selector("#paMain .pa-state.err")
@@ -207,7 +213,7 @@ def main(shots: Path | None):
             page.evaluate("window._f = window.fetch; window.fetch = u => String(u).includes('edge-lab') ? new Promise(() => {}) : window._f(u); document.querySelector('[data-t=edge]').click()")
             ok(page.locator("#paEdge [aria-busy=true]").count() == 1, "loading state")
             look("edge-loading")
-            page.click(f"{nav} [data-view=portfolio]")
+            page.click(f"{nav} [data-view={'home' if w < 761 else 'portfolio'}]")
             ok(page.locator("#viewArena").is_hidden(), "leaves cleanly")
             page.close()
             assert not fails, f"{w}x{h}: " + "\n".join(fails)

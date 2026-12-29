@@ -1385,7 +1385,7 @@ class Handler(BaseHTTPRequestHandler):
         if STATIC not in f.parents or not f.is_file():
             return self._send(404, b"not found", "text/plain")
         ctype = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
-                 ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png"}.get(f.suffix, "application/octet-stream")
+                 ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".json": "application/manifest+json"}.get(f.suffix, "application/octet-stream")
         self._send(200, f.read_bytes(), ctype)
 
     def do_POST(self):

@@ -58,6 +58,9 @@ def main(shots: Path | None) -> int:
 
             page.route("**/api/trade/open*", refuse)
             page.goto(f"http://127.0.0.1:{srv.server_port}/")
+            if w < 761:                                    # the phone starts on its positions
+                page.wait_for_selector("#viewHome .ph-top")
+                page.click("#bottomnav [data-view=pools]")
             page.wait_for_selector(".pcard" if w < 761 else "#pools tr[data-pool]")
             page.wait_for_function("() => trade.info")     # a late /api/config would undo the settings below
             # live wording, but nothing can be sent: the trade route above always refuses

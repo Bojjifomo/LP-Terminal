@@ -906,10 +906,10 @@ const TROUBLE = {
 };
 const narrow = () => matchMedia("(max-width: 760px)").matches;
 const ago = s => s < 90 ? `${Math.max(0, Math.round(s))} detik` : s < 5400 ? `${Math.round(s / 60)} menit` : `${Math.round(s / 3600)} jam`;
-function stopWatch(p, a, g) {
+function stopWatch(p, a, g, every = (state.pf && state.pf.autoCheckSec) || 60) {
   const parts = [a.sl && `stop loss ${a.sl}%`, a.trailDrop && `trailing ${a.trailDrop}%`, a.beAt && "breakeven", a.tp && `TP +${a.tp}%`].filter(Boolean);
   if (!parts.length || !["armed", "failed", "attention", "running"].includes(a.status)) return "";
-  const now = Date.now() / 1000, t = a.trouble, every = (state.pf && state.pf.autoCheckSec) || 60, what = parts.join(" · ");
+  const now = Date.now() / 1000, t = a.trouble, what = parts.join(" · ");
   const line = (cls, text) => `<div class="stopline ${cls}" role="status">${text}</div>`;
   if (g.paused || desk.paused) return line("off", `<b>Nggak jaga.</b> Semua auto lagi lo jeda.`);
   if (a.status === "running") return line("ok", `<b>Lagi nutup posisi.</b>`);
@@ -1766,7 +1766,7 @@ function renderPortfolio() {
     const res = busy ? `<div class="res rowres muted">⏳ ${esc(busy)}</div>` : note ? `<div class="res rowres ${note.ok ? "" : "neg"}">${note.html}</div>` : "";
     const rRule = rulesMap[p.id];
     const mobAutoLbl = rRule && rRule.status === "armed" ? "⚙ Auto rules · nyala ▾" : "⚙ Auto rules (off) ▾";
-    cards.push(`<div class="lcard"><div class="lc1"><div><b class="psym">${head}</b><div class="sub">${sub}</div>${apyLine}${realLine}</div>
+    cards.push(`<div class="lcard${window.Phone?.picked === p.id ? " picked" : ""}"><div class="lc1"><div><b class="psym">${head}</b><div class="sub">${sub}</div>${apyLine}${realLine}</div>
       <div class="r"><div class="pnlbig ${cls(p.pnlUsd)}">${p.pnlUsd > 0 ? "+" : ""}${mU(p.pnlUsd)}</div><div class="sub"><span class="${cls(p.pnlPct)}">${fmtPct(p.pnlPct, 2, true)}</span></div></div></div>
       <div class="lc2"><span><small>nilai</small>${mU(p.valueUsd)}</span><span><small>fee</small>${mU(p.feesUsd)}</span><span><small>deposit</small>${dep}</span><span><small>mcap</small>${mcapFmt(p.mcapUsd)}</span></div>
       ${rangeStrip(p)}${breakdown(p)}${depthBox(p)}<div class="lc3">${status}</div>${stopWatch(p, rRule || {}, g)}<div class="lbtns">${btns}</div>${res}<details class="mob-auto"><summary>${mobAutoLbl}</summary>${autoCell(p)}</details></div>`);
@@ -1793,7 +1793,7 @@ function renderPortfolio() {
 // Bottom-right real-time Activity drawer: shows EVERY live trade execution (with streaming steps)
 // AND active background loading tasks (pool scans, portfolio syncs, auto-rule checks) across all chains.
 const activity = {
-  data: null, timer: null, tickTimer: null, open: store.get("actOpen", true), lastId: null,
+  data: null, timer: null, tickTimer: null, open: store.get("actOpen", true) && !narrow(), lastId: null,
   kick() { clearTimeout(this.timer); this.timer = setTimeout(() => this.load(), 250); },
   _syncTicker() {
     const d = this.data || {};
@@ -1811,7 +1811,7 @@ const activity = {
     try {
       this.data = await getJson("/api/activity?scope=all", null, 8000);
       const top = (this.data.items || [])[0];
-      if (top && this.lastId !== null && top.id !== this.lastId && !this.open) {
+      if (top && this.lastId !== null && top.id !== this.lastId && !this.open && !narrow()) {
         this.open = true;
         store.set("actOpen", true);
       }
@@ -1846,6 +1846,8 @@ const activity = {
     const running = d.running || 0;
     const loading = tasks.length;
     const isLive = running > 0 || loading > 0;
+    el.classList.toggle("open", !!this.open);
+    el.classList.toggle("busy", running > 0);
     const badgeTxt = running && loading
       ? `${running} eksekusi · ${loading} loading`
       : running ? `${running} eksekusi jalan`
@@ -2494,6 +2496,7 @@ function openTightPlan(pool) {
 document.addEventListener("click", e => { const b = e.target.closest("[data-tightopen]"); if (b) openTightPlan(b.dataset.tightopen); });
 function setView(v) {
   if (v === "pro" && chainId() !== "solana") v = "pools";      // DLMM Pro only exists inside Solana
+  if (v === "home" && !narrow()) v = "portfolio";              // "Posisi lo" is the phone's first screen
   state.view = v;
   document.querySelectorAll(".tab").forEach(b => b.classList.toggle("on", b.dataset.view === v));
   $("#viewPools").classList.toggle("hidden", v !== "pools");
@@ -2503,18 +2506,23 @@ function setView(v) {
   $("#viewPro")?.classList.toggle("hidden", v !== "pro");
   document.body.classList.toggle("prov", v === "pro");
   document.body.classList.toggle("pf", v === "portfolio");
-  document.body.classList.toggle("tight", v === "tight" || v === "arena" || v === "pro");
-  store.set("view", v);
+  document.body.classList.toggle("tight", v === "tight" || v === "arena" || v === "pro" || v === "notes");
+  $("#viewHome")?.classList.toggle("hidden", v !== "home");
+  $("#viewNotes")?.classList.toggle("hidden", v !== "notes");
+  document.body.dataset.view = v;
+  if (!narrow()) store.set("view", v);                          // shared with the Mac: the phone always starts on its positions
   paintBottom();
   if (v === "portfolio" && !state.pf && $("#wallet").value.trim()) loadPortfolio();
   if (v === "tight") loadTight();
   window.PaperArena?.show(v === "arena");
   window.DlmmPro?.show(v === "pro");
+  window.Phone?.show(v);
 }
 function paintBottom() {
-  document.querySelectorAll("#bottomnav button").forEach(b => b.classList.toggle("on",
-    b.dataset.view !== "pools" ? state.view === b.dataset.view
-      : state.view === "pools" && state.mode === b.dataset.m));
+  const tab = { portfolio: "home", tight: "pools", pro: "pools" }[state.view] || state.view;
+  document.querySelectorAll("#bottomnav button").forEach(b => b.classList.toggle("on", b.dataset.view === tab));
+  document.querySelectorAll("#poolTabs button").forEach(b => b.classList.toggle("on",
+    b.dataset.view === state.view && (!b.dataset.m || b.dataset.m === state.mode)));
 }
 function paintBell() {
   const b = $("#bellBtn");
@@ -2648,11 +2656,11 @@ if ($("#walletsBtn")) $("#walletsBtn").onclick = () => openWallets();
 if ($("#walletsBtn2")) $("#walletsBtn2").onclick = () => openWallets();
 $("#loadWallet").onclick = () => loadPortfolio(true);
 $("#wallet").addEventListener("keydown", e => { if (e.key === "Enter") loadPortfolio(true); });
-document.querySelectorAll("#bottomnav button").forEach(b => b.onclick = () => {
+document.querySelectorAll("#bottomnav button, #poolTabs button").forEach(b => b.onclick = () => {
   document.body.classList.remove("sheet");
-  if (b.dataset.view !== "pools") return setView(b.dataset.view);
-  setView("pools");
-  setMode(b.dataset.m);
+  setView(b.dataset.view);
+  if (b.dataset.m) setMode(b.dataset.m);
+  scrollTo(0, 0);
 });
 
 (async function init() {
@@ -2688,10 +2696,10 @@ document.querySelectorAll("#bottomnav button").forEach(b => b.onclick = () => {
   if (ver && ver.commit) { $("#ver").textContent = ver.commit; $("#ver").title = `versi ${ver.commit} · ${ver.date} · branch ${ver.branch}`; }
   paintWallet();
   $("#wallet").value = (trade.info && trade.info.wallet) || store.get("wallet", "") || (state.cfg && state.cfg.wallet) || "";
-  try { setView(store.get("view", "pools")); } catch (e) { setView("pools"); }
+  try { setView(narrow() ? "home" : store.get("view", "pools")); } catch (e) { setView("pools"); }
   await pools;
   loadWatch();
-  if ($("#wallet").value.trim()) loadPortfolio();
+  if ($("#wallet").value.trim()) loadPortfolio().then(() => window.Phone?.resume());
   const every = Math.max(1, +((state.cfg && state.cfg.cfg && state.cfg.cfg.web && state.cfg.cfg.web.refreshMin) || 2)) * 60000;
   const beat = () => { if (!document.hidden) fetch("/api/heartbeat").catch(() => {}); };
   beat();

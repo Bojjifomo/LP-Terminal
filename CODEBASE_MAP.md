@@ -310,6 +310,11 @@ Watch-only DLMM Pro section inside Solana. Not a chain: it is not in `chains.ALL
 - `lp_terminal/core/pending_open.py` — before an open: did the previous open of unknown outcome land after all (`refusal`). Read-only, no click, no permanent lock.
 - `lp_terminal/tests/test_stop_loss.py`, `lp_terminal/tests/check_stop_layout.py` — the three above, offline, and the line on the position card.
 
+### Phone screens
+
+- `lp_terminal/web/phone.js`, `phone.css`, `manifest.json` — up to 760 px: "Posisi lo" (every chain in one list, what needs the owner first), four tabs, pool filters behind one button, and the Catatan tab (also on desktop). A tap on a card of another chain switches the chain and ends at the normal position card and confirmation.
+- `lp_terminal/tests/check_phone_layout.py` — browser check of the above.
+
 ### Stage 4 Solana recovery
 
 - `dlmm_terminal/executor/recovery.mjs` — classify unsent attempts, simulate signed bytes, match receipts by signature, pack compatible withdrawals and calculate the reopen budget.

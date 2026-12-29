@@ -79,6 +79,9 @@ def main(shots: Path | None):
                 page.keyboard.press("5")
                 page.wait_for_selector("html[data-chain=ink]")
                 row = ".pcard" if w < 761 else "#pools tr[data-pool]"
+                if w < 761:                                    # the phone starts on its positions
+                    page.wait_for_selector("#viewHome .ph-top")
+                    page.click("#bottomnav [data-view=pools]")
                 page.wait_for_selector(row)
                 ok(page.locator("#chainSwitch button").count() == 5, "five chains")
                 for label, js in (("overflow", FIT), ("contrast", CONTRAST), *((("touch", TOUCH),) if w < 761 else ())):
