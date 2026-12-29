@@ -28,7 +28,7 @@ from . import __version__, engines
 from dlmm_pro import api as dlmm_pro
 from ink_terminal import alerts as ink_alerts, engine as ink, preflight as ink_preflight
 from .core import cashbook, closed_history, execution, cockpit, limits, pending_open, preflight, problems, rpc_switch, solana_recovery
-from .core import wallet_copy, wire_signal
+from .core import pool_alerts, wallet_copy, wire_signal
 from .adapters.evm.adapter import EvmAdapter
 from .adapters.solana.adapter import SolanaAdapter
 from .cli import DATA, REPO_ROOT, load_chain_config, load_env, practice_mode
@@ -204,6 +204,7 @@ def _refresh_pools_bg(cid: str) -> None:
             with _CACHE_LOCK:
                 _POOL_CACHE[cid] = fresh
             _jsave(DATA / cid / "pools_cache.json", fresh)
+            pool_alerts.saw(DATA, cid, fresh)
         except Exception as exc:
             backlog.error("scan pool", cid, exc)
             print(f"[pools:{cid}] bg refresh: {exc}", file=sys.stderr, flush=True)
@@ -237,6 +238,7 @@ def get_pools(chain_id: str, force: bool = False) -> dict:
     with _CACHE_LOCK:
         _POOL_CACHE[cid] = fresh
     _jsave(DATA / cid / "pools_cache.json", fresh)
+    pool_alerts.saw(DATA, cid, fresh)
     return fresh
 
 
@@ -1496,6 +1498,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({**journal.review(rows, days), "sources": sources})
             if u.path == "/api/wire":
                 return self._json(wire_signal.read() if not engines._offline() else {"ok": True, "signal": None})
+            if u.path == "/api/pool-alerts":
+                return self._json(pool_alerts.view(DATA))
             if u.path == "/api/net":
                 rules = limits.load(DATA)
                 return self._json({**cashbook.view(DATA, max(0.0, paper_arena.num(q.get("days"), 30.0) or 0.0)), "limits": rules, "today": cashbook.today(DATA)})
@@ -1719,6 +1723,11 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/limits":
                 try:
                     return self._json({"ok": True, "limits": limits.save(DATA, body)})
+                except ValueError as exc:
+                    return self._json({"ok": False, "error": str(exc)}, 400)
+            if u.path == "/api/pool-alerts":
+                try:
+                    return self._json(pool_alerts.configure(DATA, body))
                 except ValueError as exc:
                     return self._json({"ok": False, "error": str(exc)}, 400)
             if u.path == "/api/auto/notify-test":

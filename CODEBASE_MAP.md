@@ -316,6 +316,7 @@ Watch-only DLMM Pro section inside Solana. Not a chain: it is not in `chains.ALL
 
 - Rules picked in the open form (`autoPreset`, or `rule` of the tight form) are kept in `data/<chain>/auto_wishes.json` by `web._wish_rule` and set once the portfolio shows the position (`web._grant_rules`). Off unless picked.
 - `lp_terminal/core/wire_signal.py` — market mood of The Wire (`LP_WIRE_URL`, default local port 8800) in the open form. Information only.
+- `lp_terminal/core/pool_alerts.py`, `lp_terminal/web/pool_alerts.js`, `pool_alerts.css` — tells the owner after each pool scan which pools pay over the owner's limit in both the last hour and 24 hours (`data/pool_alerts.json`, `/api/pool-alerts`). One notice per token until its fee grows a lot. Never opens anything. Tests: `test_pool_alerts.py`, `check_alerts_layout.py`.
 - `lp_terminal/core/wallet_copy.py` — the last ranges of another wallet from the wallet finders' databases (all chains, read-only). `web.race_wallet` races one on paper; such races stay out of the leaderboard.
 - `ink_terminal/executor/gauge.mjs` — Aerodrome and Velodrome NFTs staked in a gauge: found, reward read, taken out before a close, claimed. `engine._price_rewards` adds the reward to the fees.
 - Tests: `lp_terminal/tests/test_open_extras.py`, `test_ink.mjs`, `test_ink.py`.
