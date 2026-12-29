@@ -33,9 +33,22 @@ def watch_build(chain):
             _builds.pop(chain, None)
 
 
-def rejected(reason):
+# Fixed words from the probe. Anything else is dropped: a raw message can hold the RPC key.
+_WHY = {
+    "auth": "RPC menolak kuncinya (401/402/403), cek key atau kuota",
+    "timeout": "RPC nggak jawab dalam batas waktu",
+    "network": "koneksi ke RPC putus",
+    "server": "server RPC lagi error",
+    "time": "RPC nggak ngasih waktu blok",
+}
+_last = {}
+
+
+def rejected(reason, detail=None):
+    why = _WHY.get(detail) if isinstance(detail, str) else None
     return dict(ok=False, stage="preflight", status="not_ready", notReady=True,
-                sent=False, retryable=True, reason=reason, error="Preflight: " + reason)
+                sent=False, retryable=True, reason=reason,
+                error="Preflight: " + reason + (f" ({why})" if why else ""))
 
 
 def probe(chain, pool):
@@ -61,6 +74,7 @@ def observe(chain, result):
             or re.search(r"\b429\b|too many requests|rpc degraded", str(error), re.I)):
         with _lock:
             _until[chain] = time.monotonic() + _COOLDOWN
+            _last.pop(chain, None)
             if chain in _builds:
                 _builds[chain].touch(mode=0o600)
 
@@ -75,7 +89,7 @@ def gate(chain, pool, decision=None):
     if not isinstance(pool, str) or not pool.strip():
         return rejected("missing_pool")
     if time.monotonic() < _until.get(chain, 0):
-        return rejected("rpc_circuit_open")
+        return rejected("rpc_circuit_open", _last.get(chain))
     start = time.time()
     if decision is not None:
         if any(decision.get(k) for k in ("error", "partial", "stale", "degraded")):
@@ -90,14 +104,16 @@ def gate(chain, pool, decision=None):
             return rejected("invalid_pool")
         if data.get("error") or data.get("degraded"):
             _until[chain] = time.monotonic() + _COOLDOWN
-            return rejected("rpc_429" if data.get("error") == "429" else "rpc_degraded")
+            _last[chain] = data.get("detail")
+            return rejected("rpc_429" if data.get("error") == "429" else "rpc_degraded", _last[chain])
         stamp = data["timestamp"]
         point = data["activeBin" if chain == "solana" else "tick"]
         if type(stamp) not in (float, int) or not math.isfinite(stamp) or type(point) is not int:
             raise ValueError()
-    except Exception:
+    except Exception as exc:
         _until[chain] = time.monotonic() + _COOLDOWN
-        return rejected("rpc_degraded")
+        _last[chain] = "timeout" if isinstance(exc, (TimeoutError, subprocess.TimeoutExpired)) else None
+        return rejected("rpc_degraded", _last[chain])
     # A concurrent portfolio read may have tripped the breaker during the probe.
     if time.monotonic() < _until.get(chain, 0):
         return rejected("rpc_circuit_open")

@@ -4,7 +4,7 @@ import {createRequire} from "node:module";
 import {readFileSync, mkdtempSync, writeFileSync, rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
-import {evmSnapshot,solanaSnapshot} from "../../preflight.mjs";
+import {evmSnapshot,retryOnce,solanaSnapshot} from "../../preflight.mjs";
 import {broadcast, limit, minimum} from "../safety.mjs";
 import {sendOnce} from "../../../../dlmm_terminal/executor/safety.mjs";
 
@@ -110,4 +110,25 @@ test("DLMM snapshot uses confirmed slot time and accepts zero bin, never missing
   const pair=id=>async()=>({lbPair:{binStep:25},getActiveBin:async()=>({binId:id})});
   assert.deepEqual(await solanaSnapshot(connection,pair(0)),{timestamp:100,activeBin:0});
   await assert.rejects(solanaSnapshot(connection,pair(undefined)),/Invalid bin/);
+});
+
+test("DLMM snapshot reads the chain clock when the newest slot has no block time yet",async()=>{
+  const data=Buffer.alloc(40); data.writeBigInt64LE(123n,32);
+  const pair=async()=>({lbPair:{binStep:25},getActiveBin:async()=>({binId:3})});
+  const on=(getBlockTime,account={data})=>({getSlot:async()=>7,getBlockTime,getAccountInfo:async(key,level)=>{assert.deepEqual([key,level],["clock","confirmed"]);return account;}});
+  for(const none of [async()=>null,async()=>{throw Error("Block not available for slot 7");}])
+    assert.deepEqual(await solanaSnapshot(on(none),pair,"clock"),{timestamp:123,activeBin:3});
+  await assert.rejects(solanaSnapshot(on(async()=>null,null),pair,"clock"),{detail:"time"});
+  await assert.rejects(solanaSnapshot(on(async()=>{throw Error("429 Too Many Requests");}),pair,"clock"),/429/);
+});
+
+test("a read-only probe tries a dropped connection once more, and never a refusal, limit or timeout",async()=>{
+  const run=async errors=>{let calls=0; const {read,why}=retryOnce(async()=>{const e=errors[calls++]; if(e) throw e; return "ok";},0);
+    return [await read("u",{}).catch(()=>"failed"),calls,why()];};
+  const auth=Object.assign(Error("RPC unavailable"),{detail:"auth"}), slow=Object.assign(Error("x"),{name:"TimeoutError"});
+  assert.deepEqual((await run([TypeError("fetch failed")])).slice(0,2),["ok",2]);
+  assert.deepEqual(await run([TypeError("a"),TypeError("b"),TypeError("c")]),["failed",2,"network"]);
+  assert.deepEqual(await run([auth]),["failed",1,"auth"]);
+  assert.deepEqual(await run([slow]),["failed",1,"timeout"]);
+  assert.deepEqual((await run([Error("429")])).slice(0,2),["failed",1]);
 });

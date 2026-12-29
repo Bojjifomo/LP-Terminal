@@ -2,11 +2,31 @@
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 
+// Why a read failed, in a fixed word. Never the message itself: it can hold the RPC address with its key.
+const failed=(message,detail)=>Object.assign(Error(message),{detail});
+
 async function checkedFetch(url, init) {
   const response = await fetch(url, {...init, redirect:"error", signal:AbortSignal.timeout(5000)});
   if (response.status===429) throw Error("429");
-  if (!response.ok) throw Error("RPC unavailable");
+  if (!response.ok) throw failed("RPC unavailable",[401,402,403].includes(response.status)?"auth":"server");
   return response;
+}
+
+/** A dropped connection or a short 5xx gets one more try. A refusal, a rate limit or a timeout does not. */
+export function retryOnce(transport=checkedFetch,wait=250) {
+  let detail;
+  const read=async (url,init)=>{
+    for (let last=false;;last=true) {
+      try { return await transport(url,init); }
+      catch (e) {
+        detail=e.detail||(e.name==="TimeoutError"?"timeout":e.message==="429"?undefined:"network");
+        if (last || !["server","network"].includes(detail)) throw e;
+        await new Promise(done=>setTimeout(done,wait));
+      }
+    }
+  };
+  // web3.js wraps errors in its own, so the reason is kept here.
+  return {read,why:()=>detail};
 }
 
 export async function evmSnapshot(url, chainId, stateView, pool, transport=checkedFetch) {
@@ -34,9 +54,19 @@ export async function evmSnapshot(url, chainId, stateView, pool, transport=check
   return {timestamp:Number(block.timestamp),tick:Number(tick)};
 }
 
-export async function solanaSnapshot(connection,createPair) {
+const CLOCK="SysvarC1ock11111111111111111111111111111111";
+/** The newest slot may have no block time yet. The chain's own clock holds the same time for it. */
+async function chainTime(connection,slot,clock) {
+  const time=await connection.getBlockTime(slot).catch(e=>{ if(!clock || /429/.test(e.message)) throw e; return null; });
+  if (Number.isSafeInteger(time) || !clock) return time;
+  const account=await connection.getAccountInfo(clock,"confirmed");
+  if (!(account?.data?.length>=40)) throw failed("Missing chain time","time");
+  return Number(Buffer.from(account.data).readBigInt64LE(32));
+}
+
+export async function solanaSnapshot(connection,createPair,clock) {
   const slot=await connection.getSlot("confirmed");
-  const [timestamp,pair]=await Promise.all([connection.getBlockTime(slot),createPair()]);
+  const [timestamp,pair]=await Promise.all([chainTime(connection,slot,clock),createPair()]);
   const active=await pair.getActiveBin();
   if (!Number.isSafeInteger(active.binId) || !(pair.lbPair.binStep>0)) throw Error("Invalid bin");
   return {timestamp,activeBin:active.binId};
@@ -49,10 +79,13 @@ async function snapshot(chain,pool) {
     const {Connection,PublicKey}=require("@solana/web3.js");
     const sdk=require("@meteora-ag/dlmm");
     const {keyedUrl,PUBLIC_RPC}=await import("../../dlmm_terminal/executor/rpc.mjs");
+    const {read,why}=retryOnce();
     const connection=new Connection(keyedUrl()||PUBLIC_RPC,{
-      commitment:"confirmed",disableRetryOnRateLimit:true,fetch:checkedFetch
+      commitment:"confirmed",disableRetryOnRateLimit:true,fetch:read
     });
-    return solanaSnapshot(connection, ()=>(sdk.default??sdk).create(connection,new PublicKey(pool)));
+    try {
+      return await solanaSnapshot(connection, ()=>(sdk.default??sdk).create(connection,new PublicKey(pool)),new PublicKey(CLOCK));
+    } catch (e) { throw Object.assign(e,{detail:e.detail||why()}); }
   }
   if (chain==="bnb") {
     const {RPCS,CHAIN_ID,V4_SV}=await import("./evm/bnb_rpc.mjs");
@@ -70,6 +103,6 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
     console.log(JSON.stringify(result));
   } catch (e) {
     const error=e.message==="Invalid pool"?"invalid_pool":/429/.test(e.message)?"429":"degraded";
-    console.log(JSON.stringify({error}));
+    console.log(JSON.stringify({error,...(error==="degraded" && e.detail ? {detail:e.detail} : {})}));
   }
 }
