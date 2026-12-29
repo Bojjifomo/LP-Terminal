@@ -25,6 +25,7 @@ def main(shots: Path | None) -> int:
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         web.init_runtime()
         web.DATA = Path(tmp)
+        web.UPDATE_NOTE = "Update gagal, ini masih versi lama. Ada file yang berubah di Mac: dlmm_terminal/executor/package-lock.json"
         srv = ThreadingHTTPServer(("127.0.0.1", 0), web.Handler)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         browser = pw.chromium.launch(headless=True, executable_path=os.getenv("CHROME_BIN"))
@@ -60,6 +61,9 @@ def main(shots: Path | None) -> int:
             page.route("**/api/wire*", lambda r: r.fulfill(json={"ok": True, "signal": {"key": "defensive", "label": "Defensif", "headline": "Dolar kuat dan arus ETF keluar menekan pasar.",
                 "best": [{"name": "AI", "pct": 4.2}], "worst": [{"name": "Meme", "pct": -6.1}], "ageMin": 4}}))
             page.goto(f"http://127.0.0.1:{srv.server_port}/")
+            page.wait_for_selector("#updateNote:not(.hidden)")      # an old version says so on the first screen
+            ok("masih versi lama" in page.inner_text("#updateNote"), "update note text")
+            look("update-note", "#updateNote")
             if w < 761:                                    # the phone starts on its positions
                 page.wait_for_selector("#viewHome .ph-top")
                 page.click("#bottomnav [data-view=pools]")
