@@ -85,6 +85,17 @@ if (build) {
   process.stdout.write(JSON.stringify({ rpc: rpcStats(), ok: out.every(o => o.simulate === "ok"), position: positionAddr, bins: [lowerBinId, upperBinId], txs: out }) + "\n");
   process.exit(0);
 }
+// A wide position closes in several transactions. One that failed before it was sent (an RPC that has not seen
+// the previous one yet) is signed again, 3 tries at most. After sending, or past the entry gate, never.
+async function sendClose(tx) {
+  for (let attempt=1;;attempt++) {
+    try { return await sendOnce(connection, tx, [signer], "close_position"); }
+    catch (e) {
+      if (e.sent || attempt===3 || e.message==="Preflight expired") throw e;
+      await new Promise(r=>setTimeout(r,1500*attempt));
+    }
+  }
+}
 const sigs = [], received = {};
 let net = 0n;
 console.log(`position ${positionAddr} bins ${lowerBinId}..${upperBinId}: ${txs.length} tx(s)`);
@@ -103,7 +114,7 @@ for (const [i, tx] of txs.entries()) {
         tx.instructions.unshift(ComputeBudgetProgram.setComputeUnitPrice({ microLamports: PRIORITY_FEE }));
       }
       started=true;
-      const sig = await sendOnce(connection, tx, [signer], "close_position");
+      const sig = await sendClose(tx);
       console.log(`  tx ${i + 1}: ${sig}`);
       sigs.push(sig);
       const delta = await proceeds(connection, sig, owner, i===txs.length-1?[positionAddr]:[]);
@@ -115,7 +126,8 @@ for (const [i, tx] of txs.entries()) {
         console.log(JSON.stringify(unsent(e,"close")));
         process.exit(1);
       }
-      process.stdout.write(JSON.stringify({ rpc: rpcStats(), ok: false, position: positionAddr, signatures: [...new Set([...sigs,e.signature].filter(Boolean))], sent:true, requiresAttention:true, status:e.status || "confirmation_unknown", error:"Check transaction receipts" }) + "\n");
+      process.stdout.write(JSON.stringify({ rpc: rpcStats(), ok: false, position: positionAddr, signatures: [...new Set([...sigs,e.signature].filter(Boolean))], sent:true, requiresAttention:true, status:e.status || "confirmation_unknown", 
+        error:"Check transaction receipts"+(e.sent ? "" : ` (${unsent(e,"close").error})`) }) + "\n");
       process.exit(1);
     }
   }
