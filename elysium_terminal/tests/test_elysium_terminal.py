@@ -10,11 +10,12 @@ from pathlib import Path
 from unittest import mock
 
 from lp_terminal.core import filters
-from elysium_terminal import activity, chain, pools, portfolio, settings, web
+from elysium_terminal import settings, web
+from lp_terminal.adapters.elysium import activity, chain, engine, pools, portfolio
 from elysium_terminal import cli
 
 CFG = json.loads((Path(__file__).resolve().parents[1] / "config.json").read_text())
-LIB = (Path(__file__).resolve().parents[1] / "executor" / "lib.mjs").read_text()
+LIB = (Path(__file__).resolve().parents[2] / "lp_terminal" / "executors" / "evm" / "lib.mjs").read_text()
 
 
 def row(**kw):
@@ -213,7 +214,7 @@ class Ping(unittest.TestCase):
     def test_blast_card(self):
         r = self._row("AAA", "0x" + "11" * 20, 30)
         r.update(lpFeePct=1.0, tvlUsd=50_000, mcapUsd=2_000_000, ageHours=30, feePace24h=8.0, volMcap24h=0.5)
-        txt = web.blast_text({"rows": [r], "ping": {"rows": [{"pool": r["pool"]}], "filter": "x"}})
+        txt = engine.blast_text({"rows": [r], "ping": {"rows": [{"pool": r["pool"]}], "filter": "x"}})
         self.assertIn("ELYSIUM TOP 1", txt)
         self.assertIn("dexscreener.com/elysium/" + r["pool"], txt)
 
@@ -235,8 +236,8 @@ class Leftovers(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.p = [mock.patch.object(web, "DATA", Path(self.tmp.name)), mock.patch.object(web, "notify", lambda *_: None),
-                  mock.patch.object(web, "append", lambda *_: None)]
+        self.p = [mock.patch.object(engine, "DATA", Path(self.tmp.name)), mock.patch.object(engine, "notify", lambda *_: None),
+                  mock.patch.object(engine, "append", lambda *_: None)]
         for x in self.p:
             x.start()
         self.cfg = {"trade": {"maxLossPct": 5}}
@@ -248,40 +249,40 @@ class Leftovers(unittest.TestCase):
 
     def _queue(self):
         res = {"ok": False, "sent": True, "leftover": {"pool": "0xpool", "token": "0xtok", "amount": "1000"}, "saleError": "too thin"}
-        return web.queue_leftover(res, {"symbol": "KNTQ"})
+        return engine.queue_leftover(res, {"symbol": "KNTQ"})
 
     def test_close_without_sale_counts_as_done_and_is_retried(self):
         res = {"ok": False, "sent": True, "leftover": {"pool": "0xpool", "token": "0xtok", "amount": "1000"}}
-        with mock.patch.object(web, "run_trade", side_effect=lambda *a, **k: dict(res)):
+        with mock.patch.object(engine, "run_trade", side_effect=lambda *a, **k: dict(res)):
             row = {"pool": "0xpool", "positions": [{"tokenId": 7}], "symbol": "KNTQ"}
-            by_hand = web.do_exit(row, "0xw", self.cfg)
-            out = web.do_exit(row, "0xw", self.cfg, auto_=True)
+            by_hand = engine.do_exit(row, "0xw", self.cfg)
+            out = engine.do_exit(row, "0xw", self.cfg, auto_=True)
         self.assertFalse(by_hand["ok"])                    # a click says that the swap failed
         self.assertIn("antrean auto-retry", by_hand["note"])
         self.assertTrue(out["ok"])                         # a rule is finished: the sale has its own queue
-        self.assertEqual(web.leftovers()["0xpool|0xtok"]["status"], "selling")
+        self.assertEqual(engine.leftovers()["0xpool|0xtok"]["status"], "selling")
 
     def test_partial_then_sold(self):
         self.assertTrue(self._queue())
-        with mock.patch.object(web, "run_trade", return_value={"ok": True, "hash": "0x1", "left": "400"}):
-            web.retry_sells(self.cfg, "0xw")
-        e = web.leftovers()["0xpool|0xtok"]
+        with mock.patch.object(engine, "run_trade", return_value={"ok": True, "hash": "0x1", "left": "400"}):
+            engine.retry_sells(self.cfg, "0xw")
+        e = engine.leftovers()["0xpool|0xtok"]
         self.assertEqual((e["status"], e["amount"], e["tries"]), ("selling", "400", 1))
-        with mock.patch.object(web, "run_trade", return_value={"ok": True, "hash": "0x2", "left": "0"}) as m:
-            web.retry_sells(self.cfg, "0xw")
+        with mock.patch.object(engine, "run_trade", return_value={"ok": True, "hash": "0x2", "left": "0"}) as m:
+            engine.retry_sells(self.cfg, "0xw")
         self.assertIn("400", m.call_args[0][1])
-        self.assertEqual(web.leftovers()["0xpool|0xtok"]["status"], "done")
+        self.assertEqual(engine.leftovers()["0xpool|0xtok"]["status"], "done")
 
     def test_gives_up_after_six_tries(self):
         self._queue()
-        with mock.patch.object(web, "run_trade", return_value={"ok": False, "error": "would revert"}) as m:
+        with mock.patch.object(engine, "run_trade", return_value={"ok": False, "error": "would revert"}) as m:
             for _ in range(8):
-                web.retry_sells(self.cfg, "0xw")
-        self.assertEqual(m.call_count, web.SELL_TRIES)
-        self.assertEqual(web.leftovers()["0xpool|0xtok"]["status"], "failed")
+                engine.retry_sells(self.cfg, "0xw")
+        self.assertEqual(m.call_count, engine.SELL_TRIES)
+        self.assertEqual(engine.leftovers()["0xpool|0xtok"]["status"], "failed")
 
     def test_practice_does_not_queue(self):
-        self.assertFalse(web.queue_leftover({"dryRun": True, "leftover": {"pool": "p", "token": "t", "amount": "5"}}, {}))
+        self.assertFalse(engine.queue_leftover({"dryRun": True, "leftover": {"pool": "p", "token": "t", "amount": "5"}}, {}))
 
 
 class Practice(unittest.TestCase):

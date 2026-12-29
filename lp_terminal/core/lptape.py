@@ -1167,7 +1167,7 @@ def get_lp_tape(
                 row = eng._snapshot_row(pid.lower())
                 if row:
                     try:
-                        import elysium_terminal.lptape as e_tape
+                        from lp_terminal.adapters.elysium import lptape as e_tape
                         if eng.STATE.get("tape") is None:
                             eng.STATE["tape"] = e_tape.Tape(Path(data_dir) / "elysium")
                         res = eng.STATE["tape"].pool(row, eng.STATE["ix"], hours=hours, me=me)

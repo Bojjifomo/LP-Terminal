@@ -40,14 +40,14 @@ test("in-range close",()=>{
   assert(m.amount0Min>0n && m.amount1Min>0n);
 });
 test("zero loss reference and exact dust rejection",async()=>{
-  for(const path of ["../lib.mjs","../../../../elysium_terminal/executor/lib.mjs"]) {
+  for(const path of ["../lib.mjs"]) {
     const {minOutFor}=await import(path);
     assert.equal(minOutFor(100n,true,q,0,0).minOut,100n);
     assert.equal(minOutFor(1n,true,q/2n,0,5).minOut,0n);
   }
 });
 test("live counterpart bridges retry only simulation",async()=>{
-  for(const path of ["../lib.mjs","../../../../elysium_terminal/executor/lib.mjs","../rh/lib.mjs"]) {
+  for(const path of ["../lib.mjs","../rh/lib.mjs"]) {
     const {sendTx}=await import(path);
     let broadcasts=0;
     const signer={address:"mock",populateTransaction:async x=>x,signTransaction:async()=>"0x01",

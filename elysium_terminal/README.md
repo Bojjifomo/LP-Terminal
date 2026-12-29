@@ -137,7 +137,7 @@ python3 -m elysium_terminal doctor
 
 ## Gimana transaksinya jalan
 
-Key cuma dibaca proses Node (`executor/`). Python bahkan ngebuang `RH_PRIVATE_KEY` dari env sebelum manggil Node, biar key Robinhood nggak kepake. Browser cuma lihat address.
+Key cuma dibaca proses Node (`lp_terminal/executors/evm/`). Python bahkan ngebuang `RH_PRIVATE_KEY` dari env sebelum manggil Node, biar key Robinhood nggak kepake. Browser cuma lihat address.
 
 Setiap aksi di-`eth_call` dulu. Revert = nggak dikirim, nggak makan gas.
 
@@ -155,8 +155,8 @@ Approve: v4 dan swap Uniswap resmi lewat Permit2. v3 ElysiumSwap (mint + SwapRou
 
 ```bash
 python3 -m unittest elysium_terminal.tests.test_elysium_terminal elysium_terminal.tests.test_auto elysium_terminal.tests.test_upgrades
-cd elysium_terminal/executor && node tests/test_offline.mjs
-cd elysium_terminal/executor && node tests/test_live_sim.mjs
+cd lp_terminal/executors/evm && node tests/test_offline.mjs
+cd lp_terminal/executors/evm && node tests/test_live_sim.mjs
 ```
 
 `test_live_sim.mjs` nolak `eth_sendRawTransaction`. **Belum pernah ada transaksi dari terminal ini yang dikirim ke mainnet.** Practice mode nyala dulu. Ukurannya kecil kalau nanti dimatiin.

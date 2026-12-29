@@ -20,10 +20,10 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import chain
+from . import DATA, chain
 
-DIR = Path(__file__).resolve().parent / "data" / "narrative"
-LOG = Path(__file__).resolve().parent / "data" / "narratives.jsonl"
+DIR = DATA / "narrative"
+LOG = DATA / "narratives.jsonl"
 DEFAULTS = {"cacheHours": 6, "timeoutSec": 300, "model": None}   # model None = Claude Code's default for the subscription
 TAGS = ("KUAT", "SEDANG", "LEMAH", "BAHAYA")
 

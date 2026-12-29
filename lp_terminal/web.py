@@ -1,7 +1,7 @@
 """Unified Multi-Chain Web Server for LP Terminal (Elysium · Robinhood Chain · Solana DLMM).
 
 Serves the full unabridged LP Terminal UI with 100% real on-chain engines:
-- Elysium (99901): elysium_terminal swap index, pool book, NFT portfolio, depth, LP tape, Tight, KyberSwap -> USDC
+- Elysium (99901): adapters/elysium swap index, pool book, NFT portfolio, depth, LP tape, Tight, KyberSwap -> USDC
 - Robinhood Chain (4663): adapters/rh swap index, pool book, NFT portfolio, sparklines, range bars, Tight, USDG
 - Solana DLMM: Meteora DLMM pools, Solana RPC balances, Jupiter -> USDC
 Plus shared upgrades: Multi-chain ALL Overview, 1-Click Auto Presets, Trailing/Breakeven Stop, Risk Radar.
@@ -154,7 +154,7 @@ def _fetch_pools_live(cid: str, cfg: dict, force: bool = True) -> dict:
         if cid == "elysium":
             eng = engines.ensure_elysium()
             if eng is not None:
-                eng.Handler.cfg = cfg
+                eng.use(cfg)
                 out = eng.pool_rows(force=force)
                 out.setdefault("t", time.time())
                 return out
@@ -251,7 +251,7 @@ def _fetch_portfolio_live(cid: str, w: str, cfg: dict, force: bool = True) -> di
         if cid == "elysium" and w:
             eng = engines.ensure_elysium()
             if eng is not None:
-                eng.Handler.cfg = cfg
+                eng.use(cfg)
                 pf = eng.portfolio_of(w, force=force)
         elif cid == "rh" and w:
             eng = engines.ensure_rh()
@@ -1169,7 +1169,7 @@ def _resolve_auto_wallet(chain_id: str) -> tuple[str, bool]:
                 tw = d_node.trade_wallet()
                 w = str(tw.get("pubkey") or "").strip() if tw.get("ok") else ""
             elif chain_id == "elysium":
-                import elysium_terminal.node as e_node
+                from .adapters.elysium import node as e_node
                 tw = e_node.trade_wallet()
                 w = str(tw.get("address") or "").strip() if tw.get("ok") else ""
             elif chain_id == "rh":

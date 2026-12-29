@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from elysium_terminal import auto, chain, feed, journal, lptape, narrative
+from lp_terminal.adapters.elysium import auto, chain, feed, journal, lptape, narrative
 
 POOL = "0x" + "ab" * 32
 
@@ -200,7 +200,7 @@ if __name__ == "__main__":
 
 class ActivityLog(unittest.TestCase):
     def setUp(self):
-        from elysium_terminal import feed
+        from lp_terminal.adapters.elysium import feed
         self.feed = feed
         self.dir = tempfile.TemporaryDirectory()
         feed.configure(Path(self.dir.name))
@@ -239,7 +239,7 @@ class ActivityLog(unittest.TestCase):
 
 class SellRoutes(unittest.TestCase):
     def test_other_pools_of_the_same_token_busiest_first(self):
-        from elysium_terminal import web
+        from lp_terminal.adapters.elysium import engine as web
         tok, usdc, z = "0x" + "b" * 40, chain.USDC, chain.ZERO
         main, p_hype, p_usdc, other = "0x" + "1" * 64, "0x" + "2" * 64, "0x" + "3" * 64, "0x" + "4" * 64
         key = lambda c0, c1: {"currency0": c0, "currency1": c1, "fee": 10000, "tickSpacing": 200, "hooks": z}
@@ -264,7 +264,7 @@ class SellRoutes(unittest.TestCase):
 
 class SwapQuote(unittest.TestCase):
     def test_kyber_quote_minus_slippage_vs_pool_price(self):
-        from elysium_terminal import kyber, web
+        from lp_terminal.adapters.elysium import kyber, engine as web
         tok = "0x" + "b" * 40
         row = {"token": tok, "symbol": "TKN", "pool": "0x" + "1" * 64, "raw": str(10 ** 21), "decimals": 18,
                "balance": 1000.0, "priceUsd": 0.1, "valueUsd": 100.0}

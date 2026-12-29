@@ -24,9 +24,9 @@ fi
 if ! command -v node >/dev/null 2>&1; then
   echo "Node.js belum ada: 'brew install node'. Tabel pool tetap jalan, tombol transaksi mati."
 fi
-if command -v node >/dev/null 2>&1 && [ ! -d elysium_terminal/executor/node_modules/ethers ]; then
+if command -v node >/dev/null 2>&1 && [ ! -d lp_terminal/executors/evm/node_modules/ethers ] && [ ! -d elysium_terminal/executor/node_modules/ethers ]; then
   echo "Install ethers (sekali aja)…"
-  (cd elysium_terminal/executor && npm install --no-audit --no-fund) || echo "npm install gagal: tombol transaksi bakal mati."
+  (cd lp_terminal/executors/evm && npm install --no-audit --no-fund) || echo "npm install gagal: tombol transaksi bakal mati."
 fi
 PORT=$(grep -E '^ELYSIUM_WEB_PORT=[0-9]+' elysium_terminal/.env | tail -1 | cut -d= -f2 | tr -d '[:space:]')
 PORT=${PORT:-8893}
