@@ -128,15 +128,23 @@
 | `lp_terminal/__init__.py` | 2 | LP Terminal — Unified Multi-Chain LP Terminal (Elysium · Robinhood Chain · Solana DLMM). | – |
 | `lp_terminal/__main__.py` | 4 | – | – |
 | `lp_terminal/cli.py` | 88 | CLI entrypoint for LP Terminal (`python3 -m lp_terminal web`). | `load_env`, `practice_mode`, `load_chain_config`, `main` |
-| `lp_terminal/engines.py` | 1899 | Real on-chain engine bridges for Elysium, Robinhood Chain, and Solana DLMM. | `ensure_elysium`, `ensure_rh`, `record_rh_flip`, `normalize_rh_portfolio`, `ladder_plan`, `execute_elysium`, `execute_rh`, `ensure_solana` |
+| `lp_terminal/engines.py` | 1893 | Real on-chain engine bridges for Elysium, Robinhood Chain, and Solana DLMM. | `ensure_elysium`, `ensure_rh`, `record_rh_flip`, `normalize_rh_portfolio`, `ladder_plan`, `execute_elysium`, `execute_rh`, `ensure_solana` |
 | `lp_terminal/import_env.py` | 182 | Import existing .env files from elysium_terminal, rh_terminal, and dlmm_terminal into LP-Terminal. | `parse_env`, `find_sources`, `build_merged`, `import_all`, `main` |
-| `lp_terminal/web.py` | 1620 | Unified Multi-Chain Web Server for LP Terminal (Elysium · Robinhood Chain · Solana DLMM). | `init_runtime`, `get_watchlist`, `toggle_watchlist`, `is_allowed_address`, `get_pools`, `get_portfolio`, `get_overview`, `run_trade_action` |
+| `lp_terminal/web.py` | 1831 | Unified Multi-Chain Web Server for LP Terminal (Elysium · Robinhood Chain · Solana DLMM). | `init_runtime`, `get_watchlist`, `toggle_watchlist`, `is_allowed_address`, `get_pools`, `get_portfolio`, `get_overview`, `run_trade_action` |
 | `lp_terminal/adapters/__init__.py` | 1 | Chain adapters for LP Terminal (EVM: Elysium + RH; Solana: Meteora DLMM). | – |
 | `lp_terminal/adapters/base.py` | 233 | Common helpers and abstract interface for every chain adapter. | `ssl_context`, `http_json`, `rank_ping`, `ping_payload`, `mark_clones`, `run_node`, `BaseAdapter` |
 | `lp_terminal/adapters/evm/__init__.py` | 1 | EVM adapter package (shared by Elysium & Robinhood Chain). | – |
 | `lp_terminal/adapters/evm/adapter.py` | 355 | Shared EVM Adapter for Elysium (99901) and Robinhood Chain (4663). | `EvmAdapter` |
 | `lp_terminal/adapters/evm/keccak.py` | 61 | Keccak-256 (the Ethereum hash) in pure Python (copied from rh_wallet_finder). | `keccak256`, `selector`, `topic` |
 | `lp_terminal/adapters/evm/kyber.py` | 36 | KyberSwap aggregator quotes for EVM chains (e.g. Elysium -> USDC). | `quote` |
+| `lp_terminal/adapters/rh/__init__.py` | 9 | Robinhood Chain package. Code here, saved data stays in `rh_terminal/data`. | `HOME`, `DATA` |
+| `lp_terminal/adapters/rh/activity.py` | 235 | On-chain swap index: every Uniswap V4 pool quoted in USDG or ETH that is trading now. | `lp_fee`, `Index` |
+| `lp_terminal/adapters/rh/chain.py` | 453 | Robinhood Chain (4663) reads: JSON-RPC with fallback, Multicall3, logs, ABI helpers. | `urlopen`, `get_json`, `RpcError`, `LogRangeError`, `endpoints`, `rpc_urls`, `max_log_span`, `health` |
+| `lp_terminal/adapters/rh/engine.py` | 215 | Pool table, positions and leftover tokens of Robinhood Chain, for LP Terminal and the old RH page. | `boot`, `use`, `pool_rows`, `portfolio_of`, `cleanup_list` |
+| `lp_terminal/adapters/rh/market.py` | 85 | DexScreener: TVL, market cap, price changes, buys/sells, pool age, icon. Free, no key. | `pairs`, `search` |
+| `lp_terminal/adapters/rh/node.py` | 118 | Bridge to the Node executor (ethers), which holds the key and signs. | `ready`, `run`, `key_configured`, `trade_wallet`, `ladder_args` |
+| `lp_terminal/adapters/rh/pools.py` | 266 | Pool table: chain index + DexScreener + token metadata -> one row per pool, with the | `quote_ok`, `mark_clones`, `Book` |
+| `lp_terminal/adapters/rh/portfolio.py` | 316 | A wallet's Uniswap V4 positions on Robinhood Chain, one row per ladder (pool), from chain state. | `amounts`, `single_sided_quote`, `position_ids`, `read_positions`, `unclaimed`, `wallet_balances`, `exit_events`, `portfolio` |
 | `lp_terminal/adapters/solana/__init__.py` | 1 | Solana Meteora DLMM + Jupiter adapter package. | – |
 | `lp_terminal/adapters/solana/adapter.py` | 224 | Solana Meteora DLMM Adapter (pools via Meteora API, quotes via Jupiter -> USDC). | `SolanaAdapter` |
 | `lp_terminal/adapters/solana/jupiter.py` | 32 | Jupiter swap quotes for Solana tokens -> USDC. | `quote` |
@@ -160,6 +168,7 @@
 | `lp_terminal/core/settings.py` | 174 | Unified per-chain Settings overlay on top of config.json (data/<chain>/settings.json). | `deep_merge`, `get_path`, `set_path`, `load_overlay`, `apply`, `clean`, `save_overlay`, `form` |
 | `lp_terminal/core/ta_range.py` | 413 | Candle cache (TTL, single flight, 429 backoff), ATR/VWAP/pivots/regime, 1-5 slice ladders, TA to live ladder sign translation. | `offline`, `RateLimited`, `clean_candles`, `fetch_gecko`, `CandleFeed`, `aggregate`, `atr`, `ema` |
 | `lp_terminal/core/tight.py` | 411 | Tight-range LP math and pair signals. | `align_range`, `range_status`, `value_split`, `quote_swap_frac`, `gross_yield`, `net_estimate`, `assess`, `realized_move` |
+| `lp_terminal/core/node_runner.py` | 77 | Runs one Node executor script and reads its answer. Robinhood uses it; the other chains follow. | `run` |
 | `lp_terminal/executors/evm/bnb_v3.mjs` | 1115 | BNB Smart Chain (56) V3 LP & Swap Executor (PancakeSwap V3 + Uniswap V3 + KyberSwap BSC) | `parseArgs`, `getProvider`, `getSigner`, `readSlot0`, `poolMeta`, `alignDown`, `alignUp`, `pctToTicks` |
 | `lp_terminal/executors/evm/cleanup.mjs` | 28 | Sell leftover tokens (from ladders) back to the pool's quote. USDC, HYPE and WHYPE are never sold. | – |
 | `lp_terminal/executors/evm/close.mjs` | 44 | Close (decrease + collect + burn) or claim fees. One transaction. | `closePositions` |
@@ -169,6 +178,14 @@
 | `lp_terminal/executors/evm/swap.mjs` | 355 | Sell the non-quote token of a pool back to USDC / HYPE / WHYPE. | `swapInPool`, `sellViaPools`, `KYBER_API`, `kyberCall`, `kyberQuote`, `kyberBuild`, `kyberSell`, `sellToken` |
 | `lp_terminal/executors/evm/tight.mjs` | 192 | A tight range, start to finish, in one run. | – |
 | `lp_terminal/executors/evm/wallet.mjs` | 6 | Prints the trading wallet's address. Never prints the key. | – |
+| `lp_terminal/executors/evm/rh/cleanup.mjs` | 29 | Sell leftover tokens in the wallet to USDG / ETH, each through the pool given for it. | – |
+| `lp_terminal/executors/evm/rh/close.mjs` | 52 | Close (burn: withdraw 100% + collect fees) or claim fees from positions, one transaction. | `closePositions` |
+| `lp_terminal/executors/evm/rh/lib.mjs` | 392 | RH Terminal executor: Uniswap V4 on Robinhood Chain (4663), signed with the key in .env. | `CHAIN_ID`, `POOL_MANAGER`, `POSITION_MANAGER`, `STATE_VIEW`, `UNIVERSAL_ROUTER`, `PERMIT2`, `ZERO`, `USDG` |
+| `lp_terminal/executors/evm/rh/open_ladder.mjs` | 60 | Open an RH ladder in a USDG / ETH / WETH pool, quote-only, below the price. | – |
+| `lp_terminal/executors/evm/rh/reenter.mjs` | 151 | Close + swap, re-entry, or mirrored Bid-Ask flip for the slices of one ladder on Robinhood Chain. | – |
+| `lp_terminal/executors/evm/rh/swap.mjs` | 90 | Sell a token for the pool's quote (USDG or ETH) through the Universal Router, on an exact PoolKey. | `sellToken` |
+| `lp_terminal/executors/evm/rh/tests/test_live_sim.mjs` | 171 | Live simulation of every executor action on Robinhood Chain, sending nothing. | `erc20Slots`, `permit2Slot`, `fundedOverrides`, `planFor` |
+| `lp_terminal/executors/evm/rh/wallet.mjs` | 6 | Prints the trading wallet's address (never the key): {"ok":true,"address":"0x..."} | – |
 | `lp_terminal/executors/solana/cli.mjs` | 90 | Solana DLMM + Jupiter executor CLI for LP Terminal. | `main` |
 | `lp_terminal/tests/__init__.py` | 0 | – | – |
 | `lp_terminal/tests/test_lp_terminal.py` | 519 | Unit and HTTP integration tests for LP Terminal (core + adapters + web API). | `TestCore`, `TestWebServer` |
@@ -223,27 +240,13 @@
 | `rh_terminal/README.md` | 101 | RH Terminal: LP Uniswap V4 di Robinhood Chain (versi Mac / web) | – |
 | `rh_terminal/__init__.py` | 1 | RH Terminal: Uniswap V4 LP terminal for Robinhood Chain (pools, entry check, ladders, portfolio, exits). | – |
 | `rh_terminal/__main__.py` | 3 | – | – |
-| `rh_terminal/activity.py` | 235 | On-chain swap index: every Uniswap V4 pool quoted in USDG or ETH that is trading now. | `lp_fee`, `Index` |
-| `rh_terminal/chain.py` | 453 | Robinhood Chain (4663) reads: JSON-RPC with fallback, Multicall3, logs, ABI helpers. | `urlopen`, `get_json`, `RpcError`, `LogRangeError`, `endpoints`, `rpc_urls`, `max_log_span`, `health` |
-| `rh_terminal/cli.py` | 310 | RH Terminal CLI. | `env_files`, `secrets_file`, `read_secrets`, `load_env`, `practice_mode`, `env_report`, `load_config`, `append` |
-| `rh_terminal/market.py` | 85 | DexScreener: TVL, market cap, price changes, buys/sells, pool age, icon. Free, no key. | `pairs`, `search` |
-| `rh_terminal/node.py` | 187 | Bridge to the Node executor (ethers), which holds the key and signs. | `ready`, `last_json`, `run`, `key_configured`, `trade_wallet`, `ladder_args` |
-| `rh_terminal/pools.py` | 264 | Pool table: chain index + DexScreener + token metadata -> one row per pool, with the | `quote_ok`, `mark_clones`, `Book` |
-| `rh_terminal/portfolio.py` | 317 | A wallet's Uniswap V4 positions on Robinhood Chain, one row per ladder (pool), from chain state. | `amounts`, `single_sided_quote`, `position_ids`, `read_positions`, `unclaimed`, `wallet_balances`, `exit_events`, `portfolio` |
+| `rh_terminal/cli.py` | 280 | RH Terminal CLI. | `env_files`, `secrets_file`, `read_secrets`, `load_env`, `practice_mode`, `env_report`, `load_config`, `append` |
 | `rh_terminal/settings.py` | 184 | Settings you change from the web (⚙): a flat overlay on config.json in data/settings.json. | `get_path`, `set_path`, `load`, `apply`, `clean`, `save`, `reset`, `form` |
-| `rh_terminal/web.py` | 650 | RH Terminal, web version: Uniswap V4 pools on Robinhood Chain with the entry check, PING, | `code_version`, `prefs_set`, `watchlist`, `watch_set`, `pool_rows`, `blast_text`, `portfolio_of`, `auto_load` |
-| `rh_terminal/executor/cleanup.mjs` | 29 | Sell leftover tokens in the wallet to USDG / ETH, each through the pool given for it. | – |
-| `rh_terminal/executor/close.mjs` | 38 | Close (burn: withdraw 100% + collect fees) or claim fees from positions, one transaction. | `closePositions` |
-| `rh_terminal/executor/lib.mjs` | 391 | RH Terminal executor: Uniswap V4 on Robinhood Chain (4663), signed with the key in .env. | `CHAIN_ID`, `POOL_MANAGER`, `POSITION_MANAGER`, `STATE_VIEW`, `UNIVERSAL_ROUTER`, `PERMIT2`, `ZERO`, `USDG` |
-| `rh_terminal/executor/open_ladder.mjs` | 57 | Open an RH ladder in a USDG / ETH / WETH pool, quote-only, below the price. | – |
-| `rh_terminal/executor/reenter.mjs` | 136 | Close + swap, re-entry, or mirrored Bid-Ask flip for the slices of one ladder on Robinhood Chain. | – |
-| `rh_terminal/executor/swap.mjs` | 89 | Sell a token for the pool's quote (USDG or ETH) through the Universal Router, on an exact PoolKey. | `sellToken` |
-| `rh_terminal/executor/wallet.mjs` | 6 | Prints the trading wallet's address (never the key): {"ok":true,"address":"0x..."} | – |
-| `rh_terminal/executor/tests/test_live_sim.mjs` | 171 | Live simulation of every executor action on Robinhood Chain, sending nothing. | `erc20Slots`, `permit2Slot`, `fundedOverrides`, `planFor` |
+| `rh_terminal/web.py` | 498 | RH Terminal, web version: Uniswap V4 pools on Robinhood Chain with the entry check, PING, | `code_version`, `prefs_set`, `watchlist`, `watch_set`, `pool_rows`, `blast_text`, `portfolio_of`, `auto_load` |
 | `rh_terminal/scriptable/RH_Pool.js` | 5067 | Variables used by Scriptable. | `weierstrass`, `assertJacPoint`, `constTimeNegate`, `sliceDER`, `parseDERInt`, `parseDERSignature`, `concatBytes`, `bytesToHex` |
 | `rh_terminal/scriptable/RH_Portfolio.js` | 9725 | Variables used by Scriptable. | `weierstrass`, `assertJacPoint`, `constTimeNegate`, `sliceDER`, `parseDERInt`, `parseDERSignature`, `concatBytes`, `bytesToHex` |
 | `rh_terminal/tests/__init__.py` | 0 | – | – |
-| `rh_terminal/tests/test_rh_terminal.py` | 407 | Offline tests: no network. python3 -m unittest rh_terminal.tests.test_rh_terminal | `row`, `LpFee`, `Chain`, `Ladder`, `Verdict`, `Settings`, `Secrets`, `SwapIndex` |
+| `rh_terminal/tests/test_rh_terminal.py` | 408 | Offline tests: no network. python3 -m unittest rh_terminal.tests.test_rh_terminal | `row`, `LpFee`, `Chain`, `Ladder`, `Verdict`, `Settings`, `Secrets`, `SwapIndex` |
 | `rh_terminal/web/app.js` | 848 | RH Terminal web: Robinhood Chain Uniswap V4 pools + entry check + PING + watchlist + ladder zap, | `showFatal`, `nice`, `spark`, `getJson`, `loadPools`, `runSearch`, `loadWatch`, `toggleWatch` |
 | `rh_terminal/web/index.html` | 145 | – | – |
 | `rh_terminal/web/style.css` | 285 | – | – |
@@ -283,6 +286,7 @@ Watch-only DLMM Pro section inside Solana. Not a chain: it is not in `chains.ALL
 | `lp_terminal/tests/test_dlmm_pro_wallets.py` | 345 | Wallet list, profiles, buckets, polling rules, slow RPC | – |
 | `lp_terminal/tests/test_dlmm_pro.mjs` | 37 | Simulator tick maths and error wording | – |
 | `lp_terminal/tests/check_pro_layout.py` | 235 | Browser check at 390x844 and 1280x800 | `main` |
+| `lp_terminal/tests/test_node_runner.py` | 85 | The Node runner and the Robinhood engine in its place. | – |
 
 ### Execution safety (offline tests use LP_OFFLINE=1 and LP_PRACTICE_MODE=true)
 - `lp_terminal/core/execution.py` — chain interlock, private operation state, subprocess validation.

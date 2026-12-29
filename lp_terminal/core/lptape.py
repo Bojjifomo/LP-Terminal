@@ -1044,7 +1044,7 @@ def _scan_rh_live_tape(
     if _offline():
         return None
     try:
-        import rh_terminal.chain as r_chain
+        from lp_terminal.adapters.rh import chain as r_chain
     except Exception:
         return None
     now = time.time()

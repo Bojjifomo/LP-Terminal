@@ -1,6 +1,6 @@
 // Close (burn: withdraw 100% + collect fees) or claim fees from positions, one transaction.
 //   node close.mjs --ids 123,124 [--claim] [--dry-run --owner 0x..]
-import { withdrawal } from "../../lp_terminal/executors/evm/safety.mjs";
+import { withdrawal } from "../safety.mjs";
 import { pathToFileURL } from "node:url";
 import { quoteSide, slot0, args, done, fail, pickTradeProvider, loadSigner, positionInfo, closeCalldata, sendTx, deadline,
   receivedFromLogs, ethDeltaAt, POSITION_MANAGER, ZERO } from "./lib.mjs";

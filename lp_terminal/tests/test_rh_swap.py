@@ -2,8 +2,7 @@
 import unittest
 from unittest.mock import patch
 
-import rh_terminal.node as r_node
-import rh_terminal.web as r_web
+from lp_terminal.adapters.rh import engine as r_eng, node as r_node
 from lp_terminal import engines
 from lp_terminal.cli import load_chain_config
 
@@ -12,14 +11,14 @@ TOKEN, WALLET = "0x" + "ab" * 20, "0x" + "cd" * 20
 
 class RhSwap(unittest.TestCase):
     def sell(self, body, balance=None, practice=False):
-        with patch.object(engines, "ensure_rh", return_value=r_web), patch.object(engines, "practice_mode", return_value=practice), patch.object(engines, "_sync_practice_env"), \
+        with patch.object(engines, "ensure_rh", return_value=r_eng), patch.object(engines, "practice_mode", return_value=practice), patch.object(engines, "_sync_practice_env"), \
                 patch.object(r_node, "trade_wallet", return_value={"ok": True, "address": WALLET}), \
-                patch.object(r_web, "cleanup_list", return_value=[{"token": TOKEN, "symbol": "ABC", "pool": "0x1"}]), \
-                patch.object(r_web.chain, "multicall", side_effect=[balance]) as read, patch.object(r_node, "run", return_value={"ok": True}) as run:
+                patch.object(r_eng, "cleanup_list", return_value=[{"token": TOKEN, "symbol": "ABC", "pool": "0x1"}]), \
+                patch.object(r_eng.chain, "multicall", side_effect=[balance]) as read, patch.object(r_node, "run", return_value={"ok": True}) as run:
             res = engines.execute_rh("swap", {"token": TOKEN, **body}, WALLET, load_chain_config("rh"))
         self.args = run.call_args[0][1] if run.called else None
         if read.called:
-            self.assertEqual(read.call_args[0][0], [(TOKEN, r_web.chain.SEL["balanceOf"] + r_web.chain.addr_word(WALLET))])
+            self.assertEqual(read.call_args[0][0], [(TOKEN, r_eng.chain.SEL["balanceOf"] + r_eng.chain.addr_word(WALLET))])
         return res, self.args and self.args[self.args.index("--amount") + 1], read.called
 
     def test_share_is_an_exact_amount(self):

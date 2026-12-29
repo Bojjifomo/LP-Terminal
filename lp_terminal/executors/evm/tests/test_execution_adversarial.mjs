@@ -47,7 +47,7 @@ test("zero loss reference and exact dust rejection",async()=>{
   }
 });
 test("live counterpart bridges retry only simulation",async()=>{
-  for(const path of ["../lib.mjs","../../../../elysium_terminal/executor/lib.mjs","../../../../rh_terminal/executor/lib.mjs"]) {
+  for(const path of ["../lib.mjs","../../../../elysium_terminal/executor/lib.mjs","../rh/lib.mjs"]) {
     const {sendTx}=await import(path);
     let broadcasts=0;
     const signer={address:"mock",populateTransaction:async x=>x,signTransaction:async()=>"0x01",
@@ -112,6 +112,6 @@ test("BNB waits past a partial RPC balance, caps at receipts and stops on persis
   await assert.rejects(waitForDelta(async()=>104n,100n,10n,wait));
 });
 test("RH duplicate ids stop before position calls or signing",async()=>{
-  const {closePositions}=await import("../../../../rh_terminal/executor/close.mjs");
+  const {closePositions}=await import("../rh/close.mjs");
   await assert.rejects(closePositions({ids:[1n,1n],signer:{address:"mock",provider:{}}}),/Invalid position/);
 });

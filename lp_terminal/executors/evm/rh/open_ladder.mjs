@@ -1,7 +1,7 @@
 // Open an RH ladder in a USDG / ETH / WETH pool, quote-only, below the price.
 //   node open_ladder.mjs --pool 0x<poolId> --usd 400 [--ethusd 2230] --slices 5 --top 0 --bottom 60 [--plan | --dry-run --owner 0x..]
 //   --amount <quote units> instead of --usd. --plan: work out the ladder, read-only.
-import { checkTick } from "../../lp_terminal/executors/evm/safety.mjs";
+import { checkTick } from "../safety.mjs";
 import { args, done, fail, withRead, pickTradeProvider, loadSigner, poolKey, slot0, quoteSide, decimalsOf, balanceOf,
   planLadder, openCalldata, approvalTxs, sendTx, deadline, mintedIds, POSITION_MANAGER, ZERO, USDG, ethers } from "./lib.mjs";
 

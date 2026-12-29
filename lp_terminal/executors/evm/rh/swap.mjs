@@ -2,7 +2,7 @@
 //   node swap.mjs --pool 0x<poolId> --amount <raw | all> [--maxloss 5] [--dry-run --owner 0x..]
 // minOut = pool price x (1 - fee) x (1 - maxloss): a sale that would land further below the pool's
 // own price than that reverts in simulation and is never sent.
-import { minimum } from "../../lp_terminal/executors/evm/safety.mjs";
+import { minimum } from "../safety.mjs";
 import { pathToFileURL } from "node:url";
 import { args, done, fail, pickTradeProvider, loadSigner, poolKey, poolIdOf, slot0, quoteSide, balanceOf, approvalTxs,
   swapCalldata, sendTx, deadline, rawPrice01, receivedFromLogs, ethDeltaAt, UNIVERSAL_ROUTER, ZERO } from "./lib.mjs";

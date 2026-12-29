@@ -123,7 +123,7 @@ def active_liquidity(chain: str, row: dict, engines_mod) -> float | None:
         if chain == "elysium":
             import elysium_terminal.chain as c
         else:
-            import rh_terminal.chain as c
+            from lp_terminal.adapters.rh import chain as c
         dec = c.DECIMALS.get(str(row["quote"]).lower())
         if dec is None or root <= 0:
             return None

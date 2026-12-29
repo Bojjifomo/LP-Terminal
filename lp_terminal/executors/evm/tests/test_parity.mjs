@@ -11,7 +11,7 @@ import {sendOnce} from "../../../../dlmm_terminal/executor/safety.mjs";
 const root=new URL("../../../../",import.meta.url);
 const shared=new URL("../safety.mjs",import.meta.url);
 const token="0x"+"ab".repeat(20), owner="0x"+"cd".repeat(20), stranger="0x"+"ef".repeat(20);
-for(const dir of ["lp_terminal/executors/evm/","elysium_terminal/executor/","rh_terminal/executor/"]) {
+for(const dir of ["lp_terminal/executors/evm/","elysium_terminal/executor/","lp_terminal/executors/evm/rh/"]) {
   const base=new URL(dir,root);
   const source=name=>readFileSync(new URL(name+".mjs",base),"utf8");
   const lib=await import(new URL("lib.mjs",base));

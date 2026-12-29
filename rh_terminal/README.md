@@ -52,7 +52,7 @@ python3 -m rh_terminal doctor
 
 ## Gimana transaksinya jalan
 
-Key cuma dibaca proses Node (`executor/`, ethers). Python dan browser cuma lihat address-nya.
+Key cuma dibaca proses Node (`lp_terminal/executors/evm/rh/`, ethers). Python dan browser cuma lihat address-nya.
 Semua aksi **disimulasikan dulu** (eth_call) dan batal kalau bakal revert, jadi yang gagal nggak makan gas.
 
 | Aksi | Transaksi |
@@ -69,7 +69,7 @@ byte-identik dengan swap yang ketambang di chain ini.
 
 ```bash
 python3 -m unittest rh_terminal.tests.test_rh_terminal      # 18 tes offline
-cd rh_terminal/executor && node tests/test_live_sim.mjs --usdg-pool 0x… --eth-pool 0x… --owner 0x… --ids 1,2
+cd lp_terminal/executors/evm/rh && node tests/test_live_sim.mjs --usdg-pool 0x… --eth-pool 0x… --owner 0x… --ids 1,2
 ```
 
 `test_live_sim.mjs` ngejalanin tiap aksi ke chain asli pakai eth_call, **tanpa ngirim apa-apa**: buka

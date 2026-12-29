@@ -1,6 +1,6 @@
 """Real on-chain engine bridges for Elysium, Robinhood Chain, and Solana DLMM.
 
-Lazily initializes the full on-chain engines (`elysium_terminal`, `rh_terminal`, and
+Lazily initializes the full on-chain engines (`elysium_terminal`, `lp_terminal.adapters.rh`, and
 `lp_terminal.adapters.solana`) and dispatches EVERY trade command (`open`, `tight-open`,
 `close`, `claim`, `closeswap`, `reenter`, `flip`, `swap`, `cleanup`, `ladder-plan`)
 through each chain's real battle-tested executor with proper row/NFT ID resolution.
@@ -59,20 +59,14 @@ def ensure_rh():
     load_env(reload=True)
     _sync_practice_env()
     with _boot_lock:
-        import rh_terminal.cli as r_cli
-        import rh_terminal.pools as r_pools
-        import rh_terminal.web as r_web
+        from .adapters.rh import engine as r_eng
         if not _booted.get("rh"):
             load_env(reload=True)
             _sync_practice_env()
             cfg = load_chain_config("rh")
-            r_web.Handler.cfg = cfg
-            ix = r_cli.make_index(cfg)
-            r_web.STATE["ix"] = ix
-            r_web.STATE["book"] = r_pools.Book(ix, cfg)
-            ix.start()
+            r_eng.boot(cfg).start()
             _booted["rh"] = True
-        return r_web
+        return r_eng
 
 
 def _rh_flips_path() -> Path:
@@ -201,7 +195,7 @@ def ladder_plan(chain_id: str, body: dict, cfg: dict) -> dict:
         eng = ensure_rh()
         if eng is None:
             return {"ok": False, "error": "engine rh offline"}
-        import rh_terminal.node as r_node
+        from .adapters.rh import node as r_node
         args = r_node.ladder_args(pool, usd, slices, top, bottom, eng.STATE["ix"].eth_usd())
         return r_node.run("open_ladder.mjs", args + ["--plan"], timeout=90)
     if chain_id == "solana":
@@ -360,13 +354,13 @@ def _swap_pct(body: dict) -> float | None:
 
 
 def execute_rh(action: str, body: dict, wallet: str, cfg: dict, on_step=None) -> dict:
-    """Dispatch any trade command on Robinhood Chain through rh_terminal's real executors."""
+    """Dispatch any trade command on Robinhood Chain through its executors."""
     eng = ensure_rh()
     if eng is None:
         return {"ok": True, "dryRun": True, "practice": True, "chain": "rh", "action": action, "note": "offline practice"}
     _sync_practice_env()
-    eng.Handler.cfg = cfg
-    import rh_terminal.node as r_node
+    eng.use(cfg)
+    from .adapters.rh import node as r_node
 
     if on_step:
         on_step(f"Cek wallet & key RH untuk {action}…")
