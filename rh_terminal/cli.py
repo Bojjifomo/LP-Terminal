@@ -14,15 +14,13 @@ import json
 import os
 import re
 import sys
-import time
 import urllib.parse
-from datetime import datetime, timezone
 from pathlib import Path
 
-from . import chain
+from lp_terminal.adapters.rh import DATA, chain
+from lp_terminal.adapters.rh.engine import make_index, practice_mode
 
 HERE = Path(__file__).resolve().parent
-DATA = HERE / "data"
 ICLOUD_SCRIPTABLE = Path.home() / "Library" / "Mobile Documents" / "iCloud~dk~simonbs~Scriptable" / "Documents"
 
 _FROM_FILE: dict[str, str] = {}
@@ -98,10 +96,6 @@ def load_env(reload: bool = False) -> None:
                 _SECRETS_NOTE.append(f"{dst} dari {sf.name}")
 
 
-def practice_mode() -> bool:
-    return str(os.environ.get("RH_PRACTICE_MODE", "")).strip().lower() in ("1", "true", "yes", "on")
-
-
 def env_report() -> list[str]:
     """Why RH_PRIVATE_KEY is or is not read, without ever showing it."""
     out = []
@@ -148,30 +142,6 @@ def load_config(path: str | None = None, overlay: bool = True) -> dict:
     return settings.apply(cfg, None if overlay else {})
 
 
-def append(name: str, row: dict) -> None:
-    DATA.mkdir(exist_ok=True)
-    with open(DATA / name, "a") as f:
-        f.write(json.dumps(row, default=str) + "\n")
-
-
-def notify(text: str) -> None:
-    """Print, and send to Telegram when RH_TG_BOT_TOKEN + RH_TG_CHAT_ID (or DLMM's) are set."""
-    print(text, flush=True)
-    token = os.environ.get("RH_TG_BOT_TOKEN") or os.environ.get("DLMM_TG_BOT_TOKEN")
-    chat = os.environ.get("RH_TG_CHAT_ID") or os.environ.get("DLMM_TG_CHAT_ID")
-    if token and chat:
-        try:
-            body = urllib.parse.urlencode({"chat_id": chat, "text": text[:4000], "disable_web_page_preview": "true"}).encode()
-            chain.urlopen(f"https://api.telegram.org/bot{token}/sendMessage", timeout=10, data=body).read()
-        except Exception as exc:
-            print(f"  (telegram failed: {exc})", file=sys.stderr)
-
-
-def make_index(cfg: dict):
-    from . import activity
-    return activity.Index(DATA, backfill_hours=float(cfg["scan"]["backfillHours"]), poll_sec=float(cfg["scan"]["pollSec"]))
-
-
 # ------------------------------------------------------------------ commands ----
 def cmd_web(a, cfg):
     from . import web
@@ -184,7 +154,7 @@ def _money(v, d=0):
 
 
 def cmd_screen(a, cfg):
-    from . import pools
+    from lp_terminal.adapters.rh import pools
     ix = make_index(cfg)
     print("Baca swap dari chain…", flush=True)
     ix.poll()
@@ -204,7 +174,7 @@ def cmd_screen(a, cfg):
 
 
 def cmd_portfolio(a, cfg):
-    from . import node, pools, portfolio
+    from lp_terminal.adapters.rh import node, pools, portfolio
     wallet = a.wallet or (node.trade_wallet().get("address")) or os.environ.get("RH_WALLET")
     if not wallet:
         sys.exit("wallet: --wallet 0x.. (atau RH_PRIVATE_KEY / RH_WALLET di .env)")
@@ -217,7 +187,7 @@ def cmd_portfolio(a, cfg):
 
 
 def cmd_open(a, cfg):
-    from . import node, pools
+    from lp_terminal.adapters.rh import node
     pos = cfg["position"]
     eth = make_index(cfg).eth_usd()
     args = node.ladder_args(a.pool, a.usd, a.slices or pos["ladderSlices"], a.top if a.top is not None else pos["rangeTopPct"],
@@ -243,7 +213,7 @@ def cmd_open(a, cfg):
 
 
 def cmd_doctor(a, cfg):
-    from . import node
+    from lp_terminal.adapters.rh import node
     print("== .env / RH Secrets ==")
     for line in env_report():
         print(" ", line)

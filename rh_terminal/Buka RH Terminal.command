@@ -26,9 +26,9 @@ if ! command -v node >/dev/null 2>&1; then
   echo "Node.js belum ada: jalanin 'brew install node' (atau install LTS dari https://nodejs.org), lalu double-click file ini lagi."
   echo "(Tanpa Node, tabel pool + portfolio tetap jalan, tombol transaksi mati.)"
 fi
-if command -v node >/dev/null 2>&1 && [ ! -d rh_terminal/executor/node_modules/ethers ]; then
+if command -v node >/dev/null 2>&1 && [ ! -d lp_terminal/executors/evm/node_modules/ethers ] && [ ! -d rh_terminal/executor/node_modules/ethers ]; then
   echo "Install ethers (sekali aja, ±30 detik)…"
-  (cd rh_terminal/executor && npm install --no-audit --no-fund) || echo "npm install gagal (lihat error di atas): tombol transaksi bakal mati."
+  (cd lp_terminal/executors/evm && npm install --no-audit --no-fund) || echo "npm install gagal (lihat error di atas): tombol transaksi bakal mati."
 fi
 PORT=$(grep -E '^RH_WEB_PORT=[0-9]+' rh_terminal/.env | tail -1 | cut -d= -f2 | tr -d '[:space:]')
 PORT=${PORT:-8892}

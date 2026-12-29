@@ -11,7 +11,7 @@
 //   claim    DECREASE_LIQUIDITY(0) x n + TAKE_PAIR per pool
 //   swap     UniversalRouter.execute(V4_SWAP): SWAP_EXACT_IN_SINGLE + SETTLE_ALL + TAKE_ALL on an
 //            exact PoolKey (decoded from mined router swaps on this chain)
-import { minimum, floorAmount, broadcast, receipt, executionFailure } from "../../lp_terminal/executors/evm/safety.mjs";
+import { minimum, floorAmount, broadcast, receipt, executionFailure } from "../safety.mjs";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const { ethers } = require("ethers");

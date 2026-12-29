@@ -59,7 +59,7 @@ cd ~/Capstone1 && git fetch origin && git checkout claude/brave-euler-uj21cp && 
 Pasang executor (yang tanda tangan & kirim transaksi, ±30 detik):
 
 ```bash
-cd ~/Capstone1/rh_terminal/executor && npm install
+cd ~/Capstone1/lp_terminal/executors/evm && npm install
 ```
 
 ---
@@ -216,7 +216,7 @@ Data pool & portfolio refresh otomatis tiap **2 menit** (⚙ Settings → Web). 
 Di Mac mini: tutup jendela Terminal server, lalu
 
 ```bash
-cd ~/Capstone1 && git pull && cd rh_terminal/executor && npm install
+cd ~/Capstone1 && git pull && cd lp_terminal/executors/evm && npm install
 ```
 
 Double-click `Buka RH Terminal.command` lagi. Di iPhone/MacBook: refresh halaman. Histori index swap nggak hilang (disimpan di disk).
@@ -236,7 +236,7 @@ Double-click `Buka RH Terminal.command` lagi. Di iPhone/MacBook: refresh halaman
 | RH Secrets nggak ketemu | Finder → iCloud Drive → Scriptable: `RH Secrets.js` ada? Kalau file-nya ada tanda awan, klik kanan → *Download Now*. Atau pakai Opsi B (`.env`). |
 | "Port 8892 kepake app lain" | Isi `RH_WEB_PORT=8894` di `.env`, double-click lagi. Di iPhone/MacBook pakai port baru. |
 | Pool kosong / chip ⛓ merah | Tunggu ±30 detik (index baca chain). Error SSL: `python3 -m pip install --user certifi`, restart. |
-| Tombol transaksi: "Node.js belum ada" / "npm install" | `brew install node`, lalu `cd ~/Capstone1/rh_terminal/executor && npm install`. |
+| Tombol transaksi: "Node.js belum ada" / "npm install" | `brew install node`, lalu `cd ~/Capstone1/lp_terminal/executors/evm && npm install`. |
 | Close+swap: "would revert" waktu jual | Harga jual bakal lebih jelek dari max loss (⚙ Risk, default 5%) di bawah harga pool. Token tetap di wallet. Naikin max loss kalau memang mau jual. |
 | Auto exit nggak jalan | Mac mini harus nyala + server jalan. Statusnya kelihatan di baris ladder di Portfolio. |
 

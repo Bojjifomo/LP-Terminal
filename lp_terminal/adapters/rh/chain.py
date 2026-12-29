@@ -95,10 +95,10 @@ def _meter_hit(url, outcome="ok", n=1):
         try:
             import importlib.util
             import sys
-            from pathlib import Path
+            from . import REPO
             mod = sys.modules.get("rpc_meter")
             if mod is None:
-                path = Path(__file__).resolve().parents[1] / "rpc_monitor" / "meter.py"
+                path = REPO / "rpc_monitor" / "meter.py"
                 spec = importlib.util.spec_from_file_location("rpc_meter", path)
                 mod = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(mod)

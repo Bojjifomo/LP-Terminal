@@ -1,6 +1,6 @@
 // Close + swap, re-entry, or mirrored Bid-Ask flip for the slices of one ladder on Robinhood Chain.
 //   node reenter.mjs --ids 1,2,3 [--maxloss 5] [--reopen --slices 5 --top 0 --bottom 60 | --flip ask|bid] [--dry-run --owner 0x..]
-import { checkTick } from "../../lp_terminal/executors/evm/safety.mjs";
+import { checkTick } from "../safety.mjs";
 import { args, done, fail, pickTradeProvider, loadSigner, quoteSide, slot0, planLadder, planSame, openCalldata, approvalTxs, sendTx,
   deadline, mintedIds, positionInfo, positionAmounts, waitForBalance, POSITION_MANAGER, ZERO } from "./lib.mjs";
 import { closePositions } from "./close.mjs";

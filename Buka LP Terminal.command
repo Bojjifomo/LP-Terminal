@@ -19,7 +19,7 @@ if [ ! -f .env ]; then
   read -r _
 fi
 if command -v node >/dev/null 2>&1; then
-  for d in lp_terminal/executors/evm elysium_terminal/executor rh_terminal/executor; do
+  for d in lp_terminal/executors/evm elysium_terminal/executor; do
     if [ -f "$d/package.json" ] && [ ! -d "$d/node_modules/ethers" ]; then
       echo "Install ethers di $d (sekali aja)…"
       (cd "$d" && npm install --no-audit --no-fund) || true

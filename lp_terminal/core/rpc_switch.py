@@ -15,7 +15,7 @@ def _public(chain: str) -> list[str]:
     if chain == "elysium":
         return ["https://rpc.elysium.kinetiq.xyz"]
     if chain == "rh":
-        from rh_terminal.chain import PUBLIC_RPCS
+        from lp_terminal.adapters.rh.chain import PUBLIC_RPCS
         return list(PUBLIC_RPCS)
     if chain == "solana":
         return ["https://api.mainnet-beta.solana.com"]

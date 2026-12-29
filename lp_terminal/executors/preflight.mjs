@@ -92,7 +92,7 @@ async function snapshot(chain,pool) {
     return evmSnapshot(RPCS[0],CHAIN_ID,V4_SV,pool);
   }
   if (!["elysium","rh"].includes(chain)) throw Error("Invalid network");
-  const lib=chain==="rh" ? await import("../../rh_terminal/executor/lib.mjs")
+  const lib=chain==="rh" ? await import("./evm/rh/lib.mjs")
                           : await import("../../elysium_terminal/executor/lib.mjs");
   return evmSnapshot(lib.tradeUrl(),lib.CHAIN_ID,lib.STATE_VIEW,pool);
 }

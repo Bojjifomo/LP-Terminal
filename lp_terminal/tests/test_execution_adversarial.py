@@ -202,7 +202,7 @@ class ResolvedOutcomes(unittest.TestCase):
         from lp_terminal.adapters.base import run_node
         from dlmm_terminal import node as sol
         from elysium_terminal import node as ely
-        from rh_terminal import node as rh
+        from lp_terminal.adapters.rh import node as rh
         with patch("subprocess.Popen",side_effect=OSError):
             results=[run_node(["node"],self.root)]
             for node in (sol,ely,rh):
@@ -214,7 +214,7 @@ class ResolvedOutcomes(unittest.TestCase):
 
     def test_rh_reentry_pins_pool_without_reloading_portfolio(self):
         from lp_terminal import engines
-        from rh_terminal import node
+        from lp_terminal.adapters.rh import node
         cfg = dict(position={"rangeTopPct":0,"rangeBottomPct":60}, trade={"maxLossPct":5})
         eng = Mock()
         with patch.object(engines,"ensure_rh",return_value=eng), patch.object(engines,"_sync_practice_env"), \

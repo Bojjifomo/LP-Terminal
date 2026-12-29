@@ -16,7 +16,6 @@ row, so the RH Portfolio v119 bug of mixing pools cannot happen here).
 from __future__ import annotations
 
 import json
-import math
 import threading
 import time
 from pathlib import Path

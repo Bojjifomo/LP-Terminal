@@ -9,7 +9,8 @@ from pathlib import Path
 from unittest import mock
 
 from lp_terminal.core import filters
-from rh_terminal import activity, chain, portfolio, settings
+from lp_terminal.adapters.rh import activity, chain, engine, portfolio
+from rh_terminal import settings
 from rh_terminal.cli import read_secrets
 
 CFG = json.loads((Path(__file__).resolve().parents[1] / "config.json").read_text())
@@ -326,7 +327,7 @@ class Send(unittest.TestCase):
 
 class UsdgOnly(unittest.TestCase):
     def test_quote_filter(self):
-        from rh_terminal import pools
+        from lp_terminal.adapters.rh import pools
         tok = "0x" + "ab" * 20
         usdg = {"currency0": chain.USDG, "currency1": tok, "fee": 10000, "tickSpacing": 200, "hooks": "0x" + "0" * 40}
         eth = dict(usdg, currency0="0x" + "0" * 40)
@@ -337,7 +338,7 @@ class UsdgOnly(unittest.TestCase):
         self.assertFalse(pools.quote_ok(None, cfg))
 
     def test_clones(self):
-        from rh_terminal import pools
+        from lp_terminal.adapters.rh import pools
         rows = [{"symbol": "CLAUDIA", "token": "0xa", "ageHours": 30},
                 {"symbol": "claudia", "token": "0xb", "ageHours": 2},
                 {"symbol": "CLAUDIA", "token": "0xa", "ageHours": 30},
@@ -353,7 +354,7 @@ class AutoSellRetry(unittest.TestCase):
         from rh_terminal import web
         self.web = web
         self.tmp = tempfile.TemporaryDirectory()
-        self.p = [mock.patch.object(web, "DATA", Path(self.tmp.name)), mock.patch.object(web, "notify", lambda *a: None),
+        self.p = [mock.patch.object(engine, "DATA", Path(self.tmp.name)), mock.patch.object(web, "notify", lambda *a: None),
                   mock.patch.object(web, "practice_mode", lambda: False)]
         for x in self.p:
             x.start()
@@ -389,7 +390,7 @@ class AutoSellRetry(unittest.TestCase):
 
 class PingBlast(unittest.TestCase):
     def test_vol_mcap_sort_and_volume_band(self):
-        from rh_terminal import pools
+        from lp_terminal.adapters.rh import pools
         cfg = json.loads(json.dumps(DLMM_CFG))
         book = pools.Book.__new__(pools.Book)
         book.cfg, book.prev_ping, book.ping_new = cfg, None, []
@@ -401,8 +402,7 @@ class PingBlast(unittest.TestCase):
         self.assertNotIn("D", got)                   # 24h volume under $50K
 
     def test_blast_text(self):
-        from rh_terminal import web
         r = dict(row(), symbol="GAGE", pool="0xpool", quoteSymbol="USDG", verdict={"level": "OPEN"}, feePace24h=8.0, volMcap24h=1.0)
-        txt = web.blast_text({"rows": [r], "ping": {"rows": [{"pool": "0xpool", "symbol": "GAGE"}], "filter": "f"}})
+        txt = engine.blast_text({"rows": [r], "ping": {"rows": [{"pool": "0xpool", "symbol": "GAGE"}], "filter": "f"}})
         self.assertIn("1. GAGE", txt)
         self.assertIn("dexscreener.com/robinhood/0xpool", txt)
