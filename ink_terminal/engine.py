@@ -1,4 +1,4 @@
-"""Ink (57073) engine: pool scan, search, portfolio, wallet tokens and trades through executor/ink.mjs."""
+"""Ink (57073) and X Layer (196) engine: pool scan, search, portfolio, wallet tokens and trades through executor/ink.mjs."""
 from __future__ import annotations
 
 import concurrent.futures
@@ -20,7 +20,10 @@ from . import chain
 
 EXEC_DIR = Path(__file__).resolve().parent / "executor"
 ETHERS = Path(__file__).resolve().parents[1] / "lp_terminal" / "executors" / "evm" / "node_modules" / "ethers"
-GECKO = "https://api.geckoterminal.com/api/v2/networks/ink"
+CHAIN, META = chain.CHAIN, chain.META
+NAME, NATIVE, KEY, KEEP = META["name"], META["nativeSymbol"], META["envKey"], META["gasReserve"]
+GECKO_NET, DEX_NET = META["gecko"], META["dexscreener"]
+GECKO = f"https://api.geckoterminal.com/api/v2/networks/{GECKO_NET}"
 WINDOWS = (("5m", "m5"), ("1h", "h1"), ("6h", "h6"), ("24h", "h24"))
 _lock = threading.RLock()
 _scan_lock = threading.Lock()
@@ -38,14 +41,14 @@ def unsent(message: str) -> dict:
 
 def _load(name: str, default):
     try:
-        got = json.loads((DATA / "ink" / name).read_text(encoding="utf-8"))
+        got = json.loads((DATA / CHAIN / name).read_text(encoding="utf-8"))
         return got if isinstance(got, type(default)) else default
     except Exception:
         return default
 
 
 def _save(name: str, obj) -> None:
-    path = DATA / "ink" / name
+    path = DATA / CHAIN / name
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
@@ -65,7 +68,7 @@ def _num(v) -> float:
 # --------------------------------------------------------------- pool scan ----
 def _rows_gecko(item: dict) -> dict | None:
     a, rel = item.get("attributes") or {}, item.get("relationships") or {}
-    side = lambda k: str(((rel.get(k) or {}).get("data") or {}).get("id") or "").lower().replace("ink_", "")
+    side = lambda k: str(((rel.get(k) or {}).get("data") or {}).get("id") or "").lower().replace(GECKO_NET + "_", "")
     pool = str(a.get("address") or "").lower()
     if not re.fullmatch(r"0x(?:[0-9a-f]{40}|[0-9a-f]{64})", pool):
         return None
@@ -100,18 +103,24 @@ def _rows_dex(p: dict) -> dict | None:
 def _gecko(path: str) -> list[dict]:
     at, items = _PAGES.get(path, (0.0, []))
     if time.time() - at > _PAGE_TTL:
-        try:
-            data = http_json(f"{GECKO}/{path}", timeout=12)
-            items = (data.get("data") if isinstance(data, dict) else None) or items
-            _PAGES[path] = (time.time(), items)
-        except Exception:
-            pass
+        for pause in (1, 9) if META.get("geckoOnly") else (0,):      # with no second source, wait out a 429 once
+            time.sleep(pause)
+            try:
+                data = http_json(f"{GECKO}/{path}", timeout=12)
+                items = (data.get("data") if isinstance(data, dict) else None) or items
+                _PAGES[path] = (time.time(), items)
+                break
+            except Exception:
+                pass
     return [r for r in map(_rows_gecko, items) if r]
 
 
 def _dex(token: str) -> list[dict]:
+    """Every pool of one token."""
+    if META.get("geckoOnly"):
+        return _gecko(f"tokens/{token}/pools?page=1")
     try:
-        got = http_json(f"https://api.dexscreener.com/token-pairs/v1/ink/{token}", timeout=12)
+        got = http_json(f"https://api.dexscreener.com/token-pairs/v1/{DEX_NET}/{token}", timeout=12)
     except Exception:
         return []
     return [r for r in map(_rows_dex, got if isinstance(got, list) else []) if r]
@@ -147,7 +156,7 @@ def _finish(raw: list[dict], cfg: dict, now: float) -> list[dict]:
         r["feePctDay"] = {w: (r["fees"][w] / tvl * 100 * per_day[w] if tvl else None) for w in vol}
         r["swaps"] = {"1h": sum(r["txns"]["h1"].values())}
         r["ageHours"] = max(0.0, (now - created) / 3600) if created else None
-        r.update(chain="ink", url=f"https://dexscreener.com/ink/{r['pool']}")
+        r.update(chain=CHAIN, url=META["poolUrl"] + r["pool"])
         out.append(r)
     mark_clones(out)
     size = filters.planned_size_usd(cfg)
@@ -164,11 +173,10 @@ def pools(cfg: dict, force: bool = False) -> dict | None:
     if offline():
         return None
     now = time.time()
-    pages = ["pools?page=1&sort=h24_volume_usd_desc", "pools?page=2&sort=h24_volume_usd_desc", "pools?page=3&sort=h24_volume_usd_desc", "trending_pools?page=1",
-             "dexes/uniswap-v4-ink/pools?page=1&sort=h24_volume_usd_desc", "dexes/aero-slipstream-ink/pools?page=1&sort=h24_volume_usd_desc"]
+    pages = [p if p.startswith("trending") else p + "&sort=h24_volume_usd_desc" for p in META["geckoPages"]]
     raw: dict[str, dict] = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
-        dex = [ex.submit(_dex, t) for t in chain.QUOTES]
+        dex = [] if META.get("geckoOnly") else [ex.submit(_dex, t) for t in chain.QUOTES]
         extra = [r for path in pages for r in _gecko(path)]      # one page at a time: bursts get a 429
         for f in dex:
             for r in f.result():
@@ -182,13 +190,13 @@ def pools(cfg: dict, force: bool = False) -> dict | None:
         if have["src"] == r["src"]:
             have["srcCap"] = have["srcCap"] or r["srcCap"]
     if not raw:
-        raise RuntimeError("Data pool Ink belum kebaca (GeckoTerminal dan DexScreener nggak menjawab).")
+        raise RuntimeError(f"Data pool {NAME} belum kebaca ({'GeckoTerminal' if META.get('geckoOnly') else 'GeckoTerminal dan DexScreener'} nggak menjawab).")
     rows = _finish(list(raw.values()), cfg, now)
     ping = rank_ping(rows, cfg)
     rows.sort(key=lambda r: (r["feePctDay"].get("1h") or -1), reverse=True)
     _remember_tokens(rows)
-    eth = next((r["priceUsd"] for r in sorted(rows, key=lambda r: -(r["tvlUsd"] or 0)) if r["symbol"] in ("WETH", "ETH") and r["priceUsd"]), None)
-    return {"chain": "ink", "t": now, "rows": rows[: int((cfg.get("scan") or {}).get("maxPools") or 200)], "ping": ping_payload(ping, cfg), "pingCfg": cfg["ping"],
+    eth = next((r["priceUsd"] for r in sorted(rows, key=lambda r: -(r["tvlUsd"] or 0)) if r["symbol"] in ("W" + NATIVE, NATIVE) and r["priceUsd"]), None)
+    return {"chain": CHAIN, "t": now, "rows": rows[: int((cfg.get("scan") or {}).get("maxPools") or 200)], "ping": ping_payload(ping, cfg), "pingCfg": cfg["ping"],
             "sizeUsd": filters.planned_size_usd(cfg), "maxPositionUsd": filters.max_position_usd(cfg), "ethUsd": eth,
             "index": {"pools": len(rows), "poolsV4": sum(r["dex"] == "v4" for r in rows), "poolsV3": sum(r["dex"] != "v4" for r in rows),
                       "coverageHours": 24.0, "swaps": sum(r["swaps"]["1h"] for r in rows)}}
@@ -204,7 +212,7 @@ def search(term: str, cached: list[dict], cfg: dict) -> list[dict]:
         if re.fullmatch(r"0x[0-9a-f]{40}", low):
             for r in _dex(low):
                 raw[r["pool"]] = r
-        j = http_json(f"https://api.geckoterminal.com/api/v2/search/pools?query={urllib.parse.quote(term.strip())}&network=ink&page=1", timeout=10)
+        j = http_json(f"https://api.geckoterminal.com/api/v2/search/pools?query={urllib.parse.quote(term.strip())}&network={GECKO_NET}&page=1", timeout=10)
         for item in (j.get("data") if isinstance(j, dict) else None) or []:
             r = _rows_gecko(item)
             if r:
@@ -253,7 +261,7 @@ def _reward_price(token: str) -> float:
     if got and time.time() - got[0] < 600:
         return got[1]
     try:
-        pairs = [p for p in http_json(f"https://api.dexscreener.com/token-pairs/v1/ink/{token}", timeout=8) if str((p.get("baseToken") or {}).get("address") or "").lower() == token]
+        pairs = [p for p in http_json(f"https://api.dexscreener.com/token-pairs/v1/{DEX_NET}/{token}", timeout=8) if str((p.get("baseToken") or {}).get("address") or "").lower() == token]
         best = max(pairs, key=lambda p: _num((p.get("liquidity") or {}).get("usd")), default={})
         px = _num(best.get("priceUsd"))
     except Exception:
@@ -310,8 +318,8 @@ def portfolio(wallet: str) -> dict | None:
     res = run_ink(["--action", "portfolio", "--owner", wallet, *(["--v4-ids", ",".join(known)] if known else [])], timeout=90)
     if not res.get("ok"):
         if res.get("status") == "confirmation_unknown":          # the runner's words for a trade; this was only a read
-            raise RuntimeError("RPC Ink kelamaan jawab. Portfolio belum kebaca, coba refresh.")
-        raise RuntimeError(res.get("error") or "Portfolio Ink gagal dibaca")
+            raise RuntimeError(f"RPC {NAME} kelamaan jawab. Portfolio belum kebaca, coba refresh.")
+        raise RuntimeError(res.get("error") or f"Portfolio {NAME} gagal dibaca")
     with _lock:
         ids = _load("v4_positions.json", {})
         # An unfinished walk keeps the ids it knew. A finished one is the whole truth.
@@ -343,17 +351,44 @@ def _key_args(pool: str) -> list[str]:
     return ["--key", json.dumps(key)] if key else []
 
 
+def _base_of(pool: str) -> str:
+    p = (_load("pools_static.json", {}).get("pools") or {}).get(pool) or {}
+    pair = chain.orient(p["t0"], p["t1"]) if p.get("t0") else None
+    return pair[0] if pair else ""
+
+
+def _route_args(tokens: list[str]) -> list[str]:
+    """Pools a token can be sold through, for the chain where the executor finds the route itself. Every one is checked there again."""
+    if META["contracts"].get("kyberSlug"):
+        return []
+    tokens = [t for t in tokens if t and t not in chain.QUOTES]
+    static, seen, out = _load("pools_static.json", {}), _load("tokens_seen.json", {}), {}
+    for t in tokens:
+        known = lambda: [p for p, x in (static.get("pools") or {}).items() if x.get("dex") and t in (x["t0"], x["t1"])]
+        if not known():                          # a pasted address: ask where it trades, once
+            try:
+                chain.enrich(_dex(t), static)
+                _save("pools_static.json", static)
+            except Exception:
+                pass
+        best = (seen.get(t) or {}).get("pool")
+        for p in sorted(known(), key=lambda p: p != best)[:8]:
+            x = static["pools"][p]
+            out[p] = {"pool": p, "key": x.get("key") or {"currency0": x["t0"], "currency1": x["t1"], "fee": round((x.get("fee") or 0) * 10_000), "tickSpacing": x["ts"], "hooks": chain.ZERO}}
+    return ["--pools", json.dumps(list(out.values()))] if out else []
+
+
 # ------------------------------------------------------------------ trades ----
 def run_ink(args: list[str], timeout: int = 300, on_step=None) -> dict:
     load_env(reload=True)
     if not ETHERS.exists():
         return unsent("Dependensi ethers belum terpasang. Buka ulang lewat Buka LP Terminal.command.")
-    return run_node(["node", str(EXEC_DIR / "ink.mjs"), *args], EXEC_DIR, timeout=timeout, on_step=on_step)
+    return run_node(["node", str(EXEC_DIR / "ink.mjs"), *([] if CHAIN == "ink" else ["--chain", CHAIN]), *args], EXEC_DIR, timeout=timeout, on_step=on_step)
 
 
 def plan(body: dict, cfg: dict) -> dict:
     if offline():
-        return {"ok": False, "error": "engine ink offline"}
+        return {"ok": False, "error": f"engine {CHAIN} offline"}
     pool = str(body["pool"]).lower()
     return run_ink(["--action", "plan", "--pool", pool, "--usd", str(float(body["usd"])), *_ladder_args(body, cfg), *_key_args(pool)], timeout=60)
 
@@ -377,25 +412,25 @@ def _resolve(body: dict, owner: str) -> tuple[str, list[str]]:
 
 def execute(action: str, body: dict, wallet: str, cfg: dict, on_step=None) -> dict:
     if offline():
-        return {"ok": True, "dryRun": True, "practice": True, "chain": "ink", "action": action, "note": "offline practice"}
+        return {"ok": True, "dryRun": True, "practice": True, "chain": CHAIN, "action": action, "note": "offline practice"}
     load_env(reload=True)
     practice = practice_mode()
-    if not practice and not (os.environ.get("INK_PRIVATE_KEY") or "").strip():
-        return unsent("INK_PRIVATE_KEY belum diisi di .env.")
-    owner = wallet or os.environ.get("INK_WALLET", "").strip()
+    if not practice and not (os.environ.get(KEY) or "").strip():
+        return unsent(f"{KEY} belum diisi di .env.")
+    owner = wallet or os.environ.get(META["envWallet"], "").strip()
     trade = cfg["trade"]
     extra = ["--dry-run", "--owner", owner or "0x" + "0" * 39 + "1"] if practice else []
     limits = ["--slippage", str(float(body.get("slippage") or trade.get("slippagePct", 1))), "--maxloss", str(float(body.get("maxloss") or trade["maxLossPct"]))]
     if action == "swap":
         token = str(body.get("token") or "").strip().lower()
         amount = ["--raw", str(body["_raw"])] if body.get("_raw") else ["--pct", f"{float(body.get('pct') or 100):g}"]
-        return run_ink(["--action", "swap", "--token", token, *amount, *limits, *extra], on_step=on_step)
+        return run_ink(["--action", "swap", "--token", token, *amount, *limits, *_route_args([token]), *extra], on_step=on_step)
     if action == "cleanup":
         floor = float(body.get("minusd") or 1)
         toks = [{"token": t["token"], "symbol": t["symbol"]} for t in wallet_tokens(owner) if t["valueUsd"] >= floor]
         if not toks:
             return {"ok": True, "noop": True, "sent": False, "dryRun": practice, "sold": [], "note": "Nggak ada sisa token yang nilainya cukup."}
-        return run_ink(["--action", "cleanup", "--tokens", json.dumps(toks), *limits, *extra], timeout=600, on_step=on_step)
+        return run_ink(["--action", "cleanup", "--tokens", json.dumps(toks), *limits, *_route_args([t["token"] for t in toks]), *extra], timeout=600, on_step=on_step)
     if action in ("open", "tight-open"):
         pool, usd = str(body["pool"]).lower(), float(body["usd"])
         shape = _ladder_args(body, cfg) if action == "open" else ["--width", str(float(body.get("widthPct") or 2))]
@@ -407,15 +442,15 @@ def execute(action: str, body: dict, wallet: str, cfg: dict, on_step=None) -> di
         except RuntimeError as exc:
             return unsent(str(exc))
         if not pool or not ids:
-            return unsent("Posisi Ink nggak ketemu. Refresh portfolio dulu.")
+            return unsent(f"Posisi {NAME} nggak ketemu. Refresh portfolio dulu.")
         to = "bid" if body.get("to") == "bid" else "ask"
-        args = ["--action", action, "--pool", pool, "--ids", ",".join(ids), *(["--to", to] if action == "flip" else []), *limits, *_key_args(pool), *extra]
+        args = ["--action", action, "--pool", pool, "--ids", ",".join(ids), *(["--to", to] if action == "flip" else []), *limits, *_key_args(pool), *_route_args([_base_of(pool)] if action in ("closeswap", "reenter") else []), *extra]
         res = run_ink(args, timeout=600, on_step=on_step)
         if action == "claim" and res.get("ok") and not res.get("dryRun"):
             res["claimedUsd"] = round(_num(res.get("claimedUsd")) + sum(int(w["raw"]) / 1e18 * _reward_price(w["token"]) for w in res.get("rewards") or []), 2)
             _record_claim(_dex_key(res), ids, res.get("claimedUsd"))
         return _opened(res, owner, None, "ask" if action == "flip" and to == "ask" else "ladder") if action in ("reenter", "flip") else res
-    return unsent(f"Aksi '{action}' belum ada di Ink.")
+    return unsent(f"Aksi '{action}' belum ada di {NAME}.")
 
 
 def _dex_key(res: dict) -> str:
@@ -456,7 +491,7 @@ def wallet_tokens(wallet: str) -> list[dict]:
         if n <= 0 or info.get("decimals") is None:
             continue
         bal, px = n / 10 ** int(info["decimals"]), info.get("priceUsd")
-        out.append({"chain": "ink", "token": t, "symbol": info.get("symbol") or t[:8], "pool": info.get("pool"), "raw": str(n), "decimals": info["decimals"],
+        out.append({"chain": CHAIN, "token": t, "symbol": info.get("symbol") or t[:8], "pool": info.get("pool"), "raw": str(n), "decimals": info["decimals"],
                     "balance": bal, "priceUsd": px, "valueUsd": round(bal * px, 4) if px else 0.0})
     return sorted(out, key=lambda x: -x["valueUsd"])
 
@@ -465,7 +500,7 @@ class InkAdapter(EvmAdapter):
     def balances(self, wallet: str) -> dict:
         """Every quote on its own, so a USDC pool is never judged by the USDT0 balance."""
         if not wallet or offline():
-            return {"ok": False, "wallet": wallet, "nativeSymbol": "ETH", "quoteSymbol": "USDT0"}
+            return {"ok": False, "wallet": wallet, "nativeSymbol": NATIVE, "quoteSymbol": "USDT0"}
         try:
             pad = wallet.lower().replace("0x", "").rjust(64, "0")
             toks = [t for t in chain.QUOTES if t != chain.ZERO]
@@ -473,10 +508,29 @@ class InkAdapter(EvmAdapter):
             by = {chain.QUOTES[t][0]: (chain.word(x) or 0) / 10 ** chain.QUOTES[t][1] for t, x in zip(toks, raw)}
             eth = int(chain.rpc("eth_getBalance", [wallet, "latest"]), 16) / 1e18
         except Exception as exc:
-            return {"ok": False, "wallet": wallet, "error": str(exc)[:180], "nativeSymbol": "ETH", "quoteSymbol": "USDT0"}
-        stable, weth, spare = by["USDT0"] + by["USDC"] + by["USDG"], by["WETH"], max(0.0, eth - 0.0003)
-        return {"ok": True, "wallet": wallet, "native": round(eth, 6), "quote": round(stable, 4), "usdc": round(stable, 4), "hype": eth, "whype": weth, "nativeSymbol": "ETH",
-                "quoteSymbol": "USD stable", "gasReserveHype": 0.0003, "byQuote": {**by, "ETH": spare, "WETH": weth + spare}}
+            return {"ok": False, "wallet": wallet, "error": str(exc)[:180], "nativeSymbol": NATIVE, "quoteSymbol": "USDT0"}
+        stable, weth, spare = by["USDT0"] + by["USDC"] + by["USDG"], by["W" + NATIVE], max(0.0, eth - KEEP)
+        return {"ok": True, "wallet": wallet, "native": round(eth, 6), "quote": round(stable, 4), "usdc": round(stable, 4), "hype": eth, "whype": weth, "nativeSymbol": NATIVE,
+                "quoteSymbol": "USD stable", "gasReserveHype": KEEP, "byQuote": {**by, NATIVE: spare, "W" + NATIVE: weth + spare}}
+
+    def swap_quote(self, wallet: str, token: str, pct: float, slippage: float) -> dict:
+        """Without KyberSwap the executor asks Uniswap's own quoters. Same answer shape, nothing is signed."""
+        if META["contracts"].get("kyberSlug"):
+            return super().swap_quote(wallet, token, pct, slippage)
+        addr = str(token or "").strip().lower()
+        if not re.fullmatch(r"0x[0-9a-f]{40}", addr):
+            return {"ok": False, "error": "alamat kontrak token 0x… tidak valid"}
+        if not wallet or offline():
+            return {"ok": False, "error": "saldo token di wallet 0"}
+        res = run_ink(["--action", "swap", "--dry-run", "--owner", wallet, "--token", addr, "--pct", f"{float(pct):g}", "--slippage", "1", "--maxloss", "50", *_route_args([addr])], timeout=45)
+        if not res.get("ok"):
+            return {"ok": False, "error": res.get("error") or "quote gagal"}
+        sym = META["swapTo"][1]
+        got = int(res["amountOut"]) / 10 ** META["swapTo"][2]
+        worst = got * (1 - slippage / 100)
+        info = _load("tokens_seen.json", {}).get(addr) or {}
+        return {"ok": True, "chain": CHAIN, "token": addr, "amount": int(res["amountIn"]) / 10 ** int(res["decimals"]), "symbol": info.get("symbol"), "quote": sym, "slippagePct": slippage,
+                "kyber": {"out": got, "min": worst, "dexes": ["Uniswap " + " → ".join([info.get("symbol") or addr[:8], *(res.get("route") or [])[1:]])], "gasUsd": None}, "outUsd": got, "minUsd": worst, "belowPct": res.get("lossPct")}
 
     def swap_tokens(self, wallet: str) -> list[dict]:
         return wallet_tokens(wallet)

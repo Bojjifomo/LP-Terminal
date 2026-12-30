@@ -56,7 +56,7 @@ class SolanaSwap(unittest.TestCase):
 
     def test_labels(self):
         self.assertEqual({k: chains.CHAINS[k]["swapLabel"].split(" → ")[1] for k in chains.CHAINS},
-                         {"elysium": "USDC", "rh": "USDG/ETH", "solana": "SOL", "bnb": "USDT", "ink": "USDC"})
+                         {"elysium": "USDC", "rh": "USDG/ETH", "solana": "SOL", "bnb": "USDT", "ink": "USDC", "xlayer": "USDT0"})
 
 
 if __name__ == "__main__":

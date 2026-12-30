@@ -83,7 +83,7 @@ def main(shots: Path | None) -> int:
             page.click("#palSave")
             page.wait_for_selector("#palMsg >> text=Tersimpan")
             cfg = json.loads((web.DATA / "pool_alerts.json").read_text())["config"]
-            ok(cfg["minFeePctDay"] == 12.5 and "ink" not in cfg["chains"] and len(cfg["chains"]) == 4, f"{w} saved {cfg}")
+            ok(cfg["minFeePctDay"] == 12.5 and "ink" not in cfg["chains"] and len(cfg["chains"]) == 5, f"{w} saved {cfg}")
             look("simpan")
             page.click("[data-pal=solpool]")
             page.wait_for_selector("html[data-chain=solana]")

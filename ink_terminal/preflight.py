@@ -1,4 +1,4 @@
-"""Pre-sign gate for Ink. Same rules and same circuit breaker as core/preflight.py, with Ink's own read-only probe.
+"""Pre-sign gate for Ink and X Layer. Same rules and same circuit breaker as core/preflight.py, with their own read-only probe.
 
 core/preflight.py is protected and its probe only knows the first four chains. `observe`, `watch_build` and
 `rejected` already work for any chain id, so they are used as they are and only the probe is new.
@@ -12,21 +12,22 @@ import subprocess
 import time
 from pathlib import Path
 
-from lp_terminal.core import execution
+from lp_terminal.core import chains, execution
 from lp_terminal.core import preflight as core
 
+CHAIN = (__package__ or "ink_terminal").split("_")[0]
 PROBE = Path(__file__).resolve().parent / "executor" / "preflight.mjs"
 
 
 def probe(pool: str) -> dict:
-    env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "NODE_PATH", "NODE_EXTRA_CA_CERTS", "INK_RPC_URL", "LP_OFFLINE")}
+    env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "NODE_PATH", "NODE_EXTRA_CA_CERTS", chains.CHAINS[CHAIN]["envRpc"], "LP_OFFLINE")}
     env.update(execution.rpc_env.get() or {})
-    proc = subprocess.run(["node", str(PROBE), pool], env=env, capture_output=True, text=True, timeout=10, check=True)
+    proc = subprocess.run(["node", str(PROBE), pool, *([] if CHAIN == "ink" else ["--chain", CHAIN])], env=env, capture_output=True, text=True, timeout=10, check=True)
     return json.loads(proc.stdout)
 
 
 def _trip(reason: str) -> dict:
-    core.observe("ink", {"rpc": {"degraded": True}})
+    core.observe(CHAIN, {"rpc": {"degraded": True}})
     return core.rejected(reason)
 
 
@@ -40,7 +41,7 @@ def gate(chain: str, pool, decision=None) -> dict | None:
         return core.rejected("invalid_age_limit")
     if not isinstance(pool, str) or not pool.strip():
         return core.rejected("missing_pool")
-    if time.monotonic() < core._until.get("ink", 0):
+    if time.monotonic() < core._until.get(CHAIN, 0):
         return core.rejected("rpc_circuit_open")
     start = time.time()
     if decision is not None:
@@ -61,7 +62,7 @@ def gate(chain: str, pool, decision=None) -> dict | None:
             raise ValueError()
     except Exception:
         return _trip("rpc_degraded")
-    if time.monotonic() < core._until.get("ink", 0):       # a concurrent read tripped it during the probe
+    if time.monotonic() < core._until.get(CHAIN, 0):       # a concurrent read tripped it during the probe
         return core.rejected("rpc_circuit_open")
     now, deadline = time.time(), min(start, stamp) + limit
     if stamp > now + 2 or now > deadline:

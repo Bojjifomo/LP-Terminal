@@ -128,7 +128,7 @@ def critical(chain, position, result):
             if not result.get("requiresAttention"):
                 return False
             status = "requiresAttention"
-        if chain not in ("elysium", "rh", "solana", "bnb", "ink", "global"):
+        if chain not in ("elysium", "rh", "solana", "bnb", "ink", "xlayer", "global"):
             return False
         switch = chain == "global"
         pid = str(position or "")

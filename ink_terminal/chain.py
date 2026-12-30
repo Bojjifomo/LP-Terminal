@@ -1,21 +1,24 @@
-"""Ink RPC reads used by the pool scanner: batched eth_call, pool facts and v4 pool keys. Read-only."""
+"""RPC reads of Ink and X Layer used by the pool scanner: batched eth_call, pool facts and v4 pool keys. Read-only."""
 from __future__ import annotations
 
+import concurrent.futures
 import os
 import time
 
 from lp_terminal.adapters.base import http_json
 from lp_terminal.core import chains
 
-META = chains.CHAINS["ink"]
+CHAIN = (__package__ or "ink_terminal").split("_")[0]          # "ink", or "xlayer" when loaded through xlayer_terminal
+META = chains.CHAINS[CHAIN]
+BATCH, LOG_SPAN = META.get("rpcBatch", 60), META.get("logSpan")          # X Layer's nodes: 10 calls per request, 100 blocks of logs
 C = {k: (v.lower() if isinstance(v, str) else v) for k, v in META["contracts"].items()}
 ZERO = "0x" + "0" * 40
 DYNAMIC_FEE = 0x800000
 HOOK_LP_MASK = 0xF03          # same bits as executor/lib.mjs: the hook runs when liquidity is added or removed
 QUOTES = {C["usdc"]: ("USDT0", 6, 5), C["usdcToken"]: ("USDC", 6, 4), C["usdg"]: ("USDG", 6, 3),
-          C["wrappedNative"]: ("WETH", 18, 2), ZERO: ("ETH", 18, 1)}
+          C["wrappedNative"]: ("W" + META["nativeSymbol"], 18, 2), ZERO: (META["nativeSymbol"], 18, 1)}
 STABLES = {C["usdc"], C["usdcToken"], C["usdg"]}
-FACTORIES = {C["uniV3Factory"]: "uni-v3", C["aeroFactory"]: "aero-v3", C["veloFactory"]: "velo-v3"}
+FACTORIES = {C[k]: dex for k, dex in (("uniV3Factory", "uni-v3"), ("aeroFactory", "aero-v3"), ("veloFactory", "velo-v3")) if k in C}
 SEL = {"poolKeys": "0x86b6be7d", "getSlot0": "0xc815641c", "token0": "0x0dfe1681", "token1": "0xd21220a7", "fee": "0xddca3f43", "tickSpacing": "0xd0c93a7c",
        "slot0": "0x3850c7bd", "factory": "0xc45a0155", "decimals": "0x313ce567", "totalSupply": "0x18160ddd", "balanceOf": "0x70a08231", "unstakedFee": "0xb64cc67b"}
 T_INIT = "0xdd466e674ea557f56295e2d0218a125ea4b4f0f6f3307b95f85e6110838d6438"
@@ -23,11 +26,12 @@ T_SWAP = "0x40e9cecb9f5f1f1c5b9c97dec2917b7ee92e57ba5563708daca94dd84ad7112f"
 
 
 def urls(logs: bool = False) -> list[str]:
-    """Own RPC first. The public nodes cap eth_getLogs at 1,000 and 10,000 blocks: the wide one leads for logs."""
+    """Own RPC first. For logs another node leads: Ink's second takes 10,000 blocks at once, and X Layer's own two
+    sometimes answer "nothing" about blocks that do have logs."""
     own = (os.environ.get(META["envRpc"]) or "").strip()
     pub = list(META["contracts"]["rpcs"])
     if logs:
-        pub.sort(key=lambda u: "qnd" not in u)
+        pub.sort(key=lambda u: META["logNode"] not in u)
     return [u for u in [own, *pub] if u]
 
 
@@ -41,29 +45,50 @@ def rpc(method: str, params: list, *, logs: bool = False, timeout: int = 12):
             last = (j or {}).get("error")
         except Exception as exc:
             last = exc
-    raise RuntimeError(f"RPC ink {method}: {last}")
+    raise RuntimeError(f"RPC {CHAIN} {method}: {last}")
 
 
-def calls(items: list[tuple[str, str]], size: int = 60) -> list[str | None]:
-    """Many eth_calls in JSON-RPC batches. A call that reverts is None; a dead node raises."""
-    out: list[str | None] = []
-    for i in range(0, len(items), size):
-        part = items[i:i + size]
-        body = [{"jsonrpc": "2.0", "id": k, "method": "eth_call", "params": [{"to": to, "data": data}, "latest"]} for k, (to, data) in enumerate(part)]
-        last: object = None
+def _batch(body: list[dict]) -> dict:
+    """One JSON-RPC batch, answered in full by one node: {id: reply}."""
+    last: object = None
+    for pause in (0, 1) if LOG_SPAN else (0,):
+        time.sleep(pause)
         for url in urls():
             try:
                 got = http_json(url, body=body, timeout=15)
-                if not isinstance(got, list) or len(got) != len(part) or any((r.get("error") or {}).get("code") in (429, -32005) for r in got):
+                if not isinstance(got, list) or len(got) != len(body) or any((r.get("error") or {}).get("code") in (429, -32005, -32016) for r in got):
                     raise RuntimeError("bad batch reply")
-                by_id = {r.get("id"): r.get("result") for r in got}
-                out += [by_id.get(k) if by_id.get(k) not in ("0x", None) else None for k in range(len(part))]
-                break
+                return {r.get("id"): r for r in got}
             except Exception as exc:
                 last = exc
-        else:
-            raise RuntimeError(f"RPC ink batch: {last}")
+    raise RuntimeError(f"RPC {CHAIN} batch: {last}")
+
+
+def _batches(bodies: list[list[dict]]) -> list[dict]:
+    if BATCH >= 60 or len(bodies) < 2:
+        return [_batch(b) for b in bodies]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:          # small batches are many: a few at a time
+        return list(ex.map(_batch, bodies))
+
+
+def calls(items: list[tuple[str, str]], size: int = BATCH) -> list[str | None]:
+    """Many eth_calls in JSON-RPC batches. A call that reverts is None; a dead node raises."""
+    parts = [items[i:i + size] for i in range(0, len(items), size)]
+    got = _batches([[{"jsonrpc": "2.0", "id": k, "method": "eth_call", "params": [{"to": to, "data": data}, "latest"]} for k, (to, data) in enumerate(p)] for p in parts])
+    out: list[str | None] = []
+    for part, by_id in zip(parts, got):
+        raw = [(by_id.get(k) or {}).get("result") for k in range(len(part))]
+        out += [x if x not in ("0x", None) else None for x in raw]
     return out
+
+
+def get_logs(topics: list, lo: int, hi: int, timeout: int = 12) -> list[dict]:
+    """Logs of the v4 PoolManager. One question where the node allows it, otherwise one per LOG_SPAN blocks."""
+    ask = lambda s: rpc("eth_getLogs", [{"address": C["v4PoolManager"], "topics": topics, "fromBlock": hex(s[0]), "toBlock": hex(s[1])}], logs=True, timeout=timeout)
+    if not LOG_SPAN or hi - lo < LOG_SPAN:
+        return ask((lo, hi))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+        return [x for got in ex.map(ask, [(a, min(hi, a + LOG_SPAN - 1)) for a in range(lo, hi + 1, LOG_SPAN)]) for x in got]
 
 
 def word(hexdata: str | None, i: int = 0, bits: int = 256, signed: bool = False) -> int | None:
@@ -88,9 +113,9 @@ def key_from_init_log(log: dict) -> dict:
 
 
 def v4_key_at_creation(pool: str, created: float, head: tuple[int, float]) -> dict | None:
-    """Key of a pool PositionManager has never seen, from its Initialize event. Ink makes one block per second."""
-    guess = int(head[0] - (head[1] - created))
-    logs = rpc("eth_getLogs", [{"address": C["v4PoolManager"], "topics": [T_INIT, pool], "fromBlock": hex(max(1, guess - 450)), "toBlock": hex(min(head[0], guess + 450))}], logs=True)
+    """Key of a pool PositionManager has never seen, from its Initialize event. Both chains make one block per second."""
+    guess, near = int(head[0] - (head[1] - created)), 50 if LOG_SPAN else 450
+    logs = get_logs([T_INIT, pool], max(1, guess - near), min(head[0], guess + near - 1))
     return key_from_init_log(logs[0]) if logs else None
 
 
@@ -99,7 +124,7 @@ def swap_fees(pools: list[str], head: int, span: int = 3000) -> dict[str, float]
     if not pools:
         return {}
     out: dict[str, float] = {}
-    for lg in rpc("eth_getLogs", [{"address": C["v4PoolManager"], "topics": [T_SWAP, pools], "fromBlock": hex(max(1, head - span)), "toBlock": hex(head)}], logs=True, timeout=20):
+    for lg in get_logs([T_SWAP, pools], max(1, head - span), head, timeout=20):
         fee = word(lg["data"], 5, 24)
         if fee is not None:
             out[lg["topics"][1].lower()] = fee / 10_000
@@ -157,7 +182,7 @@ def enrich(rows: list[dict], static: dict) -> list[dict]:
     fees = {r["pool"]: (word(x) or 0) / 10_000 for r, x in zip(v3, calls([(r["pool"], SEL["fee"]) for r in v3]))}
     dyn = [r["pool"] for r in live if pools[r["pool"]]["dex"] == "v4" and pools[r["pool"]]["key"]["fee"] == DYNAMIC_FEE]
     try:
-        for p, f in swap_fees(dyn, at[0]).items():
+        for p, f in swap_fees(dyn, at[0], 500 if LOG_SPAN else 3000).items():
             pools[p]["lastFee"] = f
     except RuntimeError:
         pass                                    # keep the last fee seen; the pool shows 0% when there is none
@@ -175,7 +200,7 @@ def enrich(rows: list[dict], static: dict) -> list[dict]:
             proto = (word(slot, 2) or 0) & 0xFFF
             cut = proto / (proto + fee * 10_000) if proto else 0.0
         else:
-            fee = fees[r["pool"]]
+            fee = p["fee"] = fees[r["pool"]]
             if p["dex"] == "uni-v3":
                 den = (word(slot, 5) or 0) & 15
                 cut = 1 / den if den else 0.0

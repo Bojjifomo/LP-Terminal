@@ -8,7 +8,7 @@ import os
 
 from . import chains, execution
 
-_ENV = {c: chains.CHAINS[c]["envRpc"] for c in ("elysium", "rh", "solana", "bnb", "ink")}
+_ENV = {c: chains.CHAINS[c]["envRpc"] for c in ("elysium", "rh", "solana", "bnb", "ink", "xlayer")}
 
 
 def _public(chain: str) -> list[str]:

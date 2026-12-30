@@ -27,6 +27,7 @@ from pathlib import Path
 from . import __version__, engines
 from dlmm_pro import api as dlmm_pro
 from ink_terminal import alerts as ink_alerts, engine as ink, preflight as ink_preflight
+from xlayer_terminal import alerts as xlayer_alerts, engine as xlayer, preflight as xlayer_preflight
 from .core import cashbook, closed_history, execution, cockpit, limits, pending_open, preflight, problems, rpc_switch, solana_recovery
 from .core import pool_alerts, wallet_copy, wire_signal
 from .adapters.evm.adapter import EvmAdapter
@@ -64,13 +65,16 @@ VERSION = _git_version()
 UPDATE_NOTE = os.environ.get("LP_UPDATE_NOTE", "").strip()[:240]      # from the launcher: why this is still the old version
 
 
+INK_LIKE = {"ink": ink, "xlayer": xlayer}                 # the same engine, once per chain
+
+
 def init_runtime() -> None:
     DATA.mkdir(parents=True, exist_ok=True)
     feed.init(DATA)
     backlog.bind(DATA)
     for cid in chains.ALL_CHAINS:
         if cid not in ADAPTERS:
-            ADAPTERS[cid] = {"solana": SolanaAdapter, "ink": ink.InkAdapter}.get(cid, EvmAdapter)(cid, DATA)
+            ADAPTERS[cid] = {"solana": SolanaAdapter, "ink": ink.InkAdapter, "xlayer": xlayer.InkAdapter}.get(cid, EvmAdapter)(cid, DATA)
         if cid not in STORES:
             STORES[cid] = auto.Store(DATA / cid)
 
@@ -174,8 +178,8 @@ def _fetch_pools_live(cid: str, cfg: dict, force: bool = True) -> dict:
             out = engines.bnb_pools(cfg, force=force)
             if out is not None:
                 return out
-        elif cid == "ink":
-            out = ink.pools(cfg, force=force)
+        elif cid in INK_LIKE:
+            out = INK_LIKE[cid].pools(cfg, force=force)
             if out is not None:
                 return out
         data = ADAPTERS[cid].pools(cfg, force=force)
@@ -265,8 +269,8 @@ def _fetch_portfolio_live(cid: str, w: str, cfg: dict, force: bool = True) -> di
             pf = engines.solana_portfolio(w, cfg, balances_fn=ad.balances)
         elif cid == "bnb" and w:
             pf = engines.bnb_portfolio(w, cfg)
-        elif cid == "ink" and w:
-            pf = ink.portfolio(w)
+        elif cid in INK_LIKE and w:
+            pf = INK_LIKE[cid].portfolio(w)
         if pf is None:
             pf = ad.portfolio(w, cfg, force=force)
         preflight.observe(cid, pf)
@@ -548,9 +552,9 @@ def _arena_before_trade(cid: str, action: str, params: dict) -> list[str]:
 
 def _found_pool(cid: str, pool: str) -> dict | None:
     """A pool the list does not hold, looked up by its address. None when it is already in the list."""
-    if _cached_pool_row(cid, pool)[0] is not None or cid not in ("solana", "bnb", "ink"):
+    if _cached_pool_row(cid, pool)[0] is not None or cid not in ("solana", "bnb", *INK_LIKE):
         return None
-    search = {"solana": engines.solana_search, "bnb": engines.bnb_search, "ink": ink.search}[cid]
+    search = {"solana": engines.solana_search, "bnb": engines.bnb_search, **{c: e.search for c, e in INK_LIKE.items()}}[cid]
     return next((r for r in search(pool, [], load_chain_config(cid)) if str(r.get("pool")).lower() == pool.lower()), None)
 
 
@@ -758,7 +762,8 @@ def set_auto_pause(value):
 
 
 def _alert(chain_id: str, position, result: dict) -> bool:
-    return ink_alerts.critical(position, result) if chain_id == "ink" else notify.critical(chain_id, position, result)
+    own = {"ink": ink_alerts, "xlayer": xlayer_alerts}.get(chain_id)
+    return own.critical(position, result) if own else notify.critical(chain_id, position, result)
 
 
 def run_trade_action(chain_id: str, action: str, params: dict, *, decision=None) -> dict:
@@ -849,6 +854,8 @@ def _cash_read(cid: str, method: str, args: list):
 
 
 def _cash_logs(cid: str, address: str, topics: list, start: int, end: int) -> list[dict]:
+    if cid in INK_LIKE:
+        return lptape._evm_get_logs_chunked(lptape._ink_rpcs(cid), address, topics, start, end, chunk=chains.CHAINS[cid].get("logSpan", 10000))
     urls = [u for u in dict.fromkeys([(os.environ.get(chains.CHAINS[cid]["envRpc"]) or "").strip(), *rpc_switch._public(cid)]) if u]
     return lptape._evm_get_logs_chunked(urls, address, topics, start, end, chunk=10000)
 
@@ -913,7 +920,7 @@ def _run_trade_action(chain_id: str, action: str, params: dict, decision) -> dic
                 except Exception:
                     return preflight.rejected("missing_pool")
             with preflight.watch_build(chain_id):
-                refusal = (ink_preflight if chain_id == "ink" else preflight).gate(chain_id, pool, decision)
+                refusal = {"ink": ink_preflight, "xlayer": xlayer_preflight}.get(chain_id, preflight).gate(chain_id, pool, decision)
                 if refusal:
                     return refusal
                 if params.get("_auto") and cockpit.paused(DATA):
@@ -1079,8 +1086,8 @@ def _dispatch(chain_id, action, params):
             res = engines.execute_solana(action, params, wallet, cfg, on_step=_on_step)
         elif cid == "bnb":
             res = engines.execute_bnb(action, params, wallet, cfg, on_step=_on_step)
-        elif cid == "ink":
-            res = ink.execute(action, params, wallet, cfg, on_step=_on_step)
+        elif cid in INK_LIKE:
+            res = INK_LIKE[cid].execute(action, params, wallet, cfg, on_step=_on_step)
         else:
             res = ad.execute(action, params, wallet, cfg, prac, on_step=_on_step)
         if not prac and res.get("ok") and not res.get("dryRun") and not res.get("noop"):
@@ -1198,8 +1205,8 @@ def _resolve_auto_wallet(chain_id: str) -> tuple[str, bool]:
             elif chain_id == "bnb":
                 tw = engines._run_bnb_node(["--action", "wallet"], timeout=20)
                 w = str(tw.get("address") or "").strip() if tw.get("ok") else ""
-            elif chain_id == "ink":
-                tw = ink.run_ink(["--action", "wallet"], timeout=20)
+            elif chain_id in INK_LIKE:
+                tw = INK_LIKE[chain_id].run_ink(["--action", "wallet"], timeout=20)
                 w = str(tw.get("address") or "").strip() if tw.get("ok") else ""
         except Exception:
             pass
@@ -1433,13 +1440,13 @@ class Handler(BaseHTTPRequestHandler):
                         cached = (disk or {}).get("rows") or []
                         _refresh_pools_bg("bnb")
                     return self._json({"rows": engines.bnb_search(term, cached, load_chain_config("bnb"))})
-                elif ch == "ink":
+                elif ch in INK_LIKE:
                     with _CACHE_LOCK:
-                        cached = (_POOL_CACHE.get("ink") or {}).get("rows") or []
+                        cached = (_POOL_CACHE.get(ch) or {}).get("rows") or []
                     if not cached:
-                        cached = (_jload(DATA / "ink" / "pools_cache.json", None) or {}).get("rows") or []
-                        _refresh_pools_bg("ink")
-                    return self._json({"rows": ink.search(term, cached, load_chain_config("ink"))})
+                        cached = (_jload(DATA / ch / "pools_cache.json", None) or {}).get("rows") or []
+                        _refresh_pools_bg(ch)
+                    return self._json({"rows": INK_LIKE[ch].search(term, cached, load_chain_config(ch))})
                 rows = get_pools(ch, False).get("rows") or []
                 t_low = term.lower()
                 hit = [r for r in rows if not t_low or t_low in f"{r.get('symbol')} {r.get('token')} {r.get('pool')}".lower()]
@@ -1458,7 +1465,7 @@ class Handler(BaseHTTPRequestHandler):
                         return self._json(eng._tight_view(q.get("width"), q.get("target")))
                 ad = ADAPTERS[ch]
                 if not isinstance(ad, EvmAdapter):
-                    return self._json({"ok": False, "error": "Tight range hanya untuk EVM (Elysium / RH / BNB / Ink)"}, 400)
+                    return self._json({"ok": False, "error": "Tight range hanya untuk EVM (Elysium / RH / BNB / Ink / X Layer)"}, 400)
                 cfg = load_chain_config(ch)
                 ad._pools_cache = {"t": time.time(), "data": get_pools(ch, False)}
                 tv = ad.tight_view(cfg, float(q.get("width") or 2), float(q.get("target") or 5))
@@ -1847,7 +1854,7 @@ def serve(host: str = "0.0.0.0", port: int = 8899) -> None:
     srv = ThreadingHTTPServer((host, port), Handler)
     mode = "PRACTICE (simulasi)" if practice_mode() else "LIVE"
     print(f"LP Terminal ({VERSION}) · {mode} · http://localhost:{port}", flush=True)
-    print("Chains: Elysium (99901) · Robinhood Chain (4663) · Solana DLMM · BNB (56) · Ink (57073)", flush=True)
+    print("Chains: Elysium (99901) · Robinhood Chain (4663) · Solana DLMM · BNB (56) · Ink (57073) · X Layer (196)", flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
