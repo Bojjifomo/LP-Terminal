@@ -38,7 +38,7 @@ function getSigner(provider) {
     // A failed estimate stops here, before signing. The margin covers pools that move between estimate and block.
     const gasLimit = await wallet.estimateGas(request) * 13n / 10n;
     const tx = await broadcast(wallet, { ...request, gasLimit, nonce: next }, ethers.keccak256, "ink");
-    nonce = next + 1;
+    nonce = (tx.nonce ?? next) + 1;
     return tx;
   };
   return wallet;

@@ -47,7 +47,7 @@ jobs:
       - name: Check the Elysium and Robinhood executors offline
         run: |
           node lp_terminal/executors/evm/tests/test_offline.mjs
-          node --test lp_terminal/executors/evm/tests/test_parity.mjs lp_terminal/executors/evm/tests/test_execution_adversarial.mjs
+          node --test lp_terminal/executors/evm/tests/test_parity.mjs lp_terminal/executors/evm/tests/test_execution_adversarial.mjs lp_terminal/executors/evm/tests/test_previous.mjs
       - name: Check DLMM Pro simulator maths offline
         run: |
           npm ci --prefix dlmm_pro/executor --ignore-scripts --no-audit --no-fund

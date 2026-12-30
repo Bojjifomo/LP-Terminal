@@ -303,7 +303,7 @@ Watch-only DLMM Pro section inside Solana. Not a chain: it is not in `chains.ALL
 
 - `lp_terminal/core/auto.py` exits (TP, SL, trailing, breakeven): two readings before a close, retries that never give up while nothing was sent, and `trouble` on the rule when it cannot watch or close (`worry`, `calm`, `cannot_watch`, `next_wait`).
 - `lp_terminal/core/rpc_switch.py` — another RPC address for one retry of an exit (`choice`, `using`). Same pre-sign checks.
-- `lp_terminal/core/pending_open.py` — before an open: did the previous open of unknown outcome land after all (`refusal`). Read-only, no click, no permanent lock.
+- `lp_terminal/core/pending_open.py` — before an open: did the previous open of unknown outcome land after all (`refusal`). Read-only, no click, no permanent lock. On EVM a lost open that may still land gives its nonce to the next one (`LP_PREVIOUS_TX`, used in `executors/evm/safety.mjs`), so only one of the two can run.
 - `lp_terminal/tests/test_stop_loss.py`, `lp_terminal/tests/check_stop_layout.py` — the three above, offline, and the line on the position card.
 
 ### Net result and total limits

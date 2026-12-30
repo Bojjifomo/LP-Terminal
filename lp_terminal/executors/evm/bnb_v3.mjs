@@ -141,7 +141,7 @@ function getSigner(provider) {
   wallet.sendTransaction=async request=>{
     const next=Math.max(nonce,await provider.getTransactionCount(wallet.address,"pending"));
     const tx=await broadcast(wallet,{...request,nonce:next},ethers.keccak256,"bnb");
-    nonce=next+1;
+    nonce=(tx.nonce ?? next)+1;
     return tx;
   };
   return wallet;
