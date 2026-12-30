@@ -1,12 +1,13 @@
-// Ink (57073) LP and swap executor: Uniswap v4, Uniswap v3, Aerodrome/Velodrome Slipstream, KyberSwap.
-// Reads INK_PRIVATE_KEY from env and never prints it. Progress goes to stderr as `@@P {...}`, the result to stdout as JSON.
+// LP and swap executor for Ink (Uniswap v4/v3, Aerodrome/Velodrome Slipstream, KyberSwap) and, with `--chain xlayer`,
+// X Layer (Uniswap v4/v3, swaps through Uniswap itself). Reads INK_PRIVATE_KEY or XLAYER_PRIVATE_KEY from env and never prints it. Progress goes to stderr as `@@P {...}`, the result to stdout as JSON.
 import { pathToFileURL } from "node:url";
 import { executionFailure, broadcast, receipt, limit, checkQuote, checkTick, floorAmount, withdrawal, waitForDelta, minimum } from "../../lp_terminal/executors/evm/safety.mjs";
 import * as L from "./lib.mjs";
 import * as G from "./gauge.mjs";
+import * as U from "./uniswap.mjs";
 
-const { ethers, ZERO, WETH, USDT0, refuse } = L;
-const GAS_RESERVE = 300000000000000n;                 // 0.0003 ETH always stays in the wallet for gas
+const { ethers, ZERO, WETH, USDT0, NET, refuse } = L;
+const GAS_RESERVE = NET.gasReserve, SPARE = Number(ethers.formatEther(GAS_RESERVE));      // always stays in the wallet for gas
 const DUST = 10000000000000n;                         // 0.00001 ETH
 const MAX128 = (1n << 128n) - 1n;
 const TRANSFER = ethers.id("Transfer(address,address,uint256)");
@@ -29,15 +30,15 @@ export function parseArgs(argv) {
 }
 
 function getSigner(provider) {
-  const raw = String(process.env.INK_PRIVATE_KEY || "").trim().replace(/^0x/i, "");
-  if (!/^[0-9a-fA-F]{64}$/.test(raw)) throw refuse("INK_PRIVATE_KEY belum diisi atau bukan 64 hex di .env.");
+  const raw = String(process.env[NET.env + "_PRIVATE_KEY"] || "").trim().replace(/^0x/i, "");
+  if (!/^[0-9a-fA-F]{64}$/.test(raw)) throw refuse(`${NET.env}_PRIVATE_KEY belum diisi atau bukan 64 hex di .env.`);
   const wallet = new ethers.Wallet("0x" + raw, provider);
   let nonce = 0;
   wallet.sendTransaction = async request => {
     const next = Math.max(nonce, await provider.getTransactionCount(wallet.address, "pending"));
     // A failed estimate stops here, before signing. The margin covers pools that move between estimate and block.
     const gasLimit = await wallet.estimateGas(request) * 13n / 10n;
-    const tx = await broadcast(wallet, { ...request, gasLimit, nonce: next }, ethers.keccak256, "ink");
+    const tx = await broadcast(wallet, { ...request, gasLimit, nonce: next }, ethers.keccak256, NET.id);
     nonce = (tx.nonce ?? next) + 1;
     return tx;
   };
@@ -79,7 +80,7 @@ const proceeds = (rc, token, owner, provider) => token === ZERO ? nativeReceived
 async function ensureFunds(token, symbol, need, owner, provider, dec) {
   const [have, eth] = await Promise.all([balanceOf(token, owner, provider), provider.getBalance(owner)]);
   const fmt = x => Number(ethers.formatUnits(x, dec)).toPrecision(5);
-  if (eth < GAS_RESERVE) throw refuse("Saldo ETH buat gas kurang. Sisain minimal 0.0003 ETH di Ink.");
+  if (eth < GAS_RESERVE) throw refuse(`Saldo ${NET.native} buat gas kurang. Sisain minimal ${SPARE} ${NET.native} di ${NET.name}.`);
   const usable = token === ZERO ? have - GAS_RESERVE : token === WETH ? have + eth - GAS_RESERVE : have;
   if (usable < need) throw refuse(`Saldo ${symbol} kurang: ada ${fmt(usable > 0n ? usable : 0n)}, butuh ${fmt(need)}.`);
 }
@@ -88,9 +89,9 @@ async function wrapShortfall(token, need, signer) {
   if (token !== WETH) return null;
   const have = await erc20(WETH, signer).balanceOf(signer.address);
   if (have >= need) return null;
-  progress(`Wrap ${Number(ethers.formatEther(need - have)).toFixed(5)} ETH jadi WETH…`);
+  progress(`Wrap ${Number(ethers.formatEther(need - have)).toFixed(5)} ${NET.native} jadi W${NET.native}…`);
   const tx = await new ethers.Contract(WETH, L.WETH_ABI, signer).deposit({ value: need - have });
-  await receipt(tx, "ink");
+  await receipt(tx, NET.id);
   await waitForDelta(() => erc20(WETH, signer).balanceOf(signer.address), have, need - have);
   return tx.hash;
 }
@@ -108,19 +109,22 @@ async function approve(token, spender, need, signer, label) {
   const c = erc20(token, signer), read = () => c.allowance(signer.address, spender);
   if (await read() >= need) return;
   progress(`Approve token buat ${label}…`);
-  await receipt(await c.approve(spender, need), "ink");
+  await receipt(await c.approve(spender, need), NET.id);
   await visible(read, need);
 }
-async function approveMint(meta, token, need, signer) {
-  if (!meta.isV4) return approve(token, meta.dex.npm, need, signer, meta.dex.name);
-  if (token === ZERO) return;
+async function approvePermit2(token, spender, need, signer, label) {
   await approve(token, L.PERMIT2, need, signer, "Permit2");
   const p2 = new ethers.Contract(L.PERMIT2, L.PERMIT2_ABI, signer), soon = Math.floor(Date.now() / 1000) + 600;
-  const read = async () => { const [amount, exp] = await p2.allowance(signer.address, token, L.V4_PM); return Number(exp) > soon ? amount : 0n; };
+  const read = async () => { const [amount, exp] = await p2.allowance(signer.address, token, spender); return Number(exp) > soon ? amount : 0n; };
   if (await read() >= need) return;
-  progress("Izinkan Permit2 buat Uniswap v4…");
-  await receipt(await p2.approve(token, L.V4_PM, need, soon - 600 + DAY), "ink");
+  progress(`Izinkan Permit2 buat ${label}…`);
+  await receipt(await p2.approve(token, spender, need, soon - 600 + DAY), NET.id);
   await visible(read, need);
+}
+const approveRouter = (token, need, signer) => approvePermit2(token, NET.uniswap.router, need, signer, "swap Uniswap");
+async function approveMint(meta, token, need, signer) {
+  if (!meta.isV4) return approve(token, meta.dex.npm, need, signer, meta.dex.name);
+  if (token !== ZERO) await approvePermit2(token, L.V4_PM, need, signer, "Uniswap v4");
 }
 
 // ------------------------------------------------------------ positions ----
@@ -166,7 +170,7 @@ async function withdraw(meta, positions, claim, signer) {
     }
     tx = await npm.multicall(calls);
   }
-  const rc = await receipt(tx, "ink");
+  const rc = await receipt(tx, NET.id);
   return { hash: tx.hash, base: await proceeds(rc, meta.base, signer.address, signer.provider), quote: await proceeds(rc, meta.quote, signer.address, signer.provider) };
 }
 
@@ -199,7 +203,7 @@ async function mint(meta, ranges, is0, signer) {
         recipient: signer.address, deadline: deadline(), ...(meta.dex.slipstream ? { sqrtPriceX96: 0n } : {}) }]);
     }));
   }
-  const rc = await receipt(tx, "ink"), me = ethers.zeroPadValue(signer.address, 32).toLowerCase();
+  const rc = await receipt(tx, NET.id), me = ethers.zeroPadValue(signer.address, 32).toLowerCase();
   const ids = rc.logs.filter(l => l.address.toLowerCase() === meta.dex.npm && l.topics.length === 4 && l.topics[0] === TRANSFER &&
     BigInt(l.topics[1]) === 0n && l.topics[2].toLowerCase() === me).map(l => String(BigInt(l.topics[3])));
   return { hash: tx.hash, ids };
@@ -218,7 +222,8 @@ const kyber = async (path, init) => {
 const PLAIN = new Set(["uniswapv3", "uniswap-v4", "aero-cl"]);
 const refused = e => e?.code === "CALL_EXCEPTION" && !e.sent && !e.hash;       // the node simulated it and said no: nothing was signed
 
-async function swap(tokenIn, tokenOut, amount, slippage, maxLoss, signer, dry, floor = 0n) {
+async function swap(tokenIn, tokenOut, amount, slippage, maxLoss, signer, dry, floor = 0n, pools = "", meta = null) {
+  if (NET.uniswap) return uniswap(tokenIn, tokenOut, amount, slippage, maxLoss, signer, dry, floor, pools, meta);
   if (!(amount > 0n)) throw Error("Dust");
   if (tokenIn === tokenOut) throw refuse("Token asal dan tujuan sama.");
   const bps = Number(limit(slippage));
@@ -272,11 +277,48 @@ async function swap(tokenIn, tokenOut, amount, slippage, maxLoss, signer, dry, f
     }
     if (!sent) continue;
     const { tx, least, s } = sent;
-    const rc = await receipt(tx, "ink"), got = await proceeds(rc, tokenOut, signer.address, signer.provider);
+    const rc = await receipt(tx, NET.id), got = await proceeds(rc, tokenOut, signer.address, signer.provider);
     if (got < least) throw Object.assign(Error("Short swap proceeds"), { sent: true, hash: tx.hash });
     return { ok: true, tx: tx.hash, amountOut: got, amountOutUsd: Number(s.amountOutUsd), gasUsd: Number(s.gasUsd) || null };
   }
   throw first.say ? first : refuse("Semua rute swap ditolak waktu dicek. Tunggu sebentar lalu coba lagi.");
+}
+
+// X Layer: the same promises as above, without an aggregator. Every price comes from the chain itself.
+async function uniswap(tokenIn, tokenOut, amount, slippage, maxLoss, signer, dry, floor, pools, meta) {
+  if (!(amount > 0n)) throw Error("Dust");
+  if (tokenIn === tokenOut) throw refuse("Token asal dan tujuan sama.");
+  limit(slippage); limit(maxLoss, 50);
+  const provider = signer?.provider || await L.getProvider(), usdRate = L.STABLES.has(tokenOut) ? 1 : await L.ethUsd(provider);
+  const dec = L.STABLES.has(tokenOut) ? 6 : 18, usd = raw => +(Number(raw) / 10 ** dec * usdRate).toFixed(2);
+  const check = async () => {
+    const started = Date.now(), best = await U.quote(tokenIn, tokenOut, amount, pools, meta, provider);
+    if (best.lossPct > maxLoss) throw refuse(`Jual segini rugi ${best.lossPct.toFixed(1)}% dari harga pool, di atas batas ${maxLoss}%. Coba jual sebagian.`);
+    const least = floorAmount(best.out, slippage);
+    if (least < floor) throw Error("Slippage route di bawah batas pool");
+    return { started, best, least };
+  };
+  if (dry) {
+    const { best } = await check();
+    const decimals = tokenIn === ZERO ? 18 : Number(await erc20(tokenIn, provider).decimals());
+    return { ok: true, dryRun: true, amountIn: String(amount), decimals, amountOut: String(best.out), amountOutUsd: usd(best.out), lossPct: +best.lossPct.toFixed(2), route: best.names };
+  }
+  if (tokenIn !== ZERO) { await check(); await approveRouter(tokenIn, amount, signer); }       // a bad price stops here, before the first signature
+  const router = NET.uniswap.router;
+  let last = null;
+  for (const pause of [0, 1500, 3000]) {
+    if (pause) await sleep(pause);
+    const { started, best, least } = await check();
+    checkQuote(started, router, router, least, floor || 1n);
+    progress(`Kirim swap Uniswap: ${best.names.join(" → ")}…`);
+    let tx;
+    try { tx = await signer.sendTransaction(U.build(best, tokenIn, tokenOut, amount, least, signer.address, deadline())); }
+    catch (e) { if (!refused(e)) throw e; last = e; progress("Harga keburu gerak, quote ulang…"); continue; }
+    const rc = await receipt(tx, NET.id), got = await proceeds(rc, tokenOut, signer.address, signer.provider);
+    if (got < least) throw Object.assign(Error("Short swap proceeds"), { sent: true, hash: tx.hash });
+    return { ok: true, tx: tx.hash, amountOut: got, amountOutUsd: usd(got), gasUsd: null, route: best.names };
+  }
+  throw last?.say ? last : refuse("Swap ditolak waktu dicek, tiga kali. Token ini mungkin nggak bisa dijual, atau harganya lagi gerak cepet.");
 }
 
 // ------------------------------------------------------------ portfolio ----
@@ -376,7 +418,7 @@ async function portfolio(owner, provider, known) {
     const state = inRangeCount || (meta.tick >= lo && meta.tick < hi) ? "in" : below === positions.length ? "below" : "above";
     const supply = meta.base === ZERO || meta.base === WETH ? 0 : Number(await erc20(meta.base, provider).totalSupply().catch(() => 0n)) / 10 ** meta.baseDec;
     const cap = p => supply > 0 ? +(supply * p).toFixed(2) : null;
-    return { id: `ink-${meta.dex.key}-${positions[0].tokenId}`, dex: meta.dex.key, dexName: meta.dex.name, npm: meta.dex.npm, pool: meta.pool, symbol: meta.baseSymbol, token: meta.base,
+    return { id: `${NET.id}-${meta.dex.key}-${positions[0].tokenId}`, dex: meta.dex.key, dexName: meta.dex.name, npm: meta.dex.npm, pool: meta.pool, symbol: meta.baseSymbol, token: meta.base,
       quote: meta.quote, quoteSymbol: meta.quoteSymbol, quoteUsd: qUsd, lpFeePct: meta.fee / 10000, tickSpacing: meta.tickSpacing, hooks: meta.isV4 ? meta.key.hooks : ZERO, v4Key: meta.isV4 ? meta.key : null,
       ...(staked ? { staked, rewards } : {}), positions, posCount: positions.length, inRangeCount, ofPool: 1, nth: 1, kind: positions.length > 1 ? "ladder" : "range", state, tick: meta.tick, tickLower: lo, tickUpper: hi,
       valueUsd: +sum("valueUsd").toFixed(2), feesUsd: +sum("feesUsd").toFixed(2), feesTokenUsd: +tokenFee.toFixed(2), priceUsd: price, rangeMin: min, rangeMax: max,
@@ -384,18 +426,18 @@ async function portfolio(owner, provider, known) {
       edgePct: state === "in" ? +(Math.min(price - min, max - price) / price * 100).toFixed(2) : null, abovePct: state === "above" ? +((price - max) / max * 100).toFixed(2) : null,
       mcapUsd: cap(price), capLo: cap(min), capHi: cap(max) };
   }));
-  return { ok: true, chain: "ink", wallet: owner.toLowerCase(), rows, v4TokenIds: v4.ids, ethUsd: eth, partial: warnings.length > 0, warnings, balances: await balances(owner, provider) };
+  return { ok: true, chain: NET.id, wallet: owner.toLowerCase(), rows, v4TokenIds: v4.ids, ethUsd: eth, partial: warnings.length > 0, warnings, balances: await balances(owner, provider) };
 }
 
 async function balances(owner, provider) {
   const [eth, weth, ...st] = await Promise.all([provider.getBalance(owner), ...[WETH, USDT0, L.USDC, L.USDG].map(t => erc20(t, provider).balanceOf(owner))]);
   const [t, c, g] = st.map(x => Number(x) / 1e6), n = Number(ethers.formatEther(eth)), w = Number(ethers.formatEther(weth));
-  return { usdc: t + c + g, hype: n, whype: w, quoteSymbol: "USD stable", nativeSymbol: "ETH", gasReserveHype: 0.0003, byQuote: { USDT0: t, USDC: c, USDG: g, ETH: Math.max(0, n - 0.0003), WETH: w + Math.max(0, n - 0.0003) } };
+  return { usdc: t + c + g, hype: n, whype: w, quoteSymbol: "USD stable", nativeSymbol: NET.native, gasReserveHype: SPARE, byQuote: { USDT0: t, USDC: c, USDG: g, [NET.native]: Math.max(0, n - SPARE), ["W" + NET.native]: w + Math.max(0, n - SPARE) } };
 }
 
 // -------------------------------------------------------------- actions ----
 function finish(meta, minted, ranges, extra) {
-  const out = { ok: true, dex: meta.dex.name, pool: meta.pool, positions: minted.ids, newId: minted.ids.length ? `ink-${meta.dex.key}-${minted.ids[0]}` : undefined, ...extra };
+  const out = { ok: true, dex: meta.dex.name, pool: meta.pool, positions: minted.ids, newId: minted.ids.length ? `${NET.id}-${meta.dex.key}-${minted.ids[0]}` : undefined, ...extra };
   return minted.ids.length === ranges.length ? out : { ...out, ok: false, requiresAttention: true, status: "partial", error: "Incomplete mint" };
 }
 
@@ -413,7 +455,7 @@ export async function run(a) {
     return { ok: true, pool: meta.pool, dex: meta.dex.name, symbol: meta.baseSymbol, quoteSymbol: meta.quoteSymbol, plan };
   }
   const signer = dry ? null : getSigner(provider), owner = signer ? signer.address : ethers.getAddress(a.owner);
-  const simulated = extra => ({ ok: true, dryRun: true, practice: true, ...extra, note: `Simulasi ${action} di Ink lolos` });
+  const simulated = extra => ({ ok: true, dryRun: true, practice: true, ...extra, note: `Simulasi ${action} di ${NET.name} lolos` });
 
   if (action === "swap" || action === "cleanup") {
     const list = action === "swap" ? [{ token: a.token, raw: a.raw, pct: Number(a.pct ?? 100) }] : JSON.parse(a.tokens || "[]"), sold = [], left = [];
@@ -427,7 +469,7 @@ export async function run(a) {
       if (amount <= 0n && action === "cleanup") continue;
       if (amount <= 0n || amount > have) throw refuse("Saldo token nggak cukup.");
       let r;
-      try { r = await swap(token, L.USDC, amount, slippage, maxLoss, signer, dry); } catch (e) {
+      try { r = await swap(token, L.SELL_TO, amount, slippage, maxLoss, signer, dry, 0n, a.pools); } catch (e) {
         if (action === "swap" || e.sent || e.hash) throw e;
         left.push({ symbol: String(t.symbol || token.slice(0, 8)), e });              // nothing was sold here: the other tokens still can be
         continue;
@@ -453,11 +495,11 @@ export async function run(a) {
     return finish(meta, m, plan.slices, { txs: [wrap, m.hash].filter(Boolean), plan, depositUsd: usd });
   }
 
-  if (!["close", "claim", "closeswap", "reenter", "flip"].includes(action)) throw refuse(`Aksi '${action}' tidak dikenal di Ink.`);
+  if (!["close", "claim", "closeswap", "reenter", "flip"].includes(action)) throw refuse(`Aksi '${action}' tidak dikenal di ${NET.name}.`);
   const ids = String(a.ids || "").split(",").map(x => x.trim()).filter(Boolean), olds = await readPositions(meta, ids, owner, provider);
   const to = a.to === "bid" ? "bid" : "ask", is0 = action === "flip" && to === "ask" ? !meta.quoteIs0 : meta.quoteIs0;
   if (dry) return simulated({ dex: meta.dex.name, pool: meta.pool, ids, ...(opens ? { ranges: L.mirrorRanges(olds, meta.tick, meta.tickSpacing, is0, 10n ** 18n) } : {}) });
-  if (await provider.getBalance(owner) < GAS_RESERVE) throw refuse("Saldo ETH buat gas kurang. Sisain minimal 0.0003 ETH di Ink.");
+  if (await provider.getBalance(owner) < GAS_RESERVE) throw refuse(`Saldo ${NET.native} buat gas kurang. Sisain minimal ${SPARE} ${NET.native} di ${NET.name}.`);
   if (opens) {                                           // refuse a ladder that cannot be rebuilt BEFORE closing it
     L.mirrorRanges(olds, meta.tick, meta.tickSpacing, is0, 10n ** 18n);
     if (action === "flip" && !olds.some(p => L.amountsOf(p.liquidity, meta.tick, p.tickLower, p.tickUpper)[is0 ? 0 : 1] >= 1))
@@ -479,15 +521,15 @@ export async function run(a) {
 
   const settle = async (token, before, amount) => token === ZERO ? amount : waitForDelta(() => balanceOf(token, owner, provider), before, amount);
   let sale = null;
-  // Close + swap ends in USDC, whatever the pool is quoted in. A re-entry needs the pool's own quote.
-  const target = action === "closeswap" ? L.USDC : meta.quote;
+  // Close + swap ends in the chain's one dollar, whatever the pool is quoted in. A re-entry needs the pool's own quote.
+  const target = action === "closeswap" ? L.SELL_TO : meta.quote;
   if (action !== "flip" && got.base > 0n && meta.base !== target) {
     await settle(meta.base, held, got.base);
     const spot = await L.readSlot0(meta.pool, provider);
     checkTick(meta.tick, spot.tick);
     const floor = minimum(got.base, !meta.quoteIs0, spot.sqrtPriceX96, meta.fee / 1e6, maxLoss);
     try {
-      sale = await swap(meta.base, target, got.base, slippage, maxLoss, signer, false, target === meta.quote ? floor : L.usdcFloor(floor, meta.quoteDec, outUsd));
+      sale = await swap(meta.base, target, got.base, slippage, maxLoss, signer, false, target === meta.quote ? floor : L.usdcFloor(floor, meta.quoteDec, outUsd), a.pools, meta);
     } catch (e) {
       if (!e.sent && !e.hash) e.kept = meta.baseSymbol;                               // closed, and certain that the sale was not sent
       throw e;

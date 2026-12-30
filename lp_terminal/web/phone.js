@@ -1,7 +1,7 @@
 /* The phone's own screens (up to 760 px): "Posisi lo" with every chain in one list, and "Catatan".
    Everything a card can do still runs through the position card and the confirmation in app.js. */
 window.Phone = (function () {
-  const CHAINS = [["elysium", "Elysium"], ["rh", "Robinhood"], ["solana", "Solana"], ["bnb", "BNB"], ["ink", "Ink"]];
+  const CHAINS = [["elysium", "Elysium"], ["rh", "Robinhood"], ["solana", "Solana"], ["bnb", "BNB"], ["ink", "Ink"], ["xlayer", "X Layer"]];
   const NAME = Object.fromEntries(CHAINS), THEN = "lpterm.then";
   const data = {}, el = id => document.getElementById(id);
   let timer = null, view = "", loading = false;

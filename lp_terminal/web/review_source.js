@@ -1,6 +1,6 @@
 /* 📊 Review: where the closed positions come from, and the list of them (core/closed_history.py). */
 window.ReviewSource = (function () {
-  const NAME = { elysium: "Elysium", rh: "Robinhood", solana: "Solana", bnb: "BNB", ink: "Ink" };
+  const NAME = { elysium: "Elysium", rh: "Robinhood", solana: "Solana", bnb: "BNB", ink: "Ink", xlayer: "X Layer" };
   const HOW = { close: "tutup", closeswap: "tutup + jual" };
   const day = t => new Date(t * 1000).toLocaleString("id-ID", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
   const date = t => new Date(t * 1000).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });

@@ -38,11 +38,12 @@ jobs:
           node lp_terminal/executors/solana/tests/test_reopen.mjs
           node lp_terminal/executors/solana/tests/test_close.mjs
           node lp_terminal/tests/test_desk.mjs
-      - name: Check Ink executor maths offline
+      - name: Check Ink and X Layer executor maths offline
         run: |
           npm install --prefix lp_terminal/executors/evm --ignore-scripts --no-audit --no-fund --no-package-lock
           node lp_terminal/tests/test_ink.mjs
           node lp_terminal/tests/test_ink_swap.mjs
+          node lp_terminal/tests/test_xlayer.mjs
           node ink_terminal/scriptable/tests/test_scriptable.mjs
       - name: Check the Elysium and Robinhood executors offline
         run: |

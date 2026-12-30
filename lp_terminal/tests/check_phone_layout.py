@@ -35,7 +35,7 @@ BOOK = {
     "elysium": pf([pos("e1", "BESAR", 2060, 3.1)], {"e1": SL}),
     "rh": pf([pos("r1", "KELUAR", 1000, 6.9, "below", "ETH")], {"r1": {"trailStart": 5, "trailDrop": 2, "status": "armed", "checkedAt": NOW - 9}}),
     "solana": pf([pos("s1", "MACET", 1150, -18.4, quote="SOL")], {"s1": {**SL, "trouble": {"code": "price", "hit": False, "since": NOW - 240, "tries": 0}}}),
-    "bnb": pf([], partial=True), "ink": pf([pos("i1", "POLOS", 12.5, 0.4)]),
+    "bnb": pf([], partial=True), "ink": pf([pos("i1", "POLOS", 12.5, 0.4)]), "xlayer": pf([]),
 }
 
 

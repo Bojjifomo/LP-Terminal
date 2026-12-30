@@ -76,9 +76,9 @@ def main(argv: list[str] | None = None) -> int:
         from .adapters.solana.adapter import SolanaAdapter
         ad = SolanaAdapter(args.chain, DATA) if args.chain == "solana" else EvmAdapter(args.chain, DATA)
         cfg, data = load_chain_config(args.chain), None
-        if args.chain == "ink":
-            from ink_terminal import engine as ink
-            data = ink.pools(cfg, force=True)
+        if args.chain in ("ink", "xlayer"):
+            from importlib import import_module
+            data = import_module(args.chain + "_terminal.engine").pools(cfg, force=True)
         data = data or ad.pools(cfg, force=True)
         for r in (data.get("rows") or [])[: args.limit]:
             f1 = (r.get("feePctDay") or {}).get("1h")

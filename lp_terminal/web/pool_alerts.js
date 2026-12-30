@@ -1,6 +1,6 @@
 /* Alert pool: pools whose fee stays high, from every chain, and the owner's limits for them (core/pool_alerts.py). */
 window.PoolAlerts = (function () {
-  const NAME = { elysium: "Elysium", rh: "Robinhood", solana: "Solana", bnb: "BNB", ink: "Ink" };
+  const NAME = { elysium: "Elysium", rh: "Robinhood", solana: "Solana", bnb: "BNB", ink: "Ink", xlayer: "X Layer" };
   const SEEN = "lpterm.alertSeen", THEN = "lpterm.alertPool";
   const el = id => document.getElementById(id);
   let data = null, told = null;

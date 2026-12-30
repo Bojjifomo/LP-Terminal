@@ -186,6 +186,11 @@ CHAINS: dict[str, dict] = {
         "explorerTx": "https://explorer.inkonchain.com/tx/",
         "explorerAddr": "https://explorer.inkonchain.com/address/",
         "dexscreener": "ink",
+        "gecko": "ink",
+        "logNode": "qnd",
+        "geckoPages": ("pools?page=1", "pools?page=2", "pools?page=3", "trending_pools?page=1", "dexes/uniswap-v4-ink/pools?page=1", "dexes/aero-slipstream-ink/pools?page=1"),
+        "poolUrl": "https://dexscreener.com/ink/",
+        "gasReserve": 0.0003,
         "envWallet": "INK_WALLET",
         "envKey": "INK_PRIVATE_KEY",
         "envRpc": "INK_RPC_URL",
@@ -222,11 +227,68 @@ CHAINS: dict[str, dict] = {
             "kyberSlug": "ink",
         },
     },
+    "xlayer": {
+        "id": "xlayer",
+        "name": "X Layer",
+        "short": "XLYR",
+        "icon": "✕",
+        "accent": "#dbe4f0",
+        "kind": "evm",
+        "chainId": 196,
+        "nativeSymbol": "OKB",
+        "defaultQuote": "USDT0",
+        "quotes": ["OKB", "WOKB", "USDT0", "USDC", "USDG"],
+        "dexLabel": "Uniswap v4/v3",
+        "swapLabel": "Uniswap → USDT0",
+        "swapTo": ("usdc", "USDT0", 6),
+        "explorerTx": "https://www.oklink.com/x-layer/tx/",
+        "explorerAddr": "https://www.oklink.com/x-layer/address/",
+        "dexscreener": "xlayer",
+        "gecko": "x-layer",
+        "logNode": "drpc",
+        "geckoPages": ("dexes/uniswap-v4-x-layer/pools?page=1", "dexes/uniswap-v4-x-layer/pools?page=2", "dexes/uniswap-v3-x-layer/pools?page=1",
+                       "trending_pools?page=1", "dexes/uniswap-v4-x-layer/pools?page=3", "dexes/uniswap-v3-x-layer/pools?page=2"),
+        "geckoOnly": True,                       # DexScreener's API has no X Layer pools
+        "poolUrl": "https://www.geckoterminal.com/x-layer/pools/",
+        "gasReserve": 0.002,
+        "rpcBatch": 10,                          # its nodes refuse more calls per request, and more blocks of logs per question
+        "logSpan": 100,
+        "envWallet": "XLAYER_WALLET",
+        "envKey": "XLAYER_PRIVATE_KEY",
+        "envRpc": "XLAYER_RPC_URL",
+        "capabilities": {
+            "tight": True,
+            "flip": True,
+            "reentry": True,
+            "kyber": False,                      # KyberSwap does not serve X Layer: sales go through Uniswap's own router
+            "lptape": True,
+            "depth": True,
+        },
+        "contracts": {
+            "rpcs": [
+                "https://rpc.xlayer.tech",
+                "https://xlayerrpc.okx.com",
+                "https://xlayer.drpc.org",
+            ],
+            "uniV3Factory": "0x4B2ab38DBF28D31D467aA8993f6c2585981D6804",
+            "uniV3Npm": "0x315e413A11AB0df498eF83873012430ca36638Ae",
+            "v4PoolManager": "0x360E68faCcca8cA495c1B759Fd9EEe466db9FB32",
+            "v4PositionManager": "0xcf1EAFC6928dC385A342E7C6491d371d2871458b",
+            "v4StateView": "0x76Fd297e2D437cd7f76d50F01AfE6160f86e9990",
+            "permit2": "0x000000000022D473030F116dDEE9F6B43aC78BA3",
+            "multicall3": "0xcA11bde05977b3631167028862bE2a173976CA11",
+            "usdc": "0x779Ded0c9e1022225f8E0630b35a9b54bE713736",
+            "usdt": "0x779Ded0c9e1022225f8E0630b35a9b54bE713736",
+            "usdcToken": "0xB6CEceAB302E2E4948951eE7843FC24E92933061",
+            "usdg": "0x4AE46a509f6b1D9056937BA4500cb143933D2dc8",
+            "wrappedNative": "0xe538905cf8410324e03A5A23C1c177a474D59b2b",
+        },
+    },
 }
 
 CHAIN_ORDER = ("elysium", "rh", "solana", "bnb")
 # Every chain the terminal runs. CHAIN_ORDER stays the original four, which older tests and clients rely on.
-ALL_CHAINS = (*CHAIN_ORDER, "ink")
+ALL_CHAINS = (*CHAIN_ORDER, "ink", "xlayer")
 
 
 def get_chain(chain_id: str) -> dict:

@@ -37,6 +37,7 @@ html[data-chain="rh"]      { --accent: #38bdf8; --accent-glow: rgba(56, 189, 248
 html[data-chain="solana"]  { --accent: #a78bfa; --accent-glow: rgba(167, 139, 250, 0.18); }
 html[data-chain="bnb"]     { --accent: #f59e0b; --accent-glow: rgba(245, 158, 11, 0.18); }
 html[data-chain="ink"]     { --accent: #e879f9; --accent-glow: rgba(232, 121, 249, 0.18); }
+html[data-chain="xlayer"]     { --accent: #dbe4f0; --accent-glow: rgba(219, 228, 240, 0.18); }
 
 html, body {
   background: var(--bg);
@@ -107,6 +108,7 @@ td, .stat b, .tnums, .daxis, .swquote, .rtable td, input[type="number"], .mono {
 .c-sol { background: #a78bfa; box-shadow: 0 0 6px rgba(167, 139, 250, 0.7); }
 .c-bnb { background: #f59e0b; box-shadow: 0 0 6px rgba(245, 158, 11, 0.75); }
 .c-ink { background: #e879f9; box-shadow: 0 0 6px rgba(232, 121, 249, 0.75); }
+.c-xlayer { background: #dbe4f0; box-shadow: 0 0 6px rgba(219, 228, 240, 0.75); }
 
 /* Main Nav Tabs */
 nav { gap: 5px; }

@@ -1,7 +1,10 @@
 // Ink: every swap ends in USDC, and one failing RPC node never looks like a rejected trade.
 // A tiny local chain and a local KyberSwap. No real network, throwaway key. Run: node lp_terminal/tests/test_ink_swap.mjs
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test, { after } from "node:test";
 
 let handle = () => ({ result: "0x" });
@@ -26,9 +29,9 @@ function world() {
   const key = { currency0: L.USDT0, currency1: T, fee: 3000, tickSpacing: 60, hooks: L.ZERO }, pool = L.v4PoolId(key), keyArr = [L.USDT0, T, 3000, 60, L.ZERO];
   const tick = 276324, sqrt = BigInt(Math.floor(1.0001 ** (tick / 2) * 2 ** 96)), u24 = x => BigInt.asUintN(24, BigInt(x));
   const bal = { ["0xee" + "22".repeat(19)]: E18, [T]: 7n * E18, [L.USDT0]: 5n, [L.USDC]: 9n }, asked = [], receipts = {};
-  let block = 100, nonce = 0;
+  let block = 100, nonce = 0, queued = 0;
   const log = (address, to, v) => ({ address, topics: [ethers.id("Transfer(address,address,uint256)"), ethers.zeroPadValue(L.V4_PM, 32), ethers.zeroPadValue(to, 32)], data: ethers.toBeHex(v, 32) });
-  handle = (method, [a]) => {
+  handle = (method, [a, tag]) => {
     if (method === "eth_call") {
       const to = a.to.toLowerCase(), i = to === L.V4_PM ? pm : to === L.V4_SV ? sv : erc, f = i.parseTransaction({ data: a.data || a.input });
       if (!f) return { error: { code: 3, message: "execution reverted" } };
@@ -40,6 +43,7 @@ function world() {
     if (method === "eth_estimateGas" && blocked.has(a.data)) return { error: { code: 3, message: "execution reverted: Call failed", data: "0x" } };
     if (method === "eth_sendRawTransaction") {
       sends.push(ethers.Transaction.from(a).data);
+      nonces.push(ethers.Transaction.from(a).nonce); queued = 0;
       const tx = ethers.Transaction.from(a), swap = tx.to.toLowerCase() === L.KYBER_ROUTER, out = asked.at(-1), logs = [];
       const pay = (t, v) => { bal[t] += v; logs.push(log(t, ME, v)); };
       if (swap) pay(out, 50000000n); else { pay(T, 50n * E18); pay(L.USDT0, 100000000n); }
@@ -49,12 +53,12 @@ function world() {
         logs: logs.map((l, n) => ({ ...l, ...at, logIndex: ethers.toQuantity(n), removed: false })) };
       return { result: tx.hash };
     }
-    return { result: { eth_blockNumber: ethers.toQuantity(block), eth_getBalance: ethers.toQuantity(E18), eth_getTransactionCount: ethers.toQuantity(nonce), eth_estimateGas: "0x5208",
+    return { result: { eth_blockNumber: ethers.toQuantity(block), eth_getBalance: ethers.toQuantity(E18), eth_getTransactionCount: ethers.toQuantity(tag === "pending" ? nonce + queued : nonce), eth_estimateGas: "0x5208",
       eth_gasPrice: "0x1", eth_maxPriorityFeePerGas: "0x1", eth_getTransactionReceipt: receipts[a] || null,
       eth_getBlockByNumber: { number: ethers.toQuantity(block), hash: ethers.toBeHex(block, 32), parentHash: ethers.toBeHex(1, 32), timestamp: "0x1", nonce: "0x0000000000000000", difficulty: "0x0", gasLimit: "0x1", gasUsed: "0x1", miner: ME, extraData: "0x", baseFeePerGas: "0x1", transactions: [] } }[method] ?? null };
   };
   let amountOut = "50000000", unpriced = 0, routes = () => null;
-  const blocked = new Set(), sends = [];
+  const blocked = new Set(), sends = [], nonces = [];
   globalThis.fetch = async (url, init) => {
     const u = new URL(url);
     let data;
@@ -67,7 +71,7 @@ function world() {
     }
     return { status: 200, json: async () => ({ code: 0, data }) };
   };
-  return { pool, asked, bal, blocked, sends, pays: v => { amountOut = v; }, unpriced: n => { unpriced = n; }, routes: f => { routes = f; } };
+  return { pool, asked, bal, blocked, sends, nonces, count: (mined, waiting) => { nonce = mined; queued = waiting; }, pays: v => { amountOut = v; }, unpriced: n => { unpriced = n; }, routes: f => { routes = f; } };
 }
 
 test("swap and cleanup end in USDC", async () => {
@@ -89,6 +93,26 @@ test("the pool-based minimum still guards the USDC sale", async () => {
   const w = world();
   w.pays("40000000");                                                             // Kyber claims fair value, the pool says 20% less
   await assert.rejects(run({ action: "closeswap", pool: w.pool, ids: "1" }), /di bawah batas pool/);
+});
+
+// The sender of Ink and X Layer. One lost transaction with nonce 5 still waits at the node.
+test("the first transaction takes the nonce of a lost open, and the next one leaves no gap", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "ink-")), w = world();
+  process.env.LP_EXEC_TRACE = path.join(dir, "trace");
+  try {
+    for (const [mined, waiting, want] of [[5, 1, [5, 6]], [5, 0, [5, 6]], [6, 0, []]]) {
+      w.nonces.length = 0;
+      w.count(mined, waiting);
+      writeFileSync(process.env.LP_EXEC_TRACE, "");
+      process.env.LP_PREVIOUS_TX = JSON.stringify({ from: ME, nonce: 5, hashes: ["0x" + "a".repeat(64)] });
+      const go = run({ action: "closeswap", pool: w.pool, ids: "1" });
+      if (want.length) assert.equal((await go).ok, true); else await assert.rejects(go, { previous: true });
+      assert.deepEqual(w.nonces, want);
+    }
+  } finally {
+    delete process.env.LP_EXEC_TRACE; delete process.env.LP_PREVIOUS_TX;
+    rmSync(dir, { recursive: true });
+  }
 });
 
 // 2026-12-27: the best route went through calamari-fee pools, and the chain refused it every time.

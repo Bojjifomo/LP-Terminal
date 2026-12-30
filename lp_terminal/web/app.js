@@ -105,7 +105,12 @@ const age = h => {
 };
 const short = a => a ? a.slice(0, 6) + "…" + a.slice(-4) : "";
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const EXPLORER = ({ elysium: "https://elysium.kinetiq.xyz/explorer", rh: "https://explorer.robinhoodchain.com", solana: "https://solscan.io", bnb: "https://bscscan.com", ink: "https://explorer.inkonchain.com" })[window.__lpChain] || "https://elysium.kinetiq.xyz/explorer";
+const EXPLORER = ({ elysium: "https://elysium.kinetiq.xyz/explorer", rh: "https://explorer.robinhoodchain.com", solana: "https://solscan.io", bnb: "https://bscscan.com", ink: "https://explorer.inkonchain.com", xlayer: "https://www.oklink.com/x-layer" })[window.__lpChain] || "https://elysium.kinetiq.xyz/explorer";
+// The market page of a pool. DexScreener does not list X Layer, GeckoTerminal does.
+const poolUrl = pool => chainId() === "xlayer" ? `https://www.geckoterminal.com/x-layer/pools/${pool}`
+  : `https://dexscreener.com/${({ rh: "robinhood", solana: "solana", bnb: "bsc", ink: "ink" })[window.__lpChain] || "elysium"}/${pool}`;
+// Ink and X Layer share one engine: every quote coin is its own balance there, and a hook that leaves liquidity alone is fine.
+const inkLike = () => ["ink", "xlayer"].includes(chainId());
 const txLink = h => h ? `<a href="${EXPLORER}/tx/${h}" target="_blank" rel="noopener">${h.slice(0, 10)}… ↗</a>` : "";
 const qchip = r => {
   const d = typeof r.dex === "string" ? r.dex : (r.dex && typeof r.dex === "object" ? String(r.dex.name || r.dex.id || "") : String(r.dex || ""));
@@ -416,7 +421,7 @@ function renderDetail(r, keepChart) {
       <span class="muted">fee ${r.lpFeePct}%${r.dynamicFee ? " (dinamis)" : ""} · spacing ${r.tickSpacing}</span>
       <span class="addr" title="copy CA token" data-copy="${r.token}">CA ${short(r.token)} ⧉</span>
       <span class="spacer"></span>
-      <a href="https://dexscreener.com/${({elysium:'elysium',rh:'robinhood',solana:'solana',bnb:'bsc',ink:'ink'}[window.__lpChain]||'elysium')}/${r.pool}" target="_blank" rel="noopener">dex ↗</a>
+      <a href="${poolUrl(r.pool)}" target="_blank" rel="noopener">dex ↗</a>
       <a href="${EXPLORER}/token/${r.token}" target="_blank" rel="noopener">explorer ↗</a></div>
     <div class="stats">
       <div><label class="muted">harga</label><b>${mcapFmt(r.priceUsd)}</b><span class="${cls(r.chg["1h"])}">${fmtPct(r.chg["1h"], 1, true)} 1j</span></div>
@@ -432,7 +437,7 @@ function renderDetail(r, keepChart) {
       <button data-zap="${size / 2}">⚡ ${detZap(size / 2)} · ${ladderLabel()}</button>
       <button data-zap="${size}">⚡ ${detZap(size)} · ${ladderLabel()}</button>
       <button class="edit" data-zap="ask">✏️ custom</button>
-      ${((r.hooks && r.hooks !== "0x0000000000000000000000000000000000000000") || r.dynamicFee) && (chainId() !== "ink" || r.lpBlocked) ? "" : `<button class="edit" data-tightopen="${r.pool}" title="Range sempit dua sisi di sekitar harga sekarang: sebagian quote ditukar ke token saat buka">🎯 tight</button>`}
+      ${((r.hooks && r.hooks !== "0x0000000000000000000000000000000000000000") || r.dynamicFee) && (!inkLike() || r.lpBlocked) ? "" : `<button class="edit" data-tightopen="${r.pool}" title="Range sempit dua sisi di sekitar harga sekarang: sebagian quote ditukar ke token saat buka">🎯 tight</button>`}
     </div>
     <div class="note">Zap = ladder ${esc(r.quoteSymbol)}-only (slice sama lebar, isi 1:2:…:n, paling dalam paling gede). v4 lewat PositionManager, v3 lewat NFT multicall. Key cuma di executor.
       Disimulasikan dulu sebelum dikirim. Ubah bentuk default di ⚙. Gate & flag ini nilai awal, bukan hasil backtest: atur sesuai pengalaman lu.</div>
@@ -571,7 +576,7 @@ async function quoteFunds(r) {
   const gas = b.gasReserveHype || 0.01;
   const isStable = ["USDC", "USDT", "USDG", "USDT0"].includes(r.quoteSymbol);
   let have;
-  if (b.byQuote) have = b.byQuote[r.quoteSymbol] ?? null;       // Ink: every stable is its own balance
+  if (b.byQuote) have = b.byQuote[r.quoteSymbol] ?? null;       // Ink, X Layer: every quote is its own balance
   else if (isStable) have = b.usdc;
   else if (r.quoteSymbol === "WHYPE" || r.quoteSymbol === "WBNB") have = (b.whype || 0) + Math.max(0, (b.hype || 0) - gas);   // v3 WHYPE/WBNB pools take native gas token too
   else have = Math.max(0, (b.hype || 0) - gas);
@@ -581,7 +586,7 @@ async function quoteFunds(r) {
 const fundsLine = (f, sz) => {
   if (!f) return "";
   const need = f.px ? sz / f.px : null, ok = need == null || f.have + 1e-9 >= need;
-  return `<div class="${ok ? "muted" : "neg"}">${ok ? "✓" : "⛔"} saldo ${f.sym} ${f.have.toPrecision(5)}${f.usd != null ? ` (${fmtUsd(f.usd)})` : ""}${need != null ? ` · ladder ini butuh ${need.toPrecision(5)} ${f.sym}` : ""}${ok ? "" : ` · kurang: isi ${f.sym} dulu${f.sym === "USDC" || chainId() === "ink" ? "" : " atau pilih pool USDC"}`}</div>`;
+  return `<div class="${ok ? "muted" : "neg"}">${ok ? "✓" : "⛔"} saldo ${f.sym} ${f.have.toPrecision(5)}${f.usd != null ? ` (${fmtUsd(f.usd)})` : ""}${need != null ? ` · ladder ini butuh ${need.toPrecision(5)} ${f.sym}` : ""}${ok ? "" : ` · kurang: isi ${f.sym} dulu${f.sym === "USDC" || inkLike() ? "" : " atau pilih pool USDC"}`}</div>`;
 };
 async function quickZap(r, size) {
   if (!trade.ready()) { alert(trade.why()); return; }
@@ -644,7 +649,7 @@ function openZap(r, size) {
     ${autoPick("zAuto")}<p id="zWire" class="muted wire-line hidden"></p>
     <div class="acts">
       <button class="btn go" id="zOpen" ${trade.ready() ? "" : "disabled"} title="${esc(trade.why())}">${trade.ready() ? (practice() ? "🧪 Simulasi ladder" : "⚡ Buka ladder") : "🔒 " + esc(trade.why())}</button>
-      <a class="btn" href="https://dexscreener.com/${({elysium:'elysium',rh:'robinhood',solana:'solana',bnb:'bsc',ink:'ink'}[window.__lpChain]||'elysium')}/${r.pool}" target="_blank" rel="noopener">DexScreener ↗</a>
+      <a class="btn" href="${poolUrl(r.pool)}" target="_blank" rel="noopener">${chainId() === "xlayer" ? "GeckoTerminal" : "DexScreener"} ↗</a>
       <button class="btn" id="zSkip">Log: skip</button>
       <span class="spacer"></span><button class="btn" id="zClose">Tutup</button>
     </div><div class="res" id="zMsg">${exec ? `⚠ Executor: ${esc(exec)}` : ""}</div>`;
@@ -824,7 +829,7 @@ const claimPos = p => act(p, "/api/trade/claim", { ids: idsOf(p), feesUsd: p.fee
   `Claim fee ${posName(p)} (${mU(p.feesUsd)})?\nLikuiditas tetap di tempat, cuma fee yang diambil.`, s => s.note || "fee diklaim");
 const shapeWord = p => p.posCount > 1 ? `${p.posCount} slice, lebar tiap slice sama seperti sekarang` : `1 range, lebar ${p.widthPct != null ? p.widthPct.toFixed(2) + "%" : "sama"}`;
 // What a sale ends in. A claim + swap on BNB always buys USDT; the rest follows the chain, or the pool's quote.
-const swapTo = p => ({ solana: "SOL", bnb: p.quoteSymbol, rh: p.quoteSymbol })[chainId()] || "USDC";
+const swapTo = p => ({ solana: "SOL", xlayer: "USDT0", bnb: p.quoteSymbol, rh: p.quoteSymbol })[chainId()] || "USDC";
 const claimTo = p => chainId() === "bnb" ? "USDT" : swapTo(p);
 function swapCostNote(p) {
   const fees = Number(p.feesUsd || 0), val = Number(p.valueUsd || 0), lpFee = Number(p.lpFeePct || 0.3);
@@ -837,7 +842,7 @@ function swapCostNote(p) {
 }
 const positionRefs = p => ["solana","rh"].includes(chainId()) ? {ids:idsOf(p)} : {};
 const swapPos = p => act(p, "/api/trade/closeswap", positionRefs(p),
-  `CLOSE + SWAP ${posName(p)}\nClose, lalu jual token yang keluar ke ${chainId() === "ink" ? "USDC" : p.quoteSymbol} (batal kalau > max loss di bawah harga pool).${swapCostNote(p)}\n\nLanjut?`,
+  `CLOSE + SWAP ${posName(p)}\nClose, lalu jual token yang keluar ke ${inkLike() ? swapTo(p) : p.quoteSymbol} (batal kalau > max loss di bawah harga pool).${swapCostNote(p)}\n\nLanjut?`,
   s => s.dryRun ? "Close lolos; jual token baru jalan kalau live." : "closed + swapped");
 const reenterPos = p => act(p, "/api/trade/reenter", positionRefs(p),
   `RE-ENTRY ${posName(p)}\n1) Close (fee ikut)\n2) Jual token yang keluar ke ${p.quoteSymbol} (batal kalau > max loss di bawah harga pool)\n3) Buka lagi dengan bentuk yang sama: ${shapeWord(p)}, ${p.quoteSymbol} saja, tepat di bawah harga sekarang${swapCostNote(p)}\n\nTidak ada token yang dibeli. Lanjut?`,
@@ -849,6 +854,8 @@ async function cleanupWallet(btn) {
     ? "CLEANUP wallet Solana\nJual sisa token dari posisi lu (≥ 0.005 SOL) ke SOL lewat Jupiter/DLMM + tutup empty token account (balikin rent SOL).\nSOL/wSOL/USDC/USDT nggak dijual. Lanjut?"
     : chainId() === "ink"
     ? "CLEANUP wallet Ink\nJual sisa token dari posisi lu (yang nilainya ≥ $1) ke USDC lewat KyberSwap, batal per token kalau > max loss di bawah harga pasar.\nUSDT0/USDC/USDG/ETH/WETH nggak dijual. Lanjut?"
+    : chainId() === "xlayer"
+    ? "CLEANUP wallet X Layer\nJual sisa token dari posisi lu (yang nilainya ≥ $1) ke USDT0 lewat Uniswap, batal per token kalau > max loss di bawah harga pool.\nUSDT0/USDC/USDG/OKB/WOKB nggak dijual. Lanjut?"
     : chainId() === "bnb"
     ? "CLEANUP wallet BNB\nJual sisa token dari posisi lu (yang nilainya ≥ $1) ke USDT lewat KyberSwap, batal per token kalau hasilnya di bawah quote − slippage. Lanjut?"
     : chainId() === "rh"
@@ -1607,7 +1614,7 @@ async function confirmLive(action,body,summary="") {
   const bnb=chainId()==="bnb";
   const quoteOnly=bnb && ["swap","cleanup"].includes(action);
   const loss=Number(body.maxloss??cfg.maxLossPct);
-  const slip=chainId()==="solana" ? Math.min(3,loss>0?loss:3) : Number(body.slippage??(bnb||chainId()==="ink"?cfg.slippagePct:1)??1);
+  const slip=chainId()==="solana" ? Math.min(3,loss>0?loss:3) : Number(body.slippage??(bnb||inkLike()?cfg.slippagePct:1)??1);
   const sells=["swap","closeswap","reenter","cleanup"].includes(action);
   const max=sells && !quoteOnly && loss>0 ? loss : null;
   const pickedAuto=presetsOf()[body.autoPreset]||body.autoPreset;
@@ -1658,7 +1665,7 @@ function loadAllOverview() {
   _ovLoadedAt = Date.now();
   getJson("/api/overview", null, 20000).then(ov => {
     if (!ov || !ov.byChain || !$("#allOverview")) return;
-    const pills = ["elysium", "rh", "solana", "bnb", "ink"].map(cid => {
+    const pills = ["elysium", "rh", "solana", "bnb", "ink", "xlayer"].map(cid => {
       const c = ov.byChain[cid] || (ov.moreChains || {})[cid] || {};
       const act = window.__lpChain === cid ? "active" : "";
       return `<button class="ov-pill ${act}" onclick="window.__lpSwitchChain && window.__lpSwitchChain('${cid}')" title="Pindah ke ${esc(c.name || cid)}">${esc(c.icon || "")} <b>${esc(c.short || cid.toUpperCase())}</b> ${c.count || 0} pos · ${fmtUsd(c.netUsd || 0)}</button>`;
@@ -1667,7 +1674,7 @@ function loadAllOverview() {
     const capInfo = ov.totalWalletUsd != null
       ? `<span>idle <b>${fmtUsd(ov.totalWalletUsd)}</b> <span class="muted">(${ov.deployedPct ?? 0}% deployed)</span></span>`
       : "";
-    el.innerHTML = `<span class="muted">🌐 <b>ALL 5 CHAINS</b></span>
+    el.innerHTML = `<span class="muted">🌐 <b>ALL 6 CHAINS</b></span>
       <span>posisi <b>${fmtUsd(ov.totalNetUsd)}</b> (${ov.totalPosCount || 0})</span>
       <span>fees <b class="pos">${fmtUsd(ov.totalFeesUsd)}</b></span>
       <span>PnL <b class="${cls(ov.totalPnlUsd)}">${ov.totalPnlUsd > 0 ? "+" : ""}${fmtUsd(ov.totalPnlUsd)}</b></span>
@@ -1782,7 +1789,7 @@ function renderPortfolio() {
     const dis = busy ? "disabled" : "";
     const btns = `<button class="btn ${exit ? "danger" : ""}" data-act="close" data-id="${p.id}" ${dis}>${exit ? "Exit → close" : "Close"}</button>
       <button class="btn" data-act="claim" data-id="${p.id}" ${p.feesUsd > 0 && !busy ? "" : "disabled"}>Claim</button>
-      <button class="btn" data-act="swap" data-id="${p.id}" ${dis} title="Close + jual token ke ${chainId() === "ink" ? "USDC" : esc(p.quoteSymbol)}">Close+swap</button>
+      <button class="btn" data-act="swap" data-id="${p.id}" ${dis} title="Close + jual token ke ${inkLike() ? swapTo(p) : esc(p.quoteSymbol)}">Close+swap</button>
       <button class="btn ${state.depthOpen[p.id] ? "on" : ""}" data-act="depth" data-id="${p.id}" title="Liquidity depth pool di sekitar posisi ini">📊 Depth</button>
       <button class="btn go" data-act="reenter" data-id="${p.id}" ${dis} title="Close + jual token ke ${esc(p.quoteSymbol)} + buka lagi range yang sama (${esc(p.quoteSymbol)} saja) di harga sekarang">Re-entry</button>${flipBtn(p, dis)}`;
     const res = busy ? `<div class="res rowres muted">⏳ ${esc(busy)}</div>` : note ? `<div class="res rowres ${note.ok ? "" : "neg"}">${note.html}</div>` : "";
@@ -1793,7 +1800,7 @@ function renderPortfolio() {
       <div class="lc2"><span><small>nilai</small>${mU(p.valueUsd)}</span><span><small>fee</small>${mU(p.feesUsd)}</span><span><small>deposit</small>${dep}</span><span><small>mcap</small>${mcapFmt(p.mcapUsd)}</span></div>
       ${rangeStrip(p)}${breakdown(p)}${depthBox(p)}<div class="lc3">${status}</div>${stopWatch(p, rRule || {}, g)}<div class="lbtns">${btns}</div>${res}<details class="mob-auto"><summary>${mobAutoLbl}</summary>${autoCell(p)}</details></div>`);
     return `<tr class="${busy ? "busy" : ""}"><td><span class="sym">${head}</span><span class="sub">${sub}</span>${apyLine}</td><td class="r">${pnl}${breakdown(p)}</td><td>${rangeStrip(p)}</td><td>${status}</td>
-      <td>${btns}${res}${autoCell(p)}<a href="https://dexscreener.com/${({elysium:'elysium',rh:'robinhood',solana:'solana',bnb:'bsc',ink:'ink'}[window.__lpChain]||'elysium')}/${p.pool}" target="_blank" rel="noopener">dex ↗</a></td></tr>
+      <td>${btns}${res}${autoCell(p)}<a href="${poolUrl(p.pool)}" target="_blank" rel="noopener">dex ↗</a></td></tr>
       ${state.depthOpen[p.id] ? `<tr class="depthrow"><td colspan="5">${depthBox(p)}</td></tr>` : ""}`;
   }).join("");
   $("#pfCards").innerHTML = cards.join("");
@@ -1924,6 +1931,7 @@ const swRules = d => ({
   rh: `Dijual lewat pool Uniswap v4 terdalamnya, jadi hasilnya <b>USDG atau ETH</b> sesuai pool itu. Batas rugi ${swLoss()}% (max loss) di bawah harga pool.`,
   bnb: `Dijual ke <b>USDT</b> lewat <b>KyberSwap</b>. Batal kalau hasilnya di bawah quote − slippage.`,
   ink: `Dijual ke <b>USDC</b> lewat <b>KyberSwap</b>. Batal kalau hasilnya di bawah quote − slippage, atau > ${swLoss()}% (max loss) di bawah harga pasar.`,
+  xlayer: `Dijual ke <b>USDT0</b> langsung lewat pool <b>Uniswap v4/v3</b>, rute paling bagus dicari otomatis. Batal kalau hasilnya di bawah quote − slippage, atau > ${swLoss()}% (max loss) di bawah harga pool.`,
 })[chainId()] || `Semua token langsung dijual ke <b>USDC</b> lewat <b>KyberSwap</b> (aggregator seluruh DEX Elysium), dengan fallback pool Uniswap kalau ada.
       Transaksi batal kalau hasilnya di bawah quote − slippage, atau quote-nya > ${d.maxBelowMarketPct}% di bawah harga pool (rute rusak). Ubah default di ⚙ → Swap.`;
 async function openSwap(token) {
@@ -1983,7 +1991,7 @@ function quoteSwap(debounce) {
     sw.last = r; sw.quotedAt=Date.now();
     if (!r.ok || !r.kyber) {
       $("#swQuote").innerHTML = `<span class="warn">${chainId() === "rh" ? "Quote belum tersedia di RH." : `${esc(swVia()[0])}: ${esc(r.error || "nggak ada rute")}`}</span><br><span class="muted">${{
-        solana: "Swap tetap bisa kalau ada pool Meteora (batas max loss).", rh: "Swap tetap bisa lewat pool Uniswap v4 (batas max loss).", bnb: "Coba lagi sebentar.", ink: "Coba lagi sebentar." }[chainId()]
+        solana: "Swap tetap bisa kalau ada pool Meteora (batas max loss).", rh: "Swap tetap bisa lewat pool Uniswap v4 (batas max loss).", bnb: "Coba lagi sebentar.", ink: "Coba lagi sebentar.", xlayer: "Coba lagi sebentar." }[chainId()]
         || `Swap tetap bisa kalau ada pool Uniswap (batas ${esc(String(sw.info.maxBelowMarketPct))}% / max loss).`}</span>`;
       return;
     }
