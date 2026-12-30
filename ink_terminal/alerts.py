@@ -1,4 +1,4 @@
-"""Telegram alert for an Ink trade that needs a human look. core/notify.py only accepts the first four chains."""
+"""Telegram alert for an Ink or X Layer trade that needs a human look. core/notify.py only accepts the first four chains."""
 from __future__ import annotations
 
 import os
@@ -7,6 +7,7 @@ import time
 
 from lp_terminal.core import notify
 
+CHAIN = (__package__ or "ink_terminal").split("_")[0]
 _lock = threading.Lock()
 _recent: dict = {}
 
@@ -19,7 +20,7 @@ def critical(position, result: dict) -> bool:
             return False
         pid = "".join(c for c in str(position or "") if c.isalnum() or c in "-_")[:44] or "unassigned"
         txs = list(dict.fromkeys(notify.hashes({k: result.get(k) for k in ("hashes", "txs", "hash", "steps", "results", "swap", "claim")})))
-        text = "\n".join(["LP TERMINAL | " + status, "Chain: ink", "Position: " + pid, "Failed / uncertain: " + notify._stage(result.get("stage") or result.get("step")),
+        text = "\n".join(["LP TERMINAL | " + status, "Chain: " + CHAIN, "Position: " + pid, "Failed / uncertain: " + notify._stage(result.get("stage") or result.get("step")),
                           "Transactions: " + ("\n".join(txs[:32]) or "unknown"), "Check receipts and reconcile before retrying."])
         if any(v and v in text for k, v in os.environ.items() if k.endswith(("_PRIVATE_KEY", "_KEYPAIR", "_API_KEY", "_BOT_TOKEN", "_BEARER_TOKEN"))):
             return False

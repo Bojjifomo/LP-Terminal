@@ -51,7 +51,7 @@ class Base(unittest.TestCase):
 
 class Registry(Base):
     def test_ink_joins_every_registry_without_changing_the_first_four(self):
-        self.assertEqual(chains.ALL_CHAINS, (*chains.CHAIN_ORDER, "ink"))
+        self.assertEqual(chains.ALL_CHAINS, (*chains.CHAIN_ORDER, "ink", "xlayer"))
         self.assertEqual(chains.CHAINS["ink"]["chainId"], 57073)
         self.assertIsInstance(web.ADAPTERS["ink"], engine.InkAdapter)
         self.assertIn("ink", web.STORES)
@@ -69,7 +69,7 @@ class Registry(Base):
     def test_overview_counts_ink_in_totals(self):
         with patch.object(web, "get_portfolio", side_effect=lambda c, *a, **k: {"rows": [1], "valueUsd": 10.0, "walletUsd": 1.0}):
             ov = web.get_overview()
-        self.assertEqual((ov["totalPosCount"], ov["totalNetUsd"]), (5, 50.0))
+        self.assertEqual((ov["totalPosCount"], ov["totalNetUsd"]), (6, 60.0))
         self.assertEqual(ov["moreChains"]["ink"]["netUsd"], 10.0)
         self.assertNotIn("ink", ov["byChain"])
 

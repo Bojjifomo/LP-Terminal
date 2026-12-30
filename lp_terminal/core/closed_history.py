@@ -1,6 +1,6 @@
 """Where 📊 Review gets its closed positions, per chain.
 
-  ink, elysium, rh   every trade of the wallet, read from the chain (core/evm_history.py)
+  ink, xlayer, elysium, rh   every trade of the wallet, read from the chain (core/evm_history.py)
   solana             every closed position, read from Meteora
   bnb                the net journal (core/cashbook.py), which knows re-entries and closes made elsewhere, and the older
                      journal rows for what was closed before it existed. Also the others until their first read is done.

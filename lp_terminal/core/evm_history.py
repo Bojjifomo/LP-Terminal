@@ -1,4 +1,4 @@
-"""Every LP trade a wallet made on Ink, Elysium or Robinhood, read from the chain itself. Read-only.
+"""Every LP trade a wallet made on Ink, X Layer, Elysium or Robinhood, read from the chain itself. Read-only.
 
 The wallet's transactions are found by where its nonce goes up (batched reads of old blocks), then the money
 that left and came back is added up per coin. So fees, price loss, swap slippage and gas are all in the result,
@@ -54,9 +54,20 @@ def _ink() -> Chain:
                  {c["uniV3Npm"]: (c["uniV3Factory"], FEE), c["aeroNpm"]: (c["aeroFactory"], SPACING), c["veloNpm"]: (c["veloFactory"], SPACING)})
 
 
+
+def _xlayer() -> Chain:
+    c = {k: str(v).lower() for k, v in chains.CHAINS["xlayer"]["contracts"].items() if isinstance(v, str)}
+    own, _, archive = chains.CHAINS["xlayer"]["contracts"]["rpcs"]          # X Layer's own nodes drop old state; dRPC keeps it all, 3 calls per request
+    return Chain("xlayer", ((archive, 3, 0), (archive, 3, 2), (own, 10, 2), (archive, 1, 5)),
+                 {c["usdc"]: ("USDT0", 5), c["usdcToken"]: ("USDC", 4), c["usdg"]: ("USDG", 3)},
+                 ("0x9f73888fb725a3409548bc8d2e42365ac063e148", "0x5d7e3ad08b0c52e460787677b0632cd024df437c"),
+                 {c["uniV3Npm"]: (c["uniV3Factory"], FEE)})
+
+
 ELY, RH = "https://rpc.elysium.kinetiq.xyz", "https://robinhood.drpc.org"      # of the public Robinhood nodes, only this one keeps old state
 CHAINS = {
     "ink": _ink(),
+    "xlayer": _xlayer(),
     "elysium": Chain("elysium", ((ELY, 20, 0), (ELY, 10, 2), (ELY, 5, 4), (ELY, 5, 10)), {"0xb47c4c8f73f009cc0c0d3f92b388d13e293f0b65": ("USDC", 5)},
                      ("0xec2e846b66eee17bc856129aa9e9b1baee4d521d", "0xd329b88ba62483918c3f6c9421178345cf9eebc2",
                       "0xb3032695ffb0a66e6342876dd2386835471466cb2bb70f341947d98a69e265cc"),

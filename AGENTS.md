@@ -17,7 +17,7 @@
    - Keep subagent prompts targeted with exact file paths from `CODEBASE_MAP.md`.
 3. **Verify Before Shipping**
    - Run `LP_OFFLINE=1 LP_PRACTICE_MODE=true python3 -m unittest discover -s lp_terminal/tests -v` and `node --check lp_terminal/web/app.js` before committing.
-   - Never assume 1 chain's schema matches another — validate contracts across **all 5 chains** (`elysium`, `rh`, `solana`, `bnb`, `ink`).
+   - Never assume 1 chain's schema matches another — validate contracts across **all 6 chains** (`elysium`, `rh`, `solana`, `bnb`, `ink`, `xlayer`).
    - Bump `app.js?v=` in `lp_terminal/web/index.html` whenever `app.js` changes.
 
 ---

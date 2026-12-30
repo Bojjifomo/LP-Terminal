@@ -21,6 +21,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -471,7 +472,7 @@ def _compute_local_score(
 
 def record_local_events(data_dir: Path, chain_id: str, pool: str, symbol: str, rows: list[dict]) -> int:
     """Persist discovered Solana/BNB LP tape rows into local wallet_finder.db and recompute wallet scores."""
-    if chain_id not in ("solana", "bnb", "ink") or not rows:
+    if chain_id not in ("solana", "bnb", "ink", "xlayer") or not rows:
         return 0
     path = _local_wf_path(data_dir, chain_id)
     now = int(time.time())
@@ -600,7 +601,7 @@ def _lookup_local_smart_wallets(data_dir: Path, chain_id: str, addrs: list[str])
 
 def label_local_wallet(data_dir: Path, chain_id: str, wallet: str, label: str = "", starred: bool | None = None, notes: str = "") -> dict:
     """Save a custom label or star on a Solana or BNB wallet in local wallet_finder.db."""
-    if chain_id not in ("solana", "bnb", "ink"):
+    if chain_id not in ("solana", "bnb", "ink", "xlayer"):
         return {"ok": False, "error": f"Label untuk {chain_id} dikelola di {chain_id}-wallet-finder."}
     w = _norm_wallet(chain_id, wallet)
     if not w:
@@ -809,12 +810,13 @@ def _scan_solana_tape(
 _TAPE_CHAINS = {
     "bnb": {"name": "BNB", "spb": 0.75, "span": 8_000, "spanOwnRpc": 28_800, "chunk": 2_000, "dq": 18},   # BSC USDT/USDC/WBNB are all 18 decimals
     "ink": {"name": "Ink", "spb": 1.0, "span": 43_200, "spanOwnRpc": 43_200, "chunk": 10_000, "dq": 18},
+    "xlayer": {"name": "X Layer", "spb": 1.0, "span": 3_600, "spanOwnRpc": 3_600, "chunk": 100, "dq": 18},      # its nodes give 100 blocks of logs at a time
 }
 
 
-def _ink_rpcs() -> list[str]:
-    from ink_terminal import chain as ink_chain
-    return ink_chain.urls(logs=True)
+def _ink_rpcs(cid: str = "ink") -> list[str]:
+    from importlib import import_module
+    return import_module(cid + "_terminal.chain").urls(logs=True)
 
 
 def _bnb_rpcs() -> list[str]:
@@ -838,19 +840,24 @@ def _evm_rpc_try(rpcs: list[str], method: str, params: list, timeout: float = 10
 
 
 def _evm_get_logs_chunked(rpcs: list[str], address: str, topics: list, start: int, end: int, chunk: int = 2000) -> list[dict]:
+    ask = lambda lo, hi: _evm_rpc_try(rpcs, "eth_getLogs", [{"address": address, "topics": topics, "fromBlock": hex(lo), "toBlock": hex(hi)}], timeout=12.0) or []
+    if chunk <= 100:                              # X Layer: many small questions, so a few at a time, and none may go missing
+        def one(lo: int) -> list[dict]:
+            for pause in (0.5, 2):
+                try:
+                    return ask(lo, min(end, lo + chunk - 1))
+                except Exception:
+                    time.sleep(pause)
+            return ask(lo, min(end, lo + chunk - 1))
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            return [x for got in ex.map(one, range(start, end + 1, chunk)) for x in got]
     out: list[dict] = []
     cur = start
     step = chunk
     while cur <= end:
         hi = min(end, cur + step - 1)
         try:
-            logs = _evm_rpc_try(rpcs, "eth_getLogs", [{
-                "address": address,
-                "topics": topics,
-                "fromBlock": hex(cur),
-                "toBlock": hex(hi),
-            }], timeout=12.0) or []
-            out.extend(logs)
+            out.extend(ask(cur, hi))
             cur = hi + 1
         except Exception:
             if step > 250:
@@ -927,7 +934,7 @@ def _scan_bnb_tape(
             "source": f"{spec['name']} RPC (offline)", "rows": [], "addUsd": 0.0, "removeUsd": 0.0,
             "wallets": 0, "smartCount": 0, "note": "LP_OFFLINE aktif.",
         }
-    rpcs = _bnb_rpcs() if cid == "bnb" else _ink_rpcs()
+    rpcs = _bnb_rpcs() if cid == "bnb" else _ink_rpcs(cid)
     is_v4 = len(pool_id) == 66 and pool_id.startswith("0x")
     try:
         head = int(_evm_rpc_try(rpcs, "eth_blockNumber", []), 16)
@@ -1143,7 +1150,7 @@ def get_lp_tape(
     me: str | None = None,
     engines_mod: Any = None,
 ) -> dict:
-    """Return unified LP Tape for any of the 4 chains (elysium, rh, solana, bnb, ink)."""
+    """Return unified LP Tape for any of the 4 chains (elysium, rh, solana, bnb, ink, xlayer)."""
     cid = str(chain_id or "elysium").lower()
     pid = str(pool_id or "").strip()
     hours = max(0.5, min(72.0, float(hours or 6.0)))
@@ -1205,8 +1212,8 @@ def get_lp_tape(
     elif cid == "bnb":
         result = _scan_bnb_tape(data_dir, pid, hours, pool_row, me)
 
-    elif cid == "ink":
-        result = _scan_bnb_tape(data_dir, pid.lower(), hours, pool_row, me, cid="ink")
+    elif cid in ("ink", "xlayer"):
+        result = _scan_bnb_tape(data_dir, pid.lower(), hours, pool_row, me, cid=cid)
 
     if result is None:
         result = {
@@ -1453,7 +1460,7 @@ def scan_wallet_finder(
 ) -> dict:
     """Scan top active pools on Solana or BNB to populate/refresh the built-in Wallet Finder."""
     cid = str(chain_id or "").lower()
-    if cid not in ("solana", "bnb", "ink"):
+    if cid not in ("solana", "bnb", "ink", "xlayer"):
         return {
             "ok": True,
             "chain": cid,

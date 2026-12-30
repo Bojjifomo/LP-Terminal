@@ -1,6 +1,6 @@
 /* Catatan: what was really earned, after gas and swaps, and the owner's total limits (core/cashbook.py, core/limits.py). */
 window.NetJournal = (function () {
-  const NAME = { elysium: "Elysium", rh: "Robinhood", solana: "Solana", bnb: "BNB", ink: "Ink" };
+  const NAME = { elysium: "Elysium", rh: "Robinhood", solana: "Solana", bnb: "BNB", ink: "Ink", xlayer: "X Layer" };
   const ACT = { open: "buka", "tight-open": "buka tight", close: "tutup", closeswap: "tutup + jual", claim: "ambil fee", reenter: "re-entry", flip: "flip", swap: "swap", cleanup: "cleanup" };
   let box = null, days = 30, data = null, seq = 0;
   const usd = v => v == null ? "—" : `${v < 0 ? "-" : ""}$${Math.abs(v).toLocaleString("id-ID", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
