@@ -438,9 +438,9 @@ function renderDetail(r, keepChart) {
       Disimulasikan dulu sebelum dikirim. Ubah bentuk default di ⚙. Gate & flag ini nilai awal, bukan hasil backtest: atur sesuai pengalaman lu.</div>
     <div class="chart" id="miniChart"><div class="empty">Chart dari index…</div></div>
     <div class="dsec"><div class="dsech"><b>🔎 Narasi</b><span class="spacer"></span>
-      <button class="btn mini" id="narrBtn">🔎 Riset narasi</button><button class="btn mini" id="narrForce" title="Paksa riset baru (abaikan cache 6 jam)">↻</button></div>
+      <button class="btn mini" id="narrBtn">🔎 Riset narasi</button><button class="btn mini" id="narrForce" title="Cari ulang (abaikan cache 6 jam)">↻</button></div>
       <div id="narrBox"><span class="muted">…</span></div>
-      <div class="muted">Claude Code di Mac ini (langganan Claude, bukan API key), cuma web search. Konteks, bukan sinyal: bisa salah.</div></div>
+      <div class="muted">Dari DexScreener dan Google News, tanpa AI. Konteks, bukan sinyal. Siapa yang ngomongin: cek lewat link X.</div></div>
     <div class="dsec"><div class="dsech"><b>LP tape</b> <span class="muted">siapa nambah / narik likuiditas</span><span class="spacer"></span>
       <button class="btn mini" id="tapeWalletsBtn" title="Smart Wallet Finder untuk chain ini">🏆 Smart LPs</button>
       <button class="btn mini" id="tapeBtn">${store.get("tapeAuto", false) ? "↻" : "▸ tampilkan"}</button></div><div id="tapeBox"></div></div>`;
@@ -2103,15 +2103,14 @@ async function openRiskRoadmap() {
 }
 
 // ---------- 🔎 narrative + LP tape (pool detail) ----------
-const NTAG = { KUAT: "pos", SEDANG: "warn", LEMAH: "muted", BAHAYA: "neg" };
 function narrBox(res) {
-  if (!res) return `<span class="muted">Belum diriset.</span>`;
-  if (!res.ok) return `<span class="neg">✗ ${esc(res.error || "gagal")}</span>`;
-  const txt = esc((res.text || "").replace(/\n?SUMBER:[\s\S]*$/i, "").replace(/\n?TAG:.*$/i, "").trim())
-    .replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/\n/g, "<br>");
-  const src = (res.sources || []).slice(0, 8).map(x => `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.url.replace(/^https?:\/\/(www\.)?/, "").slice(0, 40))}</a>`).join(" · ");
-  return `<div><b class="${NTAG[res.tag] || ""}">${esc(res.tag || "?")}</b> <span class="muted">${new Date(res.t * 1000).toLocaleString()} · ${esc(res.model || "")}${res.cached ? " · cache" : ""}${res.sources && res.sources.length ? "" : " · ⚠ tanpa sumber"}</span></div>
-    <div class="ntext">${txt}</div>${src ? `<div class="muted">Sumber: ${src}</div>` : ""}`;
+  if (!res) return `<span class="muted">Belum dicek.</span>`;
+  const src = (res.sources || []).filter(x => /^https?:\/\//.test(x.url))
+    .map(x => `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title)}</a>`).join(" · ");
+  const links = src ? `<div class="muted">Buka: ${src}</div>` : "";
+  if (!res.ok) return `<span class="neg">✗ ${esc(res.error || "gagal")}</span>${links}`;
+  const txt = esc(res.text || "").replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/\n/g, "<br>");
+  return `<div class="ntext">${txt}</div>${links}<div class="muted">Dicek ${new Date(res.t * 1000).toLocaleString()}</div>`;
 }
 async function loadNarrative(r) {
   try {
@@ -2119,14 +2118,13 @@ async function loadNarrative(r) {
     const el = $("#narrBox");
     if (el && state.sel === r.pool) {
       el.innerHTML = narrBox(d.result);
-      if (!d.claudeCode) $("#narrBtn").title = "Claude Code belum ke-install di Mac ini";
     }
   } catch (e) {}
 }
 async function runNarrative(r, force) {
   if (!trade.ready()) return alert(trade.why());
   const btn = $("#narrBtn");
-  if (btn) { btn.disabled = true; btn.textContent = "🔎 riset… (1–3 menit)"; }
+  if (btn) { btn.disabled = true; btn.textContent = "🔎 mencari…"; }
   activity.kick();
   try {
     const res = await trade.call("/api/narrative", { mint: r.token, symbol: r.symbol, pool: r.pool, force: !!force });

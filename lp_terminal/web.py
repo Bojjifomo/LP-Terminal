@@ -1567,8 +1567,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(qres)
             if u.path == "/api/narrative":
                 tok = q.get("mint") or q.get("token") or ""
-                return self._json({"ok": True, "result": narrative.cached(DATA, ch, tok),
-                                   "claudeCode": bool(narrative.find_claude())})
+                return self._json({"ok": True, "result": narrative.cached(DATA, ch, tok)})
         except KeyError as exc:
             return self._json({"ok": False, "error": str(exc)}, 400)
         except Exception as exc:

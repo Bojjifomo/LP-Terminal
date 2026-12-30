@@ -132,7 +132,7 @@
 | `lp_terminal/core/feed.py` | 133 | Live multi-chain activity feed (persisted to data/activity_log.jsonl). | `init`, `task_start`, `task_update`, `task_end`, `start`, `step`, `finish`, `clear` |
 | `lp_terminal/core/filters.py` | 147 | Entry check for one pool: gates (must pass), flags (warnings), and the verdict. | `best_fee_pct_day`, `fee_pace_24h`, `vol_mcap_24h`, `vol_mcap_fit`, `evaluate`, `max_position_usd`, `planned_size_usd` |
 | `lp_terminal/core/journal.py` | 100 | Unified multi-chain trade journal & review analytics (data/journal.jsonl). | `record`, `load`, `review`, `to_csv` |
-| `lp_terminal/core/narrative.py` | 61 | Narrative research via local Claude Code CLI (`claude -p`), cached 6h per chain+token. | `find_claude`, `cached`, `research` |
+| `lp_terminal/core/narrative.py` | 169 | Token facts from DexScreener and Google News, no AI, cached 6h per chain+token. | `cached`, `research` |
 | `lp_terminal/core/notify.py` | 23 | Multi-chain Telegram notification helper (optional, uses TELEGRAM_BOT_TOKEN & TELEGRAM_CHAT_ID). | `send` |
 | `lp_terminal/core/paper_arena.py` | 672 | Shadow paper races (your setup vs five TA ladders), leaderboard, and capped price paths of real positions. No keys, no RPC writes. | `atomic_write`, `read_json`, `load_history`, `thin`, `num`, `pool_facts`, `active_liquidity`, `strategies_for` |
 | `lp_terminal/core/payoff.py` | 277 | Exact V3/DLMM value and IL, diluted fees, per-slice gas and swap costs, payoff simulation. | `is_dlmm`, `liquidity`, `holdings`, `sum_inv`, `value`, `hodl`, `token_usd`, `swap_cost` |

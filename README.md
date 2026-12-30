@@ -14,7 +14,7 @@ lp_terminal/
 │   ├── feed.py            # 📡 Popup aktivitas live multi-chain
 │   ├── filters.py         # Entry Check (OPEN / CAREFUL / WAIT / SKIP) + risk sizing
 │   ├── journal.py         # 📊 Review & Journal multi-chain + Export CSV
-│   ├── narrative.py       # 🔎 Riset narasi via Claude Code CLI (cache 6 jam)
+│   ├── narrative.py       # 🔎 Fakta token dari DexScreener + Google News, tanpa AI (cache 6 jam)
 │   ├── notify.py          # Alert Telegram
 │   ├── settings.py        # Settings overlay per chain + preset (balanced / strict)
 │   └── tight.py           # 🎯 Tight Range screener & math (EVM)
