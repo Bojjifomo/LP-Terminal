@@ -1,5 +1,5 @@
 import { statSync } from "node:fs";
-import { trace, beforeFirstSignature } from "../trace.mjs";
+import { trace, beforeFirstSignature, previousTx } from "../trace.mjs";
 
 export function limit(pct, cap=5) {
   if (!Number.isFinite(pct) || pct<0.01 || pct>cap) throw Error("Invalid execution limit");
@@ -47,13 +47,37 @@ export function attributable(before,after,received) {
   return received;
 }
 
+// An earlier open may still land. With its nonce the chain runs one of the two, never both.
+async function replacePrevious(wallet,request) {
+  const old=previousTx();
+  if (!old || old.from.toLowerCase()!==String(wallet.address).toLowerCase()) return wallet.populateTransaction(request);
+  if (await wallet.provider.getTransactionCount(wallet.address,"latest")>old.nonce)
+    throw Object.assign(Error("Previous transaction settled"),{previous:true});
+  const prepared=await wallet.populateTransaction({...request,nonce:old.nonce});
+  for (const hash of old.hashes || []) {
+    const tx=await wallet.provider.getTransaction(hash).catch(()=>null);
+    if (!tx) continue;
+    // A node takes a replacement only when it pays at least 10% more.
+    const more=v=>BigInt(v ?? 0)*9n/8n+1n, most=(a,b)=>BigInt(a ?? 0)>b ? BigInt(a) : b;
+    const cap=more(tx.maxFeePerGas ?? tx.gasPrice);
+    if (prepared.maxFeePerGas!=null) {
+      prepared.maxPriorityFeePerGas=most(prepared.maxPriorityFeePerGas,more(tx.maxPriorityFeePerGas ?? tx.gasPrice));
+      prepared.maxFeePerGas=most(most(prepared.maxFeePerGas,cap),prepared.maxPriorityFeePerGas);
+    } else prepared.gasPrice=most(prepared.gasPrice,cap);
+  }
+  return prepared;
+}
+
+const APPROVE=/^0x(095ea7b3|87517c45)/i;           // ERC-20 and Permit2
+
 // Sign once. Log the deterministic transaction hash before transport can become ambiguous.
 export async function broadcast(wallet,request,hashOf,stage) {
-  const prepared=await wallet.populateTransaction(request);
+  const prepared=await replacePrevious(wallet,request);
   beforeFirstSignature();
   const raw=await wallet.signTransaction(prepared);
   const hash=hashOf(raw);
-  trace(hash,stage);
+  // The nonce and the sender show later whether a lost transaction can still land.
+  trace(hash,stage,false,{nonce:prepared.nonce,from:wallet.address,...(APPROVE.test(prepared.data) ? {approve:true} : {})});
   try {
     const tx=await wallet.provider.broadcastTransaction(raw);
     if (tx.hash!==hash) throw Error("Hash mismatch");
@@ -99,6 +123,7 @@ export function executionFailure(err, extra={}) {
   else if (/timeout|socket|fetch|network/i.test(text)) error="RPC tidak merespons.";
   else if (/slippage|price moved|route|quote/i.test(text)) error="Harga atau rute di luar batas. Refresh quote.";
   else if (/revert|estimateGas/i.test(text)) error="Simulasi ditolak. Cek range dan allowance.";
+  if (err?.previous) error="Transaksi buka posisi yang tadi baru saja selesai di chain. Cek Portfolio dulu.";
   return {...info,error:error+" Belum dikirim.",stage:info.step || "prepare",
     sent:false,retryable:true,requiresAttention:false};
 }

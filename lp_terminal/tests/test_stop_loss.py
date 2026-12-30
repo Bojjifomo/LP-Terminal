@@ -235,8 +235,6 @@ class DoubleOpen(unittest.TestCase):
     def test_failed_goes_on_by_itself(self):
         self.first()
         self.assertIsNone(self.again({"transactionHash": HASH, "status": "0x0"}))
-        self.first()
-        self.assertIsNone(self.again(None, None, age=120))
 
     def test_waiting_and_unreadable_are_refused_but_never_for_good(self):
         self.first()
@@ -254,6 +252,94 @@ class DoubleOpen(unittest.TestCase):
     def test_an_approval_is_not_a_position(self):
         self.first(stage="approve token → Permit2")
         self.assertIsNone(self.again({"transactionHash": HASH, "status": "0x1"}))
+
+    # --- EVM: a transaction that no node knows is not a failed one ---
+    ME = "0x" + "1" * 40
+
+    def lost(self, pool="0xP", nonce=7, tx=HASH, action="open", **row):
+        def execute():
+            Path(execution.child_env({})["LP_EXEC_TRACE"]).write_text(
+                json.dumps({"nonce": nonce, "from": self.ME, "hash": tx, "stage": "mint", "confirmed": False, **row}) + "\n")
+            return execution.unknown("open")
+        return execution.guarded(self.root, "bnb", action, {"pool": pool, "usd": 100}, execute)
+
+    def ask(self, mined=7, receipts=None, known=None, age=120, pool="0xP", no_history=False):
+        """mined: the wallet's transactions in blocks. Returns (refusal, what the next open has to replace)."""
+        clock, receipts = [self.now + age], receipts or {}
+
+        def read(_, method, params):
+            if method == "eth_getTransactionReceipt":
+                got = receipts.get(params[0])
+                return got.pop(0) if isinstance(got, list) else got
+            if method == "eth_getTransactionCount":
+                if no_history and params[1] != "latest":
+                    raise RuntimeError("missing trie node")
+                return hex(mined)
+            return {"eth_blockNumber": hex(1000), "eth_getTransactionByHash": known}[method]
+        got = pending_open.refusal(self.root, "bnb", "open", {"pool": pool, "usd": 100}, read=read,
+                                   sleep=lambda s: clock.__setitem__(0, clock[0] + s), clock=lambda: clock[0])
+        return got, execution.previous_tx.get()
+
+    def test_a_lost_open_gives_its_nonce_to_the_next_one(self):
+        self.lost()
+        got, pin = self.ask()
+        self.assertIsNone(got)                                                   # no extra click
+        self.assertEqual(pin, {"from": self.ME, "nonce": 7, "hashes": [HASH]})
+        self.assertEqual(json.loads(execution.child_env({})["LP_PREVIOUS_TX"]), pin)
+        self.assertTrue(self.record("bnb")["requiresAttention"])                 # it was not proven, so it is not closed
+
+    def test_another_transaction_on_its_nonce_is_the_proof(self):
+        for no_history in (False, True):
+            self.lost()
+            self.assertEqual(self.ask(mined=8, no_history=no_history), (None, None))
+            self.assertEqual(self.record("bnb")["status"], "expired")
+
+    def test_it_lands_between_the_two_questions(self):
+        self.lost()
+        got, _ = self.ask(mined=8, receipts={HASH: [None, {"transactionHash": HASH, "status": "0x1"}]})
+        self.assertIn("sudah masuk", got["error"])
+
+    def test_waiting_ends_but_still_with_the_same_nonce(self):
+        self.lost()
+        self.assertIn("masih dicek", self.ask(known={"hash": HASH})[0]["error"])
+        self.assertIn("masih dicek", self.ask(age=5)[0]["error"])
+        self.assertEqual(self.ask(known={"hash": HASH}, age=700)[1]["nonce"], 7)
+
+    def test_a_trade_in_between_does_not_make_it_forgotten(self):
+        self.lost()
+        refused = dict(ok=False, sent=False, retryable=True, error="harga lewat")
+        execution.guarded(self.root, "bnb", "open", {"pool": "0xP"}, lambda: refused)
+        execution.guarded(self.root, "bnb", "close", {"id": "9"}, lambda: {"ok": True})
+        self.assertIsNone(self.ask(pool="0xOther")[1])
+        self.assertEqual(self.ask()[1]["nonce"], 7)
+        got, _ = self.ask(receipts={HASH: {"transactionHash": HASH, "status": "0x1"}})
+        self.assertIn("sudah masuk", got["error"])
+        self.assertEqual(self.ask(), (None, None))                               # said once
+
+    def test_two_lost_ones_on_one_nonce_are_both_looked_up(self):
+        second = "0x" + "b" * 64
+        self.lost()
+        self.lost(tx=second)
+        self.assertEqual(self.ask()[1], {"from": self.ME, "nonce": 7, "hashes": [HASH, second]})
+        got, _ = self.ask(mined=8, receipts={HASH: {"transactionHash": HASH, "status": "0x1"}})
+        self.assertIn("sudah masuk", got["error"])
+
+    def test_a_confirmed_one_on_that_nonce_clears_it(self):
+        self.lost()
+        second = "0x" + "b" * 64
+
+        def execute():
+            row = {"nonce": 7, "from": self.ME, "hash": second, "stage": "mint", "confirmed": False}
+            Path(execution.child_env({})["LP_EXEC_TRACE"]).write_text(
+                json.dumps(row) + "\n" + json.dumps({"hash": second, "stage": "mint", "confirmed": True}) + "\n")
+            return {"ok": True, "hash": second}
+        self.assertTrue(execution.guarded(self.root, "bnb", "open", {"pool": "0xP"}, execute)["ok"])
+        self.assertEqual(self.record("bnb")["earlier"], [])
+        self.assertEqual(self.ask(), (None, None))
+
+    def test_an_approval_is_known_by_its_data_too(self):
+        self.lost(approve=True)
+        self.assertEqual(self.ask(receipts={HASH: {"transactionHash": HASH, "status": "0x1"}}), (None, None))
 
     def test_web_asks_before_it_sends(self):
         with patch.object(web, "DATA", self.root), patch.object(web, "practice_mode", return_value=False), patch.object(web, "_arena_before_trade"), \

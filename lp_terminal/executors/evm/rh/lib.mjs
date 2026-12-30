@@ -336,7 +336,7 @@ export async function sendTx(signer, { to, data, value = 0n, label = "tx" }, { d
   const pending = await provider.getTransactionCount(sender, "pending");
   const nonce = Math.max(pending, _nextNonce[who] || 0);
   const tx = await broadcast(signer,{to,data,value,gasLimit:gas,chainId:CHAIN_ID,nonce},ethers.keccak256,label);
-  _nextNonce[who] = nonce + 1;
+  _nextNonce[who] = (tx.nonce ?? nonce) + 1;
   const rc = await receipt(tx,label);
   if (!rc || rc.status !== 1) throw new Error(`${label}: reverted on chain ${tx.hash}`);
   return { label, hash: tx.hash, gasUsed: rc.gasUsed, fee: rc.gasUsed * (rc.gasPrice || 0n), logs: rc.logs, block: rc.blockNumber };

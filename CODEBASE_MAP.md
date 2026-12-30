@@ -194,7 +194,7 @@
 | `lp_terminal/core/notify.py` | 194 | Phone notifications: Telegram (TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID), ntfy (NTFY_TOPIC), or both. · exports: `channels`, `urgent`, `send`, `critical`, `guard` |
 | `lp_terminal/core/paper_arena.py` | 682 | Shadow Paper Strategy Arena: your setup against five TA challengers on the same coin. · exports: `atomic_write`, `read_json`, `load_history`, `thin`, `num`, `pool_facts`, `active_liquidity`, `strategies_for` |
 | `lp_terminal/core/payoff.py` | 280 | Concentrated-liquidity accounting and the pre-trade payoff simulator (pure, stdlib only). · exports: `is_dlmm`, `liquidity`, `holdings`, `sum_inv`, `value`, `hodl`, `token_usd`, `swap_cost` |
-| `lp_terminal/core/pending_open.py` | 128 | Before a position is opened again: did the previous open, whose outcome was unknown, land after all? · exports: `refusal` |
+| `lp_terminal/core/pending_open.py` | 181 | Before a position is opened again: did the previous open, whose outcome was unknown, land after all? On EVM a lost one that may still land gives its nonce to the next (`LP_PREVIOUS_TX`, `executors/evm/safety.mjs`). · exports: `refusal` |
 | `lp_terminal/core/pool_alerts.py` | 148 | Tells the owner about pools that pay a lot in fees, on every chain. Information only: it never opens anything. · exports: `clean`, `view`, `configure`, `hits`, `check`, `text`, `saw` |
 | `lp_terminal/core/preflight.py` | 132 | Per-chain pre-sign gate. Called under the execution interlock, never from practice mode. · exports: `watch_build`, `rejected`, `probe`, `observe`, `gate` |
 | `lp_terminal/core/problems.py` | 75 | Why something failed today, kept in memory so AGY Office can put it in the daily error backlog. · exports: `scrub`, `record`, `recent`, `clear` |

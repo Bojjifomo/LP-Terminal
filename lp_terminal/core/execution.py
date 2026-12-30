@@ -5,12 +5,15 @@ from contextvars import ContextVar
 sign_deadline = ContextVar("sign_deadline", default=0)
 operation_id = ContextVar("execution_operation", default="")
 _trace = ContextVar("execution_trace", default="")
+previous_tx = ContextVar("execution_previous", default=None)   # a lost open whose nonce the next one takes, see pending_open.py
+OPENS = ("open", "tight-open")
 rpc_env = ContextVar("execution_rpc", default=None)      # another RPC for this one attempt, see rpc_switch.py
 
 
 def child_env(env):
     return {**env, **(rpc_env.get() or {}), "LP_EXEC_TRACE": _trace.get(),
-            "LP_SIGN_DEADLINE_MS": str(sign_deadline.get() or "")}
+            "LP_SIGN_DEADLINE_MS": str(sign_deadline.get() or ""),
+            "LP_PREVIOUS_TX": json.dumps(previous_tx.get()) if previous_tx.get() else ""}
 
 
 def events(path):
@@ -133,6 +136,40 @@ def ladder_progress(log, verified=()):
     return {"completed": complete, "total": total}
 
 
+def unresolved(item):
+    return item.get("status") == "running" or item.get("status") == "confirmation_unknown" and bool(item.get("requiresAttention"))
+
+
+def open_txs(item, log):
+    """The transactions that open, with nonce and sender where known. An approval that landed is not a position."""
+    known = {}
+    for e in log:
+        if isinstance(e, dict) and e.get("hash"):
+            known.setdefault(e["hash"], e)
+    other = ("approve", "permit", "swap", "sell", "wrap", "tight swap")
+    return [{"hash": h, **{k: known[h][k] for k in ("nonce", "from") if h in known and k in known[h]}}
+            for h in dict.fromkeys([*(item.get("hashes") or []), *known])
+            if h and not known.get(h, {}).get("approve") and not str(known.get(h, {}).get("stage") or "").lower().startswith(other)]
+
+
+def lost_opens(item, log):
+    """Every EVM open that may still land: those of before, and this record itself."""
+    lost = [e for e in item.get("earlier") or [] if e.get("txs")]
+    if item.get("action") in OPENS and item.get("pool") and unresolved(item):
+        txs = open_txs(item, log)
+        if txs:
+            lost.append({"operationId": item.get("operationId"), "pool": item["pool"], "started": item.get("started") or 0, "txs": txs})
+    return lost
+
+
+def still_lost(lost, log):
+    """A confirmed transaction with the same sender and nonce rules the lost one out for good."""
+    used = {(str(e.get("from")).lower(), e["nonce"]): e["hash"] for e in log if type(e.get("nonce")) is int
+            and any(c["hash"] == e["hash"] and c.get("confirmed") is True for c in log)}
+    keep = [{**o, "txs": [t for t in o["txs"] if used.get((str(t.get("from")).lower(), t.get("nonce")), t["hash"]) == t["hash"]]} for o in lost]
+    return [o for o in keep if o["txs"]]
+
+
 def batch(ids, run):
     results, completed = [], []
     for pid in ids:
@@ -191,6 +228,13 @@ def guarded(directory, chain, action, params, execute):
         trace = root / "execution-events.jsonl"
         expired = Path(str(trace) + ".expired")
         expired.unlink(missing_ok=True)
+        if chain != "solana":
+            # The next lines wipe the trace. Another trade in between must not make a lost open forgotten.
+            try:
+                before = events(trace)
+            except ValueError:
+                before = []
+            record["earlier"] = lost_opens(prior, before)
         trace.write_text("")
         write(state, record)
         try:
@@ -223,6 +267,8 @@ def guarded(directory, chain, action, params, execute):
                       completedStages=result.get("completedStages") or [s.get("step") for s in result.get("steps") or []
                          if isinstance(s,dict) and s.get("hash")], leftover=result.get("leftover"))
         log = events(trace)
+        if record.get("earlier"):
+            record["earlier"] = still_lost(record["earlier"], log)
         delivery = result.get("delivery")
         if (chain == "solana" and action in ("open","reenter","closeswap") and isinstance(delivery, dict)
                 and delivery.get("result") in ("accepted", "rate_limited", "no_ack", "mismatch")
