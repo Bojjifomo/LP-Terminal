@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Preview Task 1: Satu Posisi di HP (390x844)</title>
+<style>
+  @font-face { font-family: "Archivo"; src: url(fonts/archivo-latin-standard-normal.woff2) format("woff2"); font-weight: 100 900; font-stretch: 62% 125%; font-display: swap; }
+  :root {
+    --bg: #0b0d0a; --card: #161a14; --soft: #272d23; --line: #2b3127;
+    --ink: #f5f8ef; --mut: #a9b1a0; --lime: #c6ff3d; --black: #0b0d0a;
+    --font: "Archivo", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 20px; background: var(--bg); color: var(--ink); font: 14px/1.45 var(--font); }
+  header { max-width: 860px; margin: 0 auto 18px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+  h1 { margin: 0; font: 820 20px/1.2 var(--font); font-stretch: 112%; }
+  .sub { margin: 3px 0 0; color: var(--mut); font-size: 13px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px; border-radius: 12px; background: var(--card); }
+  .bar button { border: 0; border-radius: 9px; padding: 9px 14px; background: none; color: var(--mut); font: 700 13px var(--font); cursor: pointer; }
+  .bar button.on { background: var(--lime); color: var(--black); }
+  .stage { max-width: 860px; margin: 0 auto; display: flex; flex-wrap: wrap; justify-content: center; gap: 28px; }
+  .col { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+  .lbl { width: 390px; display: flex; justify-content: space-between; align-items: baseline; }
+  .lbl b { font: 800 15px var(--font); font-stretch: 112%; }
+  .lbl span { font-size: 12.5px; color: var(--mut); }
+  .phone { width: 394px; height: 848px; padding: 2px; border-radius: 26px; background: var(--line); overflow: hidden; }
+  iframe { display: block; width: 390px; height: 844px; border: 0; border-radius: 24px; background: var(--bg); }
+  .note { max-width: 860px; margin: 18px auto 0; color: var(--mut); font-size: 12.5px; text-align: center; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Preview Task 1: Halaman Satu Posisi di HP</h1>
+    <p class="sub">Read-only mock data (390x844 px). Memakai CSS asli LP Terminal (style.css, theme.css, phone.css, skin.css).</p>
+  </div>
+  <div class="bar" id="picker" role="group" aria-label="Pilih contoh posisi">
+    <button data-k="macet" class="on">MACET / SOL (Rugi + Stop Macet)</button>
+    <button data-k="besar">BESAR / USDC (Untung + In-range)</button>
+    <button data-k="keluar">KELUAR / ETH (OOR Bawah)</button>
+  </div>
+</header>
+<div class="stage">
+  <div class="col">
+    <div class="lbl"><b>Sesudah (Task 1)</b><span>Satu posisi dulu, sisanya di Lainnya</span></div>
+    <div class="phone"><iframe id="after" title="Sesudah Task 1 (390x844)"></iframe></div>
+  </div>
+  <div class="col">
+    <div class="lbl"><b>Sebelum</b><span>Wallet, total chain &amp; filter di atas kartu</span></div>
+    <div class="phone"><iframe id="before" title="Sebelum (390x844)"></iframe></div>
+  </div>
+</div>
+<p class="note">Di frame Sesudah, lo bisa klik "Aksi lain &amp; info pool" dan "Lainnya" buat lihat transisinya. Tidak ada koneksi server atau transaksi.</p>
+<script>
+const CASES = {
+  macet: {
+    chain: "solana", chainName: "Solana", symbol: "MACET", quote: "SOL",
+    sub: "DLMM #123 · 6.2h · fee 1%", pnlNum: "-$211.60", pnlPct: "-18.40%", slab: "down",
+    val: "$1.15k", dep: "$1.15k", fee: "$4.00", mcap: "$2.40M",
+    px: "98 SOL", dist: "8.16% ke OOR", rangeCls: "pos", ratio: (98 - 90) / (120 - 90),
+    lo: "90", loPct: "-8.2%", hi: "120", hiPct: "+22.4%",
+    status: '<span class="badge OPEN">OK</span> <span class="muted">in range, dapet fee</span>',
+    coverCls: "pos", cover: "Fee menutup IL", feeTot: "+$4.00", il: "-$2.00", margin: "+$2.00",
+    real: 'earned <b class="warn">2.10%/d</b> · <span class="warn">BE ≈ 4.5h</span>',
+    stop: '<div class="stopline bad" role="status"><b>Lagi nggak jaga.</b> PnL posisi nggak kebaca, sudah 4 menit. Dicoba terus.</div>',
+    bell: "", apy: 'pool 24h <b class="pos">4.80%/d</b> <span class="muted">(1,752% APY)</span> · 1h <b class="pos">5.20%/d</b>',
+  },
+  besar: {
+    chain: "elysium", chainName: "Elysium", symbol: "BESAR", quote: "USDC",
+    sub: "NFT #412–416 · 3/5 in range · 14.0h · fee 0.3%", pnlNum: "+$63.86", pnlPct: "+3.10%", slab: "up",
+    val: "$2.06k", dep: "$2.00k", fee: "$18.40", mcap: "$14.2M",
+    px: "105 USDC", dist: "14.29% ke OOR", rangeCls: "pos", ratio: (105 - 90) / (120 - 90),
+    lo: "90", loPct: "-14.3%", hi: "120", hiPct: "+14.3%",
+    status: '<span class="badge OPEN">OK</span> <span class="muted">in range, dapet fee</span>',
+    coverCls: "pos", cover: "Fee menutup IL", feeTot: "+$18.40", il: "-$6.20", margin: "+$12.20",
+    real: 'earned <b class="pos">4.35%/d</b>',
+    stop: '<div class="stopline ok" role="status"><b>Jaga:</b> stop loss -20%. Dicek 12 detik lalu.</div>',
+    bell: '<div class="ph-bell">🔔 Kabar PnL di +10% atau -10%</div>',
+    apy: 'pool 24h <b class="pos">5.40%/d</b> <span class="muted">(1,971% APY)</span> · 1h <b class="warn">3.10%/d</b>',
+  },
+  keluar: {
+    chain: "rh", chainName: "Robinhood", symbol: "KELUAR", quote: "ETH",
+    sub: "NFT #88 · 1.4d · fee 1%", pnlNum: "+$69.00", pnlPct: "+6.90%", slab: "up",
+    val: "$1.00k", dep: "≈$931.00", fee: "$4.00", mcap: "$840k",
+    px: "80 ETH", dist: "12.50% ke batas", rangeCls: "neg", ratio: (80 - 90) / (120 - 90),
+    lo: "90", loPct: "+12.5%", hi: "120", hiPct: "+50.0%",
+    status: '<span class="badge CAREFUL">OOR</span> <span class="warn">di bawah range, pegang token</span>',
+    coverCls: "warn", cover: "Kurang $6.00", feeTot: "+$4.00", il: "-$10.00", margin: "-$6.00",
+    real: "",
+    stop: '<div class="stopline ok" role="status"><b>Jaga:</b> trailing 2%. Dicek 9 detik lalu.</div>',
+    bell: "", apy: 'pool 24h <b class="warn">1.95%/d</b> <span class="muted">(712% APY)</span>',
+  },
+};
+
+function binsSvg(ratio, big) {
+  const x = Math.min(232, Math.max(8, 24 + ratio * 192));
+  const vb = big ? "0 0 240 40" : "0 0 240 22";
+  const rects = Array.from({ length: 28 }, (_, k) => {
+    const at = 8 + k * 8, held = at >= 24 && at < 216;
+    const cls = !held ? "rb-out" : at + 3 < x ? "rb-q" : "rb-t";
+    return `<rect x="${at}" y="${big ? (held ? 5 : 28) : (held ? 4 : 17)}" width="${big ? 6.2 : 6.4}" height="${big ? (held ? 28 : 5) : (held ? 16 : 3)}" rx="${big ? 1.2 : 1}" class="${cls}"/>`;
+  }).join("");
+  return `<svg role="img" viewBox="${vb}">${rects}<path d="M${x} ${big ? "2V38" : "1V21"}" class="rb-at"/></svg>`;
+}
+
+const HEAD = `<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="style.css?v=20"><link rel="stylesheet" href="theme.css?v=19"><link rel="stylesheet" href="phone.css?v=3"><link rel="stylesheet" href="skin.css?v=2">`;
+
+const BOTTOM = `<nav class="bottomnav" id="bottomnav">
+  <button class="on"><svg class="sk-ic" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9v9z"/><path d="M16 3.9A9 9 0 0 1 20.1 8H16z"/></svg><span>Posisi</span></button>
+  <button><svg class="sk-ic" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 12.5 9 5 9-5"/><path d="m3 17 9 5 9-5"/></svg><span>Pool</span></button>
+  <button><svg class="sk-ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg><span>Latihan</span></button>
+  <button><svg class="sk-ic" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg><span>Catatan</span></button>
+</nav>`;
+
+function docAfter(c) {
+  return `<!doctype html><html lang="id" data-chain="${c.chain}"><head>${HEAD}</head>
+<body data-view="portfolio" class="pf pos-one">
+<section id="ops"><strong id="practiceBar">PRACTICE MODE</strong><button id="pauseAll">Pause all</button><button>Execution · 0</button><button>Backlog</button></section>
+<main><section class="left" id="viewPortfolio">
+  <div class="pos-top phoneonly" id="posTop">
+    <button class="btn backhome" id="backHome">‹ Semua posisi</button>
+    <span class="pos-chain" id="posChain"><span class="cdot"></span><b>${c.chainName}</b></span>
+  </div>
+  <div class="bar"><input id="wallet" value="0x1234…9abc"><button class="btn" id="loadWallet">Load</button></div>
+  <div class="bar summary" id="pfSummary"><span>nilai <b>${c.val}</b></span><span>fees unclaimed <b class="pos">${c.fee}</b></span><span>PnL <b class="big ${c.slab === "up" ? "pos" : "neg"}">${c.pnlNum}</b></span><span>deposit <b>${c.dep}</b></span></div>
+  <div class="bar" id="rangeFilter"><button aria-pressed="true">Semua</button><button>In-range</button><button>Near OOR ≤5%</button><button>OOR</button><button>Attention</button><span id="matched">1 / 1</span></div>
+  <div class="tablewrap"><div class="cards" id="pfCards">
+    <div class="lcard picked">
+      <header class="sk-hero pos-slab ${c.slab}">
+        <div class="sk-head"><h1>${c.symbol} <i>/ ${c.quote}</i></h1></div>
+        <div class="pos-slab-sub">${c.sub}</div>
+        <div class="sk-lab">PnL posisi · ${c.pnlPct}</div>
+        <div class="sk-num">${c.pnlNum}</div>
+        <div class="sk-stats"><div><small>Nilai</small><b>${c.val}</b></div><div><small>Deposit</small><b>${c.dep}</b></div><div><small>Fee</small><b>${c.fee}</b></div></div>
+      </header>
+      <section class="sk-card pos-sec pos-range">
+        <div class="pos-sec-head"><span>Range posisi</span><div class="lc3">${c.status}</div></div>
+        <div class="rangeViz pos-rviz ${c.rangeCls}">
+          <div class="pos-rviz-top"><b>${c.px}</b><span>${c.dist}</span></div>
+          ${binsSvg(c.ratio, true)}
+          <div class="pos-lims"><span><small>Bawah</small><b>${c.lo}</b> <em>${c.loPct}</em></span><span class="r"><small>Atas</small><b>${c.hi}</b> <em>${c.hiPct}</em></span></div>
+        </div>
+      </section>
+      <section class="sk-card pos-sec pos-fee">
+        <div class="breakdown pos-fee-body">
+          <div class="pos-fee-head"><span>Fee vs IL</span><span class="cover ${c.coverCls}">${c.cover}</span></div>
+          <div class="sk-stats"><div><small>Fee</small><b class="pos">${c.feeTot}</b></div><div><small>IL</small><b class="neg">${c.il}</b></div><div><small>Selisih</small><b class="${c.coverCls === "pos" ? "pos" : "neg"}">${c.margin}</b></div></div>
+        </div>
+        ${c.real ? `<div class="pos-meta"><span class="sub">${c.real}</span></div>` : ""}
+      </section>
+      <section class="sk-card pos-sec pos-act">
+        ${c.stop}${c.bell}
+        <div class="lbtns">
+          <button class="btn danger" data-act="swap">Tutup + jual</button>
+          <button class="btn danger" data-act="close">Tutup</button>
+          <button class="btn" data-act="claim">Claim</button>
+          <button class="btn" data-act="auto">Atur</button>
+        </div>
+        <details class="pos-sub"><summary>Aksi lain &amp; info pool</summary>
+          <div class="lbtns pos-sub-btns"><button class="btn" data-act="reenter">Re-entry</button><button class="btn" data-act="depth">Depth</button></div>
+          <div class="pos-info"><span>Mcap <b>${c.mcap}</b></span><span>${c.apy}</span><a href="#preview">Lihat pool ↗</a></div>
+        </details>
+      </section>
+    </div>
+  </div></div>
+  <button class="btn pf-more-btn" id="pfMoreBtn" aria-expanded="false"><span>Lainnya<small>wallet, saring &amp; posisi lain</small></span></button>
+  <div class="phoneonly cleanrow"><button class="btn">Swap</button><button class="btn">Cleanup wallet</button><button class="btn">Review</button><button class="btn">Risk</button></div>
+  <div class="note" id="pfRules">Satu baris = satu pembukaan (ladder atau satu range).</div>
+</section></main>${BOTTOM}
+<script>
+document.getElementById("pfMoreBtn").onclick = function () {
+  var on = document.body.classList.toggle("pos-more");
+  this.setAttribute("aria-expanded", String(on));
+};
+<\/script></body></html>`;
+}
+
+function docBefore(c) {
+  return `<!doctype html><html lang="id" data-chain="${c.chain}"><head>${HEAD}</head>
+<body data-view="portfolio" class="pf">
+<header class="top"><div class="seg chains" id="chainSwitch">
+  <button ${c.chain === "elysium" ? 'class="on"' : ""}><span class="cdot c-ely"></span>Elysium</button>
+  <button ${c.chain === "rh" ? 'class="on"' : ""}><span class="cdot c-rh"></span>RH</button>
+  <button ${c.chain === "solana" ? 'class="on"' : ""}><span class="cdot c-sol"></span>Solana</button>
+  <button><span class="cdot c-bnb"></span>BNB</button>
+  <button><span class="cdot c-ink"></span>Ink</button>
+  <button><span class="cdot c-xlayer"></span>X Layer</button>
+</div></header>
+<section id="ops"><strong id="practiceBar">PRACTICE MODE</strong><button id="pauseAll">Pause all</button><button>Execution · 0</button><button>Backlog</button></section>
+<main><section class="left" id="viewPortfolio">
+  <button class="btn phoneonly backhome">‹ Semua posisi</button>
+  <div class="bar"><input id="wallet" value="0x1234…9abc"><button class="btn">Load</button></div>
+  <div class="bar summary" id="pfSummary"><span>nilai <b>${c.val}</b></span><span>fees unclaimed <b class="pos">${c.fee}</b></span><span>PnL <b class="big ${c.slab === "up" ? "pos" : "neg"}">${c.pnlNum}</b></span><span>deposit <b>${c.dep}</b></span><span>wallet <b>1.2500 SOL</b></span><span><button class="btn mini">⚙ Auto</button></span></div>
+  <div class="bar" id="rangeFilter"><button aria-pressed="true">Semua</button><button>In-range</button><button>Near OOR ≤5%</button><button>OOR</button><button>Attention</button><span id="matched">1 / 1</span></div>
+  <div class="tablewrap"><div class="cards" id="pfCards">
+    <div class="lcard">
+      <div class="lc1"><div><b class="psym">${c.symbol}<span class="qchip">${c.quote}</span></b><div class="sub">${c.sub}</div><span class="sub">${c.apy}</span></div>
+        <div class="r"><div class="pnlbig ${c.slab === "up" ? "pos" : "neg"}">${c.pnlNum}</div><div class="sub"><span class="${c.slab === "up" ? "pos" : "neg"}">${c.pnlPct}</span></div></div></div>
+      <div class="lc2"><span><small>nilai</small>${c.val}</span><span><small>fee</small>${c.fee}</span><span><small>deposit</small>${c.dep}</span><span><small>mcap</small>${c.mcap}</span></div>
+      <div class="rangeViz ${c.rangeCls}"><div><b>${c.px}</b><span>${c.dist}</span></div>${binsSvg(c.ratio, false)}<div class="muted"><span>${c.lo}</span><span>${c.hi}</span></div></div>
+      <div class="breakdown"><div>Unclaimed <b>${c.fee}</b> · IL <b>${c.il}</b></div><div>Net PnL <b>${c.pnlNum}</b></div><span class="cover ${c.coverCls}">${c.cover}</span></div>
+      <div class="lc3">${c.status}</div>${c.stop}
+      <div class="lbtns"><button class="btn" data-act="close">Close</button><button class="btn" data-act="claim">Claim</button><button class="btn" data-act="swap">Close+swap</button><button class="btn" data-act="depth">📊 Depth</button><button class="btn go" data-act="reenter">Re-entry</button></div>
+    </div>
+  </div></div>
+</section></main>${BOTTOM}</body></html>`;
+}
+
+function show(k) {
+  const c = CASES[k];
+  document.getElementById("after").srcdoc = docAfter(c);
+  document.getElementById("before").srcdoc = docBefore(c);
+  document.querySelectorAll("#picker button").forEach(b => b.classList.toggle("on", b.dataset.k === k));
+}
+document.getElementById("picker").onclick = e => {
+  const b = e.target.closest("button[data-k]");
+  if (b) show(b.dataset.k);
+};
+show("macet");
+</script>
+</body>
+</html>
