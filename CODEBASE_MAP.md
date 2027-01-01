@@ -174,7 +174,7 @@
 | `lp_terminal/cli.py` | 93 | CLI entrypoint for LP Terminal (`python3 -m lp_terminal web`). · exports: `load_env`, `practice_mode`, `load_chain_config`, `main` |
 | `lp_terminal/config.json` | 115 | lp_terminal module (115 lines) |
 | `lp_terminal/core/__init__.py` | 2 | Shared chain-agnostic core modules for LP Terminal. |
-| `lp_terminal/core/auto.py` | 814 | Auto rules per position: take profit, stop loss, and what to do when the price leaves the range. · exports: `clean_global`, `clean_rule`, `is_empty`, `has_stop`, `next_wait`, `position_ids`, `next_to_price`, `decide_claim` |
+| `lp_terminal/core/auto.py` | 866 | Auto rules per position: take profit, stop loss, and what to do when the price leaves the range. · exports: `clean_global`, `clean_rule`, `is_empty`, `has_stop`, `next_wait`, `position_ids`, `next_to_price`, `decide_claim` |
 | `lp_terminal/core/backlog.py` | 467 | Today's backlog: what the terminal really did, kept so an error can be explained the same day. · exports: `scrub`, `today`, `bind`, `tick`, `begin`, `current`, `step`, `exception` |
 | `lp_terminal/core/cashbook.py` | 420 | What a position really made: the money that left and entered the wallet, read from its own transactions. · exports: `ops`, `stables`, `note`, `evm_flow`, `sol_flow`, `settle`, `seen`, `find_outside` |
 | `lp_terminal/core/chains.py` | 299 | Chain registry for LP Terminal: Elysium (EVM), Robinhood Chain (EVM), Solana (Meteora DLMM), BNB Chain and Ink · exports: `get_chain` |
@@ -195,6 +195,7 @@
 | `lp_terminal/core/paper_arena.py` | 682 | Shadow Paper Strategy Arena: your setup against five TA challengers on the same coin. · exports: `atomic_write`, `read_json`, `load_history`, `thin`, `num`, `pool_facts`, `active_liquidity`, `strategies_for` |
 | `lp_terminal/core/payoff.py` | 280 | Concentrated-liquidity accounting and the pre-trade payoff simulator (pure, stdlib only). · exports: `is_dlmm`, `liquidity`, `holdings`, `sum_inv`, `value`, `hodl`, `token_usd`, `swap_cost` |
 | `lp_terminal/core/pending_open.py` | 181 | Before a position is opened again: did the previous open, whose outcome was unknown, land after all? On EVM a lost one that may still land gives its nonce to the next (`LP_PREVIOUS_TX`, `executors/evm/safety.mjs`). · exports: `refusal` |
+| `lp_terminal/core/pnl_calendar.py` | 57 | The profit curve and the calendar of 📒 Catatan: closed positions per local day, and what is left without the best coin. · exports: `trades`, `view` |
 | `lp_terminal/core/pool_alerts.py` | 148 | Tells the owner about pools that pay a lot in fees, on every chain. Information only: it never opens anything. · exports: `clean`, `view`, `configure`, `hits`, `check`, `text`, `saw` |
 | `lp_terminal/core/preflight.py` | 132 | Per-chain pre-sign gate. Called under the execution interlock, never from practice mode. · exports: `watch_build`, `rejected`, `probe`, `observe`, `gate` |
 | `lp_terminal/core/problems.py` | 75 | Why something failed today, kept in memory so AGY Office can put it in the daily error backlog. · exports: `scrub`, `record`, `recent`, `clear` |
@@ -262,14 +263,15 @@
 | `lp_terminal/import_env.py` | 186 | Import existing .env files from elysium_terminal, rh_terminal, and dlmm_terminal into LP-Terminal. · exports: `parse_env`, `find_sources`, `build_merged`, `import_all`, `main` |
 | `lp_terminal/tests/__init__.py` | 1 | lp_terminal module (1 lines) |
 | `lp_terminal/tests/check_alerts_layout.py` | 102 | Alert pool at 390x844 and 1280x800, offline: list, settings, badge, and a tap that ends at the pool on its own · exports: `row`, `main` |
-| `lp_terminal/tests/check_arena_layout.py` | 230 | Arena, Edge Lab and payoff simulator in a real browser, against the real server code, offline. · exports: `seed`, `main` |
-| `lp_terminal/tests/check_backlog_layout.py` | 148 | Backlog dialog in a real browser, against the real server code, offline. · exports: `seed`, `main` |
-| `lp_terminal/tests/check_ink_layout.py` | 130 | Ink and X Layer (one engine) in a real browser at 390x844 and 1280x800, against the real server code, offline. · exports: `balances`, `pool`, `seed`, `main` |
+| `lp_terminal/tests/check_arena_layout.py` | 229 | Arena, Edge Lab and payoff simulator in a real browser, against the real server code, offline. · exports: `seed`, `main` |
+| `lp_terminal/tests/check_backlog_layout.py` | 147 | Backlog dialog in a real browser, against the real server code, offline. · exports: `seed`, `main` |
+| `lp_terminal/tests/check_ink_layout.py` | 129 | Ink and X Layer (one engine) in a real browser at 390x844 and 1280x800, against the real server code, offline. · exports: `balances`, `pool`, `seed`, `main` |
 | `lp_terminal/tests/check_layout.py` | 153 | Offline, browser-rendered smoke tests. Run python3 lp_terminal/tests/check_layout.py. · exports: `fixture`, `run_playwright` |
-| `lp_terminal/tests/check_open_layout.py` | 204 | Opening a ladder always shows its range: on the button, after a pick replaces a typed number, and in the last · exports: `main` |
-| `lp_terminal/tests/check_phone_layout.py` | 173 | The phone: it opens on the positions of every chain, has four tabs, and a tap on a card ends at that position. · exports: `pos`, `pf`, `seed_book`, `main` |
+| `lp_terminal/tests/check_open_layout.py` | 203 | Opening a ladder always shows its range: on the button, after a pick replaces a typed number, and in the last · exports: `main` |
+| `lp_terminal/tests/check_phone_layout.py` | 172 | The phone: it opens on the positions of every chain, has four tabs, and a tap on a card ends at that position. · exports: `pos`, `pf`, `seed_book`, `main` |
+| `lp_terminal/tests/check_pnl_layout.py` | 166 | Catatan: the profit curve, the calendar and the PnL alert, phone and desktop, offline. · exports: `sample`, `main` |
 | `lp_terminal/tests/check_pro_layout.py` | 241 | DLMM Pro section in a real browser at 390x844 and 1280x800, against the real server code, offline. · exports: `pools`, `canned`, `canned_wallets`, `main` |
-| `lp_terminal/tests/check_range_layout.py` | 111 | The open-LP form with measured ranges in a real browser at 390x844 and 1280x800, offline. · exports: `main` |
+| `lp_terminal/tests/check_range_layout.py` | 110 | The open-LP form with measured ranges in a real browser at 390x844 and 1280x800, offline. · exports: `main` |
 | `lp_terminal/tests/check_review_layout.py` | 88 | 📊 Review says where its trades come from, fills in when the background read is done, and fits. 390x844 and · exports: `rows`, `answer`, `main` |
 | `lp_terminal/tests/check_stop_layout.py` | 90 | The stop loss line on a position card: on guard, blind, fired without closing, paused, not checked for long. · exports: `main` |
 | `lp_terminal/tests/check_swap_layout.py` | 90 | The swap dialog on every chain names what the executor buys, and sends the chosen share. 390x844 and 1280x800, · exports: `main` |
@@ -292,3 +294,4 @@
 | `lp_terminal/tests/test_ink.mjs` | 121 | Ink executor maths and refusals. No network, no keys. Run: node lp_terminal/tests/test_ink.mjs |
 | `lp_terminal/tests/test_ink.py` | 255 | Ink chain: registry, pool facts, trades, gate, alerts and isolation. No network, no node, no keys. · exports: `word`, `Base`, `Registry`, `PoolFacts`, `Trades`, `GateAndAlerts`, `Tape`, `Rewards` |
 | `lp_terminal/tests/test_last_closes.py` | 86 | A re-entry starts its own PnL peak, and every close is explained in the portfolio. Offline. · exports: `Peak`, `Closes` |
+| `lp_terminal/tests/test_pnl_calendar.py` | 188 | The curve and calendar of Catatan, and the PnL alerts that only tell. Offline. · exports: `seed`, `Calendar`, `Served`, `Endpoint`, `Alert`, `AlertWeb` |

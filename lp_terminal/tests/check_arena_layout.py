@@ -117,7 +117,7 @@ def main(shots: Path | None):
             nav = "#bottomnav" if w < 761 else "nav:not(.bottomnav)"
             page.goto(url)
             if w < 761:                                    # the phone starts on its positions
-                page.wait_for_selector("#viewHome .ph-top")
+                page.wait_for_selector("#viewHome .sk-hero")
                 page.click("#bottomnav [data-view=pools]")
             page.wait_for_selector(".pcard" if w < 761 else "#pools tr[data-pool]")
 
@@ -201,7 +201,7 @@ def main(shots: Path | None):
             override["/api/paper-arena"] = (502, {"ok": False, "error": "boom"})
             page.reload()
             if w < 761:                                    # the phone starts on its positions
-                page.wait_for_selector("#viewHome .ph-top")
+                page.wait_for_selector("#viewHome .sk-hero")
                 page.click("#bottomnav [data-view=pools]")
             page.wait_for_selector(".pcard" if w < 761 else "#pools tr[data-pool]")
             page.click(f"{nav} [data-view=arena]")

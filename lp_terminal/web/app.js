@@ -948,6 +948,14 @@ function stopWatch(p, a, g, every = (state.pf && state.pf.autoCheckSec) || 60) {
   if (old > every * 4 + 120) return line("bad", `<b>Belum dicek ${ago(old)}.</b> LP Terminal di Mac mungkin mati atau macet.`);
   return line("ok", `<b>Jaga:</b> ${esc(what)}. Dicek ${ago(old)} lalu.`);
 }
+// PnL alerts: what they wait for, and which one the phone was told already. They never close anything.
+function alertWatch(a, g) {
+  const on = [a.alertUp, a.alertDown].filter(Boolean);
+  if (!on.length || a.status !== "armed") return "";
+  const told = Object.values(a.alertTold || {}), old = a.checkedAt ? Date.now() / 1000 - a.checkedAt : 0;
+  const what = on.map(v => `${pctSigned(v)}${told.includes(v) ? " (udah dikabarin)" : ""}`).join(" atau ");
+  return `🔔 Kabar PnL di ${what}${g.paused || desk.paused ? ", lagi dijeda" : old > ((state.pf && state.pf.autoCheckSec) || 60) * 4 + 120 ? `, belum dicek ${ago(old)}` : ""}`;
+}
 function autoCell(p) {
   const a = autoOf(p.id) || {}, g = autoGlobal(), live = a.status && a.status !== "done";
   const ask = p.kind === "ask";
@@ -978,6 +986,7 @@ function autoCell(p) {
     else if (a.status === "attention") st = `<span class="tp neg">⚠ ${m}</span> <button class="btn mini" data-act="resume" data-id="${p.id}">sudah dicek, lanjutkan</button>`;
   }
   const extra = live && (a.sl || a.beAt || (a.below && a.below !== "hold")) ? `<span class="achip">${[a.sl && `SL ${a.sl}%`, a.beAt && `BE +${a.beAt}%`, a.below && a.below !== "hold" && `↓ ${ACT_WORD[a.below]}`].filter(Boolean).join(" · ")}</span>` : "";
+  const bell = alertWatch(a, g);
   const claimPresets = [
     ["off", "claim: off"],
     ["claim_swap:10:8:6:1", "💰 claim+swap ≥$10 · tok≥$8 · 6j"],
@@ -1000,7 +1009,7 @@ function autoCell(p) {
       <select class="tpsel" data-autosel="claim" data-id="${p.id}" title="Auto Claim Hybrid (OR): total fee ≥ $X ATAU porsi shitcoin ≥ $Y (anti-dump) ATAU tiap N jam ATAU saat harga tembus atas range → claim (+ auto swap shitcoin ke ${esc(claimTo(p))}).">${claimOpts}</select>
       <select class="tpsel" data-autosel="above" data-id="${p.id}" ${ask ? "disabled" : ""} title="${ask ? "Posisi ask: kalau harga naik nembus, flip yang balikin jadi bid" : `Auto re-entry: harga naik keluar range (semua jadi ${esc(p.quoteSymbol)}) dan bertahan ≥ +${g.reentryAbovePct ?? 5}% di atas batas atas, server close + buka bentuk yang sama lagi di harga sekarang${g.respectEntryCheck === false ? "" : ", nunggu entry check pool lolos (harga 1 jam ≤ +5%)"}.`}">${reOpts}</select>
       <select class="tpsel" data-autosel="flip" data-id="${p.id}" ${dis} title="Bid-ask flip: posisi yang ketembus ke bawah (jadi token) nggak dijual, dibuka lagi bentuk sama di ATAS harga; ask yang ketembus ke atas balik jadi ${esc(p.quoteSymbol)} di BAWAH harga.">${flipOpts}</select>
-      <button class="linkbtn" data-act="auto" data-id="${p.id}" title="Stop loss, custom trailing stop, breakeven stop, custom auto claim, aksi turun, dan detail rule">⋯ lainnya</button>${extra}
+      <button class="linkbtn" data-act="auto" data-id="${p.id}" title="Stop loss, custom trailing stop, breakeven stop, custom auto claim, aksi turun, dan detail rule">⋯ lainnya</button>${extra}${bell && !narrow() ? `<span class="achip">${bell}</span>` : ""}
     </div>${st ? `<div class="tpbox">${st}</div>` : ""}`;
 }
 async function applyAutoPreset(sel) {
@@ -1082,7 +1091,7 @@ async function openAutoSettings() {
   for (const r of (state.pf && state.pf.rows) || []) names[r.id] = posName(r);
   const list = Object.entries(rules).map(([id, r]) => {
     const what = [r.tp && `TP +${r.tp}%`, r.sl && `SL ${r.sl}%`, r.trailDrop && `📈 trail ${r.trailStart ? "+" + r.trailStart + "%/" : ""}−${r.trailDrop}%`,
-      r.beAt && `🛡 BE +${r.beAt}%`, r.claimMode && r.claimMode !== "off" && `💰 ${r.claimMode === "claim_swap" ? "claim+swap" : "claim"} ${r.claimMinUsd ? "$" + r.claimMinUsd : ""}`,
+      r.beAt && `🛡 BE +${r.beAt}%`, r.alertUp && `🔔 +${r.alertUp}%`, r.alertDown && `🔔 ${r.alertDown}%`, r.claimMode && r.claimMode !== "off" && `💰 ${r.claimMode === "claim_swap" ? "claim+swap" : "claim"} ${r.claimMinUsd ? "$" + r.claimMinUsd : ""}`,
       r.above && r.above !== "hold" && `↑ ${ACT_WORD[r.above]}`,
       r.below && r.below !== "hold" && `↓ ${ACT_WORD[r.below]}`, r.flip && r.flip !== "off" && `🔁 flip ${r.flip}`].filter(Boolean).join(" · ");
     return `<div class="arow"><b>${esc(names[id] || r.symbol || id)}</b> <span class="muted">${esc(id)}</span> · ${esc(what)} · <span class="${r.status === "armed" ? "pos" : r.status === "done" ? "muted" : "warn"}">${esc(r.status)}</span>${r.msg ? ` <span class="muted">${esc(r.msg)}</span>` : ""}</div>`;
@@ -1128,33 +1137,44 @@ function openAuto(p) {
   const norm = v => v === "rebalance" ? "reentry" : (v || "hold");
   const sel = (id, cur) => `<select id="${id}">${["hold", "reentry", "close"].map(v =>
     `<option value="${v}" ${v === norm(cur) ? "selected" : ""}>${v === "hold" ? "diam (nggak ngapa-ngapain)" : v === "reentry" ? "re-entry: tutup + buka lagi range yang sama di harga itu" : "close + swap ke " + esc(swapTo(p))}</option>`).join("")}</select>`;
+  const num = (id, v, tone, sign, empty = "off") => `<span class="f ${tone}">${sign}<input id="${id}" value="${v || ""}" placeholder="${empty}" inputmode="decimal">%</span>`;
+  const row = (text, field) => `<label><em>${text}</em>${field}</label>`;
+  const claims = (a.claimMode || "off") !== "off", ranges = norm(a.above) !== "hold" || norm(a.below) !== "hold" || (a.flip || "off") !== "off";
   $("#modalCard").classList.remove("wide");
-  $("#modalCard").innerHTML = `
-    <h3>⚙ Auto · ${esc(posName(p))} ${qchip(p)} <span class="muted">#${p.positions[0].tokenId}${p.posCount > 1 ? " +" + (p.posCount - 1) : ""}</span></h3>
-    <p class="muted">Rule ini cuma buat posisi ini. Posisi lain di pool yang sama punya rule sendiri. Dicek server tiap ${state.pf.autoCheckSec || 60} detik, selama LP Terminal jalan di Mac (tab boleh ditutup).</p>
-    <div class="aform">
-      <label>Take profit, PnL ≥ <span><input id="aTp" value="${a.tp || ""}" placeholder="off" inputmode="decimal"> %</span></label>
-      <label>Stop loss, PnL ≤ −<span><input id="aSl" value="${a.sl ? Math.abs(a.sl) : ""}" placeholder="off" inputmode="decimal"> %</span></label>
-      <label>📈 Trailing stop — aktif saat PnL ≥ <small>kosong = langsung aktif dari 0%</small><span><input id="aTrStart" value="${a.trailStart || ""}" placeholder="0" inputmode="decimal"> %</span></label>
-      <label>📈 Trailing stop — exit kalau turun dari puncak <span><input id="aTrDrop" value="${a.trailDrop || ""}" placeholder="off" inputmode="decimal"> %</span></label>
-      <label>🛡 Breakeven stop — kunci di 0% setelah PnL ≥ <span><input id="aBe" value="${a.beAt || ""}" placeholder="off" inputmode="decimal"> %</span></label>
-      <label>💰 Auto Claim mode
+  $("#modalCard").innerHTML = `<div class="autosheet">
+    <h3>${esc(posName(p))} ${qchip(p)}</h3>
+    <p class="muted">Aturan buat posisi ini aja (#${p.positions[0].tokenId}${p.posCount > 1 ? " +" + (p.posCount - 1) : ""}). Dicek tiap ${state.pf.autoCheckSec || 60} detik selama LP Terminal jalan di Mac.</p>
+    <section class="ag"><h4>Kabarin aja<small>Cuma notif, posisinya nggak ditutup</small></h4>
+      ${row("PnL naik sampai", num("aUp", a.alertUp, "up", "+"))}
+      ${row("PnL turun sampai", num("aDown", a.alertDown && Math.abs(a.alertDown), "down", "−"))}
+      ${(state.pf.phone || []).length ? "" : `<p class="warn">Notif HP belum diisi, jadi kabarnya cuma kelihatan di layar ini. Isi NTFY_TOPIC atau Telegram di .env.</p>`}
+    </section>
+    <section class="ag"><h4>Tutup otomatis<small>Close + swap ke ${esc(swapTo(p))}</small></h4>
+      ${row("Take profit", num("aTp", a.tp, "up", "+"))}
+      ${row("Stop loss", num("aSl", a.sl && Math.abs(a.sl), "down", "−"))}
+      ${row("Trailing stop<small>keluar kalau turun segini dari puncak</small>", num("aTrDrop", a.trailDrop, "down", "−"))}
+      ${row("Trailing mulai aktif<small>kosong = langsung dari 0%</small>", num("aTrStart", a.trailStart, "up", "+", "0"))}
+      ${row("Breakeven<small>kunci di 0% setelah untung segini</small>", num("aBe", a.beAt, "up", "+"))}
+      ${a.peakPnlPct != null ? `<p class="muted">Puncak PnL <b>${a.peakPnlPct >= 0 ? "+" : ""}${a.peakPnlPct}%</b>${a.trailStopPct != null ? `, stop trailing sekarang di <b>${a.trailStopPct >= 0 ? "+" : ""}${a.trailStopPct}%</b>` : ""}</p>` : ""}
+    </section>
+    <details class="ag" ${claims ? "open" : ""}><summary><span>Ambil fee otomatis<small>${claims ? "nyala" : "mati"}</small></span></summary>
+      <label class="col"><em>Mode</em>
         <select id="aClaimMode">${[["off", "off"], ["claim_swap", "Claim + auto swap shitcoin → " + esc(claimTo(p))], ["claim", "Claim saja (simpan di wallet)"]].map(([v, l]) => `<option value="${v}" ${v === (a.claimMode || "off") ? "selected" : ""}>${l}</option>`).join("")}</select></label>
-      <label>💰 Claim jika total fee ≥ <span>$ <input id="aClaimMin" value="${a.claimMinUsd || ""}" placeholder="12" inputmode="decimal"></span></label>
-      <label>💰 Claim anti-dump: porsi shitcoin fee ≥ <span>$ <input id="aClaimTok" value="${a.claimMaxTokenUsd || ""}" placeholder="8" inputmode="decimal"></span></label>
-      <label>💰 Claim jadwal maks tiap <span><input id="aClaimHrs" value="${a.claimEveryHours || ""}" placeholder="6" inputmode="decimal"> jam</span></label>
-      <label>💰 Panen fee saat harga tembus atas range <span><input type="checkbox" id="aClaimAbove" ${a.claimOnAbove ? "checked" : ""}></span></label>
-      <label>Harga NAIK lewat atas range <small>posisi jadi 100% ${esc(p.quoteSymbol)}, fee berhenti</small>${sel("aAbove", a.above)}</label>
-      <label>Harga TURUN lewat bawah range <small>posisi jadi 100% ${esc(p.symbol)}</small>${sel("aBelow", a.below)}</label>
-      <label>🔁 Flip bid-ask <small>nyala = yang ketembus ke bawah nggak dijual, tapi dibuka lagi di ATAS harga (menggantikan aksi "turun" di atas); ask yang ketembus ke atas dibuka lagi di BAWAH harga</small>
+      ${row("Total fee minimal", `<span class="f">$<input id="aClaimMin" value="${a.claimMinUsd || ""}" placeholder="12" inputmode="decimal"></span>`)}
+      ${row("Porsi shitcoin minimal<small>anti-dump</small>", `<span class="f">$<input id="aClaimTok" value="${a.claimMaxTokenUsd || ""}" placeholder="8" inputmode="decimal"></span>`)}
+      ${row("Paling lama tiap", `<span class="f"><input id="aClaimHrs" value="${a.claimEveryHours || ""}" placeholder="6" inputmode="decimal"> jam</span>`)}
+      ${row("Ambil saat harga tembus atas range", `<input type="checkbox" id="aClaimAbove" ${a.claimOnAbove ? "checked" : ""}>`)}
+    </details>
+    <details class="ag" ${ranges ? "open" : ""}><summary><span>Kalau harga keluar range<small>${ranges ? "nyala" : "diam aja"}</small></span></summary>
+      <label class="col"><em>Naik lewat atas<small>posisi jadi 100% ${esc(p.quoteSymbol)}, fee berhenti</small></em>${sel("aAbove", a.above)}</label>
+      <label class="col"><em>Turun lewat bawah<small>posisi jadi 100% ${esc(p.symbol)}</small></em>${sel("aBelow", a.below)}</label>
+      <label class="col"><em>Flip bid-ask<small>nyala = yang ketembus ke bawah nggak dijual, tapi dibuka lagi di ATAS harga (menggantikan aksi "turun" di atas); ask yang ketembus ke atas dibuka lagi di BAWAH harga</small></em>
         <select id="aFlip">${["off", "alert", "auto"].map(v => `<option value="${v}" ${v === (a.flip || "off") ? "selected" : ""}>${v === "off" ? "off" : v === "alert" ? "alert: kabarin + tombol Flip" : "auto: langsung flip"}</option>`).join("")}</select></label>
-    </div>
-    ${a.peakPnlPct != null ? `<p class="muted">Puncak PnL tercatat: <b>${a.peakPnlPct >= 0 ? "+" : ""}${a.peakPnlPct}%</b>${a.trailStopPct != null ? ` · stop trailing saat ini di <b>${a.trailStopPct >= 0 ? "+" : ""}${a.trailStopPct}%</b>` : ""}</p>` : ""}
-    <p class="muted">Re-entry = close, jual token ke ${esc(p.quoteSymbol)}, lalu buka lagi bentuk yang sama (${esc(shapeWord(p))}) pakai ${esc(p.quoteSymbol)} saja, tepat di bawah harga saat itu. Tidak ada token yang dibeli.</p>
-    <p class="muted">TP / SL / Trailing / Breakeven = close + swap langsung ke ${esc(swapTo(p))}. Aksi range nunggu harga di luar <b>${g.holdSec}s</b>, jeda antar aksi <b>${g.cooldownSec}s</b>, maks <b>${g.maxPerDay}×</b>/hari, cuma kalau nilai posisi ≤ <b>${fmtUsd(g.maxNotionalUsd)}</b>. Ubah batas ini di ⚙ Auto (bar Portfolio).</p>
-    <p class="warn">${practice() ? "PRACTICE MODE: auto cuma mensimulasikan, tidak ada yang dikirim." : "LIVE: kalau syaratnya kena, server mengirim transaksi pakai key di .env tanpa nanya lagi."} Re-entry = close, jual, buka lagi, berurutan. Kalau berhenti di tengah, rule dijeda dan nunggu lu. Posisi baru (re-entry, flip, atau buka sendiri) selalu mulai dengan semua auto mati.</p>
+      <p class="muted">Re-entry = close, jual token ke ${esc(p.quoteSymbol)}, lalu buka lagi bentuk yang sama (${esc(shapeWord(p))}) pakai ${esc(p.quoteSymbol)} saja, tepat di bawah harga saat itu. Nunggu harga di luar <b>${g.holdSec}s</b>, jeda antar aksi <b>${g.cooldownSec}s</b>, maks <b>${g.maxPerDay}×</b>/hari, cuma kalau nilai posisi ≤ <b>${fmtUsd(g.maxNotionalUsd)}</b>. Kalau berhenti di tengah, rule dijeda dan nunggu lu.</p>
+    </details>
+    <p class="warn">${practice() ? "PRACTICE MODE: auto cuma mensimulasikan, tidak ada yang dikirim." : "LIVE: kalau syaratnya kena, server mengirim transaksi pakai key di .env tanpa nanya lagi."} Posisi baru (re-entry, flip, atau buka sendiri) selalu mulai dengan semua auto mati.</p>
     <div class="acts"><button class="btn go" id="aSave">Simpan</button><button class="btn" id="aOff">Matikan semua</button><span class="spacer"></span><button class="btn" id="aClose">Tutup</button></div>
-    <div class="res" id="aMsg"></div>`;
+    <div class="res" id="aMsg"></div></div>`;
   $("#modal").classList.remove("hidden");
   $("#aClose").onclick = closeModal;
   const send = async body => {
@@ -1172,7 +1192,7 @@ function openAuto(p) {
     const body = {
       tp: $("#aTp").value.trim(), sl: $("#aSl").value.trim(),
       trailStart: $("#aTrStart").value.trim(), trailDrop: $("#aTrDrop").value.trim(),
-      beAt: $("#aBe").value.trim(),
+      beAt: $("#aBe").value.trim(), alertUp: $("#aUp").value.trim(), alertDown: $("#aDown").value.trim(),
       claimMode: $("#aClaimMode").value, claimMinUsd: $("#aClaimMin").value.trim(),
       claimMaxTokenUsd: $("#aClaimTok").value.trim(), claimEveryHours: $("#aClaimHrs").value.trim(),
       claimOnAbove: $("#aClaimAbove").checked,
@@ -1419,6 +1439,7 @@ function matchesPosition(p,rules) {
     default:return true;
   }
 }
+// Bins: under the price the position holds the quote coin, above it the token.
 function rangeStrip(p) {
   const d=rangeData(p);
   if (!d) return '<div class="rangeViz muted">Harga atau batas belum tersedia</div>';
@@ -1429,11 +1450,8 @@ function rangeStrip(p) {
   const color=d.inside?(d.distance<=5?"warn":"pos"):"neg";
   return `<div class="rangeViz ${color}"><div><b>${fmt(d.px)} ${esc(d.unit)}</b><span>${esc(label)}</span></div>
     <svg role="img" aria-label="${esc(label)}" viewBox="0 0 240 22">
-      <path d="M8 11H232" stroke="#43516a" stroke-width="2"/>
-      <rect x="24" y="8" width="192" height="6" rx="3" fill="currentColor" opacity=".6"/>
-      <path d="M24 4V18M216 4V18" stroke="currentColor" stroke-width="2"/>
-      <path d="M${x} 1V21" stroke="#fff" stroke-width="2"/>
-      <circle cx="${x}" cy="11" r="4" fill="#101825" stroke="#fff" stroke-width="2"/>
+      ${Array.from({ length: 28 }, (_, k) => { const at = 8 + k * 8, held = at >= 24 && at < 216; return `<rect x="${at}" y="${held ? 4 : 17}" width="6.4" height="${held ? 16 : 3}" rx="1" class="${!held ? "rb-out" : at + 3 < x ? "rb-q" : "rb-t"}"/>`; }).join("")}
+      <path d="M${x} 1V21" class="rb-at"/>
     </svg><div class="muted"><span>${fmt(d.lo)}</span><span>${fmt(d.hi)}</span></div></div>`;
 }
 function breakdown(p) {

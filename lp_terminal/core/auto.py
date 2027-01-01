@@ -31,6 +31,9 @@ A take profit, stop loss, trailing or breakeven stop must close, or say that it 
   keeps trying   a try that sent nothing is repeated, a little later each time, also after three failures
   trouble        the rule notes why it cannot watch or close, the card shows it and the phone gets an alert
 
+A PnL alert (alertUp / alertDown) only tells the phone. It never closes anything, needs the same answer from two checks
+in a row, and is said once until its limit is changed.
+
 A rule belongs to the position it was set on. A re-entry, a flip, or a new position in the same pool
 starts with everything off, also when it was opened outside this terminal: the PnL of the new position
 starts at zero, so an old take profit could close it while the whole trade is still at a loss.
@@ -56,6 +59,8 @@ CLAIM_MODES = ("off", "claim", "claim_swap")
 MAX_FAILS = 3
 STOPS = ("tp", "sl", "trailDrop", "beAt")            # the parts that close a position on its PnL
 STOP_TRIGGERS = ("tp", "sl", "trail", "be")
+ALERTS = (("up", "alertUp"), ("down", "alertDown"))  # these only tell the phone
+ALERT_TRIES, ALERT_RETRY_SEC = 3, 300
 JUMP_PCT = 5.0          # two readings further apart than this (in PnL points) need a third one
 READ_AGREE_SEC = 300    # a hit at the check before this one counts as the first reading
 BLIND_ALERT_SEC, HIT_ALERT_SEC, ALERT_AGAIN_SEC = 180, 45, 1800
@@ -134,6 +139,7 @@ def _pct(v, lo, hi):
 def clean_rule(body: dict) -> dict:
     """The user-set part of a rule. Anything out of bounds turns that part off."""
     sl = _pct(body.get("sl"), -99.0, 99.0)
+    alert_down = _pct(body.get("alertDown"), -99.0, 99.0)
     side = lambda v: _ALIAS.get(v, v) if _ALIAS.get(v, v) in ACTIONS else "hold"
     trail_drop = _pct(body.get("trailDrop"), 0.1, 99.0)
     trail_start = _pct(body.get("trailStart"), 0.1, 1000.0) if trail_drop else None
@@ -150,6 +156,8 @@ def clean_rule(body: dict) -> dict:
         "trailStart": trail_start,
         "trailDrop": trail_drop,
         "beAt": _pct(body.get("beAt"), 0.1, 1000.0),
+        "alertUp": _pct(body.get("alertUp"), 0.1, 1000.0),
+        "alertDown": -abs(alert_down) if alert_down else None,
         "above": side(body.get("above")), "below": side(body.get("below")),
         "flip": body.get("flip") if body.get("flip") in FLIP_MODES else "off",
         "claimMode": claim_mode,
@@ -162,6 +170,7 @@ def clean_rule(body: dict) -> dict:
 
 def is_empty(rule: dict) -> bool:
     return (not rule.get("tp") and not rule.get("sl") and not rule.get("trailDrop") and not rule.get("beAt")
+            and not any(rule.get(key) for _, key in ALERTS)
             and rule.get("above", "hold") == "hold" and rule.get("below", "hold") == "hold"
             and rule.get("flip", "off") == "off" and rule.get("claimMode", "off") == "off")
 
@@ -435,6 +444,9 @@ class Store:
                 return None
             prev = d["rules"].get(gid) or {}
             keep = {k: prev[k] for k in ("lastFire", "day", "dayCount", "count", "peakPnlPct", "lastClaimAt", "claimCount") if k in prev}
+            told = {side: v for side, v in (prev.get("alertTold") or {}).items() if v == rule.get(dict(ALERTS)[side])}
+            if told:                                      # saved again with the same limit: not said twice
+                keep["alertTold"] = told
             d["rules"][gid] = {**keep, **rule, "pool": (row or {}).get("pool") or prev.get("pool"),
                                "symbol": (row or {}).get("symbol") or prev.get("symbol"),
                                "armedAt": now, "status": "armed", "msg": "", "fails": 0}
@@ -466,7 +478,8 @@ class Store:
             rule.update({k: v for k, v in patch.items() if v is not None})
             for k in [k for k, v in patch.items() if v is None]:
                 rule.pop(k, None)
-            for k in ("outSince", "outSide", "askOutSince", "staleNotified", "peakPnlPct", "trailStopPct", "trouble", "hit", "goneAt"):
+            for k in ("outSince", "outSide", "askOutSince", "staleNotified", "peakPnlPct", "trailStopPct", "trouble", "hit", "goneAt",
+                      "alertTold", "alertSeen", "alertTry"):
                 rule.pop(k, None)
             d["rules"][new] = rule
             self._write(d)
@@ -478,7 +491,8 @@ class Store:
             if rule is None or rule.get("status") == "done":
                 return False
             self.patch(gid, {"status": "done", "msg": msg, "fails": 0, **dict.fromkeys(
-                ("pos", "trouble", "hit", "goneAt", "limitDay", "outSince", "outSide", "askOutSince", "staleNotified", "flipReady", "flipNotified", "peakPnlPct", "trailStopPct"))})
+                ("pos", "trouble", "hit", "goneAt", "limitDay", "outSince", "outSide", "askOutSince", "staleNotified", "flipReady", "flipNotified", "peakPnlPct", "trailStopPct",
+                 "alertTold", "alertSeen", "alertTry"))})
             return True
 
     def same_position(self, gid: str, rule: dict, row: dict, partial: bool, now: float) -> dict | None:
@@ -618,13 +632,50 @@ def _confirm(rule: dict, row: dict, d: dict, g: dict, now: float, reread) -> tup
     return None, row, ""
 
 
+def tell_pnl(store: Store, rows: list[dict], now: float, say) -> list[dict]:
+    """PnL alerts, after every stop had its turn: a slow phone service must not hold one up."""
+    from . import notify
+    view, by_id, done = store.view(), {r["id"]: r for r in rows}, []
+    if view["global"].get("paused"):
+        return done
+    for gid, rule in view["rules"].items():
+        row = by_id.get(gid)
+        if rule.get("status") != "armed" or not row or row.get("pnlPct") is None or not any(rule.get(key) for _, key in ALERTS):
+            continue
+        pnl, told = float(row["pnlPct"]), rule.get("alertTold") or {}
+        side = next((s for s, key in ALERTS if rule.get(key) and told.get(s) != rule[key]
+                     and (pnl >= rule[key] if s == "up" else pnl <= rule[key])), None)
+        if side is None or rule.get("alertSeen") != side:     # the first reading: one odd price stays quiet
+            if rule.get("alertSeen") != side:
+                store.patch(gid, {"alertSeen": side, "alertTry": None})
+            continue
+        tried = rule.get("alertTry") or {}
+        if tried and now - float(tried.get("at") or 0) < ALERT_RETRY_SEC:
+            continue
+        limit, name = rule[dict(ALERTS)[side]], row.get("symbol") or gid
+        worth = f", nilai ${row['valueUsd']:,.0f}" if isinstance(row.get("valueUsd"), (int, float)) else ""
+        msg = f"PnL {pnl:+.1f}%, udah lewat batas {limit:+g}%{worth}. Cuma kabar, posisinya nggak ditutup."
+        n = int(tried.get("n") or 0) + 1
+        if say(f"🔔 {name}: {msg}") is False and notify.channels() and n < ALERT_TRIES:
+            store.patch(gid, {"alertTry": {"n": n, "at": now}})
+            continue
+        with store._lock:
+            if (store.view()["rules"].get(gid) or {}).get(dict(ALERTS)[side]) != limit:
+                continue                                      # changed while it was being sent
+            store.patch(gid, {"alertTold": {**told, side: limit}, "alertSeen": None, "alertTry": None})
+        store.log({"ts": now, "id": gid, "symbol": name, "kind": "alert", "reason": msg})
+        done.append({"id": gid, "ok": True, "action": "notify", "msg": msg})
+    return done
+
+
 def run_once(store, rows, partial, now, execute, say=None, reread=None):
     """reread(row) -> (the same position read again, partial). Without it one reading is enough (tests, simulations)."""
     from .execution import exclusive
     with exclusive(store.dir / "auto-tick.lock") as acquired:
         if not acquired:
             return []
-        return _run_once(store, rows, partial, now, execute, say, reread)
+        done = _run_once(store, rows, partial, now, execute, say, reread)
+        return done + tell_pnl(store, rows, now, say or (lambda text: None))
 
 
 def _run_once(store: Store, rows: list[dict], partial: bool, now: float, execute, say=None, reread=None) -> list[dict]:

@@ -4,7 +4,7 @@ window.Phone = (function () {
   const CHAINS = [["elysium", "Elysium"], ["rh", "Robinhood"], ["solana", "Solana"], ["bnb", "BNB"], ["ink", "Ink"], ["xlayer", "X Layer"]];
   const NAME = Object.fromEntries(CHAINS), THEN = "lpterm.then";
   const data = {}, el = id => document.getElementById(id);
-  let timer = null, view = "", loading = false;
+  let timer = null, view = "", loading = false, earned = null, earnedAt = 0;
 
   async function load() {
     if (loading || document.hidden) return;
@@ -31,15 +31,25 @@ window.Phone = (function () {
   function bar(p) {
     const d = rangeData(p);
     if (!d) return "";
-    return `<div class="ph-bar" role="img" aria-label="${esc(where(p))}, ${d.distance.toFixed(1)}% ke batas terdekat"><i></i><u style="left:${Math.min(97, Math.max(1, 20 + d.ratio * 60)).toFixed(1)}%"></u></div>`;
+    const lim = v => Number.isFinite(toNum(v)) ? Number(toNum(v).toPrecision(4)).toLocaleString("en-US", { maximumSignificantDigits: 4 }) : "";
+    // What the position is made of, as bins: under the price it holds the quote coin, above it the token.
+    const N = 30, now = Math.min(98.5, Math.max(1.5, 20 + d.ratio * 60));
+    const row = Array.from({ length: N }, (_, i) => { const x = (i + .5) / N * 100; return `<i${x > 20 && x < 80 ? ` class="${x < now ? "q" : "t"}"` : ""}></i>`; }).join("");
+    return `<div class="ph-bar" role="img" aria-label="${esc(where(p))}, ${d.distance.toFixed(1)}% ke batas terdekat">${row}<u style="left:${now.toFixed(1)}%"></u></div><div class="ph-range"><span>${lim(p.rangeMin)}</span><span>${where(p)}</span><span>${lim(p.rangeMax)}</span></div>`;
+  }
+  async function earnings() {
+    if (Date.now() - earnedAt < 60000) return;
+    earnedAt = Date.now();
+    try { earned = await window.PnlDays.spark(); paint(); } catch (e) { earnedAt = 0; }
   }
   function card({ c, p, pf, rule }) {
     const watch = stopWatch(p, rule, (pf.auto || {}).global || {}, pf.autoCheckSec || 60);
     return `<article class="ph-card ${rule.trouble ? "bad" : ""}" data-c="${c}" data-id="${esc(p.id)}">
-      <button class="ph-open" data-do="open"><span class="ph-row"><b>${esc(p.symbol)} / ${esc(p.quoteSymbol)}${p.ofPool > 1 ? ` #${p.nth}` : ""}</b><b class="${cls(p.pnlPct)}">${fmtPct(p.pnlPct, 1, true)}</b></span>
-        <span class="ph-sub">${NAME[c]} · ${dollars(p.valueUsd)} · ${where(p)} · fee ${dollars(p.feesUsd)}${p.staked ? " (di-stake)" : ""}</span></button>
-      ${bar(p)}${watch || `<div class="stopline off"><b>Tanpa stop loss.</b> Pasang lewat Atur.</div>`}
-      <div class="ph-btns"><button class="btn danger" data-do="swap">Tutup + jual</button><button class="btn" data-do="auto">Atur</button></div></article>`;
+      <button class="ph-open" data-do="open"><span class="ph-coin" aria-hidden="true">${esc(String(p.symbol || "?").slice(0, 2).toUpperCase())}</span>
+        <span class="ph-name"><b>${esc(p.symbol)}</b> <i>/ ${esc(p.quoteSymbol)}${p.ofPool > 1 ? ` #${p.nth}` : ""}</i><span class="ph-sub">${NAME[c]} · ${dollars(p.valueUsd)} · fee ${dollars(p.feesUsd)}${p.staked ? " (di-stake)" : ""}</span></span>
+        <span class="ph-pnl ${cls(p.pnlPct)}">${fmtPct(p.pnlPct, 1, true)}<small>${signed(p.pnlUsd)}</small></span></button>
+      ${bar(p) || `<div class="ph-range plain"><span>${where(p)}</span></div>`}${watch || `<div class="stopline off"><b>Tanpa stop loss.</b> Pasang lewat Atur.</div>`}${alertWatch(rule, (pf.auto || {}).global || {}) ? `<div class="ph-bell">${alertWatch(rule, (pf.auto || {}).global || {})}</div>` : ""}
+      <div class="ph-btns"><button class="btn" data-do="auto">Atur</button><button class="btn danger" data-do="swap">Tutup + jual</button></div></article>`;
   }
   function paint() {
     if (view === "notes") return paintNotes();
@@ -49,16 +59,19 @@ window.Phone = (function () {
     for (const [c] of got) for (const p of data[c].rows || []) all.push({ c, p, pf: data[c], rule: (data[c].auto?.rules || {})[p.id] || {} });
     all.sort((a, b) => rank(a) - rank(b) || (b.p.valueUsd || 0) - (a.p.valueUsd || 0));
     const sum = k => got.reduce((n, [c]) => n + (Number(data[c][k]) || 0), 0), value = all.reduce((n, x) => n + (Number(x.p.valueUsd) || 0), 0);
+    const pnl = sum("pnlUsd"), put = all.reduce((n, x) => n + (Number(x.p.depositUsd) || 0), 0);
     const bad = got.filter(([c]) => data[c].failed || data[c].error || data[c].partial || data[c].degraded), wait = CHAINS.length - got.length;
-    box.innerHTML = `<header class="ph-top"><h1>Posisi lo</h1><button class="btn" data-do="reload">${loading ? "Baca…" : "Muat ulang"}</button></header>
-      <div class="ph-sum"><div><small>Nilai</small><b>${dollars(value)}</b></div><div><small>PnL</small><b class="${cls(sum("pnlUsd"))}">${signed(sum("pnlUsd"))}</b></div><div><small>Fee</small><b>${dollars(sum("feesUsd"))}</b></div></div>
+    box.innerHTML = `<header class="sk-hero ${pnl > 0 ? "up" : pnl < 0 ? "down" : ""}"><div class="sk-head"><h1><svg class="sk-mark" viewBox="0 0 24 20" aria-hidden="true"><rect y="12" width="4" height="8" rx="1"/><rect x="5" y="6" width="4" height="14" rx="1"/><rect x="10" width="4" height="20" rx="1"/><rect x="15" y="4" width="4" height="16" rx="1"/><rect x="20" y="10" width="4" height="10" rx="1"/></svg>Posisi lo${all.length ? ` <span class="sk-chip">${all.length}</span>` : ""}</h1><button class="btn sk-round ${loading ? "spin" : ""}" data-do="reload" aria-label="${loading ? "Lagi baca" : "Muat ulang"}"><svg class="sk-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.3-4L3 9.5M3 4v5.5h5.5M4 13a8 8 0 0 0 14.3 4l2.7-2.5M21 20v-5.5h-5.5"/></svg></button></div>
+        <div class="sk-lab">PnL posisi terbuka${put > 0 ? `, ${fmtPct(pnl / put * 100, 1, true).replace(/<[^>]*>/g, "")} dari modal` : ""}</div><div class="sk-num">${signed(pnl)}</div>
+        <div class="sk-stats"><div><small>Nilai</small><b>${dollars(value)}</b></div><div><small>Fee</small><b>${dollars(sum("feesUsd"))}</b></div></div></header>
       ${bad.length ? `<p class="ph-note warn">${bad.map(([c, n]) => n).join(", ")} belum kebaca penuh, angkanya bisa kurang. Dicoba lagi sendiri.</p>` : ""}
       ${all.map(card).join("")}
+      ${earned && earned.n ? `<button class="sk-card sk-link" data-do="notes"><span><small>Untung bersih 30 hari</small><b class="${cls(earned.net)}">${earned.text}</b></span>${earned.html}<small>Kalender ›</small></button>` : ""}
       ${wait ? `<p class="ph-note">Baca ${wait} chain lagi…</p>` : !all.length && !bad.length ? `<div class="empty">Belum ada posisi terbuka di semua chain.<br><button class="btn go" data-do="pools">Cari pool</button></div>` : ""}`;
   }
   function paintNotes() {
     const box = el("viewNotes");
-    if (!box.firstChild) box.innerHTML = `<header class="ph-top"><h1>Catatan</h1></header><div id="notesMain"></div>
+    if (!box.firstChild) box.innerHTML = `<div id="notesMain"></div>
       <section class="ph-tools"><h2>Alat</h2><div>
         <button class="btn" data-click="reviewBtn">Review</button><button class="btn" data-click="riskBtn">Risiko</button><button class="btn" data-click="walletsBtn">Wallet lain</button>
         <button class="btn" data-click="swapBtn">Swap</button><button class="btn" data-click="cleanupBtn">Cleanup</button><button class="btn" data-do="activity">Aktivitas</button><button class="btn" data-openalerts>Alert pool <span data-alertcount class="hidden"></span></button>
@@ -95,7 +108,7 @@ window.Phone = (function () {
     clearInterval(timer);
     if (v !== "home" && v !== "notes") return;
     paint();
-    if (v === "home") { load(); timer = setInterval(load, 30000); }
+    if (v === "home") { load(); earnings(); timer = setInterval(load, 30000); }
   }
   document.addEventListener("click", e => {
     const b = e.target.closest("#viewHome [data-do], #viewNotes [data-do], #viewNotes [data-click]");
@@ -104,6 +117,7 @@ window.Phone = (function () {
     const what = b.dataset.do, at = b.closest("[data-id]");
     if (at) return go(at.dataset.c, at.dataset.id, what);
     if (what === "reload") return load().then(paint);
+    if (what === "notes") { scrollTo(0, 0); return setView("notes"); }
     if (what === "pools") return setView("pools");
     if (what === "activity") { activity.open = true; return activity.paint(); }
     if (what === "unit") return setUnit(state.unit === "usd" ? "eth" : "usd");
