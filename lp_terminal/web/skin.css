@@ -123,13 +123,13 @@ button.pd-day small { color: var(--sk-ink); }
   #viewHome .sk-stats { margin-top: 8px; padding-block: 8px; }
   #viewHome .sk-stats > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 7px; }
   #viewHome .sk-stats b { margin: 0; }
-  body:is([data-view=home], [data-view=notes]) { background: var(--sk-bg); }
-  body:is([data-view=home], [data-view=notes]) #ops { background: var(--sk-bg); border: 0; }
-  body:is([data-view=home], [data-view=notes]) #ops button { border: 0; border-radius: 10px; background: var(--sk-soft); color: var(--sk-ink); font: 700 12.5px var(--sk-font); padding: 4px 11px !important; }
-  body:is([data-view=home], [data-view=notes]) #ops #pauseAll { background: var(--sk-downbg); color: #ffb9a8; }
-  body:is([data-view=home], [data-view=notes]) #ops #pauseAll.resume { background: #26330f; color: var(--sk-lime); }
-  body:is([data-view=home], [data-view=notes]) #practiceBar { font: 750 11.5px/1.25 var(--sk-font); letter-spacing: .03em; color: var(--sk-down); }
-  body:is([data-view=home], [data-view=notes]) #practiceBar:not(.live) { color: #a5e8ff; }
+  body:is([data-view=home], [data-view=notes], .pos-one) { background: var(--sk-bg); }
+  body:is([data-view=home], [data-view=notes], .pos-one) #ops { background: var(--sk-bg); border: 0; }
+  body:is([data-view=home], [data-view=notes], .pos-one) #ops button { border: 0; border-radius: 10px; background: var(--sk-soft); color: var(--sk-ink); font: 700 12.5px var(--sk-font); padding: 4px 11px !important; box-shadow: none; }
+  body:is([data-view=home], [data-view=notes], .pos-one) #ops #pauseAll { background: var(--sk-downbg); color: var(--sk-down); }
+  body:is([data-view=home], [data-view=notes], .pos-one) #ops #pauseAll.resume { background: var(--sk-u1); color: var(--sk-lime); }
+  body:is([data-view=home], [data-view=notes], .pos-one) #practiceBar { font: 750 11.5px/1.25 var(--sk-font); letter-spacing: .03em; color: var(--sk-down); }
+  body:is([data-view=home], [data-view=notes], .pos-one) #practiceBar:not(.live) { color: var(--sk-ink); }
   .sk-link { display: flex; align-items: center; gap: 12px; width: calc(100% - 20px); margin: 0 10px 12px; text-align: left; border: 0; color: var(--sk-ink); font: inherit; cursor: pointer; padding: 12px 16px; }
   .sk-link > span { flex: 1; min-width: 0; }
   .sk-link small { display: block; font-size: 12.5px; color: var(--sk-mut); }
@@ -222,3 +222,121 @@ button.btn.go:disabled { background: var(--sk-soft); border-color: var(--sk-soft
 #signOff { background: var(--sk-coral); color: var(--sk-black); font: 800 15px var(--sk-font); border: 0; }
 .btn, .tab, .seg, .chip, .subnav button, #ops button, #rangeFilter button, dialog button { border-radius: 8px; }
 .lcard, .pcard, .tcard, .tbox, .dsec { border-radius: 14px; }
+
+/* ---- Satu posisi di HP (Task 1): satu slab PnL, range bins besar, fee vs IL, aksi, lalu Lainnya ---- */
+.pf-more-btn { display: none; }
+.pos-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 10px 4px; }
+.pos-top .backhome { margin: 0; }
+.pos-chain { display: inline-flex; align-items: center; gap: 7px; padding: 6px 11px; border-radius: 10px; background: var(--sk-card); color: var(--sk-ink); font: 700 13px var(--sk-font); }
+.pos-chain .cdot { width: 8px; height: 8px; border-radius: 2px; background: var(--accent); box-shadow: none; }
+@media (max-width: 760px) {
+  body.pos-one .top { display: none; }
+  body.pos-one #viewPortfolio { font-family: var(--sk-font); background: var(--sk-bg); color: var(--sk-ink); padding-bottom: 14px; }
+  body.pos-one #posTop { order: 0; padding: 4px 10px 6px; }
+  body.pos-one #backHome { background: var(--sk-soft); color: var(--sk-ink); border: 0; border-radius: 10px; font: 650 13.5px var(--sk-font); box-shadow: none; padding: 0 13px; }
+  body.pos-one #viewPortfolio > .tablewrap { order: 1; }
+  body.pos-one #pfCards { padding: 0 10px; display: flex; flex-direction: column; gap: 10px; }
+  body.pos-one:not(.pos-more) #pfCards .lcard:not(.picked) { display: none; }
+  body.pos-one #pfCards .lcard.picked { order: -1; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; display: flex; flex-direction: column; gap: 8px; }
+  body.pos-one .pf-more-btn { order: 2; display: flex; align-items: center; justify-content: space-between; width: calc(100% - 20px); margin: 10px 10px 0; padding: 12px 16px; border: 0; border-radius: 16px; background: var(--sk-card); color: var(--sk-ink); font: 700 14.5px/1.3 var(--sk-font); text-align: left; box-shadow: none; }
+  body.pos-one .pf-more-btn small { display: block; margin-top: 2px; font-weight: 500; font-size: 12.5px; color: var(--sk-mut); }
+  body.pos-one .pf-more-btn::after { content: ""; width: 9px; height: 9px; border: solid var(--sk-mut); border-width: 0 2px 2px 0; transform: rotate(45deg); margin: -3px 4px 0 8px; flex: none; }
+  body.pos-one .pf-more-btn[aria-expanded="true"]::after { transform: rotate(-135deg); margin-top: 4px; }
+  body.pos-one #viewPortfolio > .bar,
+  body.pos-one #pfClosed,
+  body.pos-one #viewPortfolio > .cleanrow,
+  body.pos-one #pfRules { order: 3; }
+  body.pos-one:not(.pos-more) #viewPortfolio > .bar,
+  body.pos-one:not(.pos-more) #pfClosed,
+  body.pos-one:not(.pos-more) #viewPortfolio > .cleanrow,
+  body.pos-one:not(.pos-more) #pfRules { display: none; }
+  body.pos-one.pos-more #viewPortfolio > .bar { margin: 8px 10px 0; padding: 12px 14px; border: 0; border-radius: 14px; background: var(--sk-card); }
+  body.pos-one.pos-more #wallet { background: var(--sk-well); border-color: var(--sk-line); color: var(--sk-ink); }
+  body.pos-one.pos-more #loadWallet { background: var(--sk-soft); border: 0; color: var(--sk-ink); box-shadow: none; }
+  body.pos-one.pos-more #viewPortfolio > .cleanrow { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 8px 10px 0; }
+  body.pos-one.pos-more #viewPortfolio > .cleanrow .btn { background: var(--sk-soft); color: var(--sk-ink); border: 0; border-radius: 10px; box-shadow: none; }
+  body.pos-one.pos-more #pfRules { margin: 8px 10px 0; padding: 10px 14px; color: var(--sk-mut); }
+
+  /* Slab PnL + 3 kartu kalem satu posisi */
+  .lcard.picked { font-family: var(--sk-font); color: var(--sk-ink); }
+  .lcard.picked .pos { color: var(--sk-up); }
+  .lcard.picked .neg { color: var(--sk-down); }
+  .lcard.picked .warn { color: var(--sk-warn); }
+  .lcard.picked .muted { color: var(--sk-mut); }
+  .lcard.picked :focus-visible { outline: 2px solid var(--sk-lime); outline-offset: 2px; }
+  .lcard.picked .pos-slab { margin: 0; padding: 10px 15px 0; border-radius: 16px; }
+  .lcard.picked .pos-slab .sk-head { min-height: 30px; gap: 8px; }
+  .lcard.picked .pos-slab .sk-head h1 { font: 820 18px/1.2 var(--sk-font); font-stretch: 112%; min-width: 0; overflow-wrap: anywhere; }
+  .lcard.picked .pos-slab .sk-head i { font-style: normal; font-weight: 600; font-stretch: 100%; font-size: 14px; }
+  .lcard.picked .pos-slab-sub { margin-top: 2px; font-size: 12.5px; font-weight: 600; line-height: 1.35; color: var(--sk-black); overflow-wrap: anywhere; }
+  .lcard.picked .pos-slab .sk-lab { margin-top: 6px; font-size: 13px; }
+  .lcard.picked .pos-slab .sk-num { margin: 0 0 4px -2px; font-size: clamp(32px, 10.5vw, 42px); line-height: 1.06; }
+  .lcard.picked .pos-slab .sk-stats { margin: 8px -15px 0; padding: 8px 15px 10px; }
+  .lcard.picked .pos-slab .sk-stats b { font-size: 15.5px; }
+  .lcard.picked .pos-sec { padding: 12px 14px; border-radius: 16px; background: var(--sk-card); }
+  .lcard.picked .pos-sec-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+  .lcard.picked .pos-sec-head > span { flex: none; font-size: 12.5px; font-weight: 650; color: var(--sk-mut); }
+  .lcard.picked .pos-sec-head .lc3 { margin: 0; min-width: 0; font-size: 12.5px; text-align: right; overflow-wrap: anywhere; }
+  .lcard.picked .badge { border-radius: 6px; padding: 2px 7px; font-size: 11.5px; font-weight: 750; background: var(--sk-well); border-color: var(--sk-line); }
+  .lcard.picked .badge.OPEN { color: var(--sk-up); }
+  .lcard.picked .badge.CAREFUL { color: var(--sk-warn); }
+  .lcard.picked .badge.WAIT { color: var(--sk-down); background: var(--sk-downbg); border-color: var(--sk-downbg); }
+  .lcard.picked .badge.SKIP { color: var(--sk-mut); }
+  .lcard.picked .pos-rviz { margin: 0; font-family: var(--sk-font); font-size: 13px; }
+  .lcard.picked .pos-rviz-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+  .lcard.picked .pos-rviz-top b { font-size: 15.5px; font-weight: 760; color: var(--sk-ink); }
+  .lcard.picked .pos-rviz-top span { font-size: 12.5px; font-weight: 650; }
+  .lcard.picked .pos-rviz svg { height: 38px; margin: 2px 0 6px; }
+  .lcard.picked .pos-rviz svg + .pos-lims { padding: 0; }
+  .lcard.picked .pos-lims { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 10px; font-size: 12.5px; color: var(--sk-mut); }
+  .lcard.picked .pos-lims > span { min-width: 0; }
+  .lcard.picked .pos-lims > span.r { text-align: right; }
+  .lcard.picked .pos-lims small { display: inline; margin-right: 4px; color: var(--sk-mut); font-size: 12px; }
+  .lcard.picked .pos-lims b { color: var(--sk-ink); font-weight: 700; }
+  .lcard.picked .pos-lims em { font-style: normal; font-weight: 650; color: var(--sk-mut); margin-left: 2px; }
+  .lcard.picked .pos-fee-body { margin: 0; font-family: var(--sk-font); }
+  .lcard.picked .pos-fee-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  .lcard.picked .pos-fee-head > span:first-child { font-size: 12.5px; font-weight: 650; color: var(--sk-mut); }
+  .lcard.picked .cover { margin: 0; padding: 3px 8px; border: 0; border-radius: 6px; background: var(--sk-well); font-size: 12px; font-weight: 700; }
+  .lcard.picked .pos-fee .sk-stats b { font-size: 15.5px; }
+  .lcard.picked .pos-meta { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--sk-line); font-size: 12.5px; color: var(--sk-mut); }
+  .lcard.picked .pos-meta .sub { display: inline; font-size: 12.5px; color: var(--sk-mut); }
+  .lcard.picked .pos-act .stopline { margin: 0 0 8px; padding: 8px 11px; border-radius: 10px; background: var(--sk-well); font-size: 13px; line-height: 1.4; color: var(--sk-ink); }
+  .lcard.picked .pos-act .stopline.ok b { color: var(--sk-up); }
+  .lcard.picked .pos-act .stopline.off b { color: var(--sk-warn); }
+  .lcard.picked .pos-act .stopline.bad { background: var(--sk-downbg); }
+  .lcard.picked .pos-act .stopline.bad b { color: var(--sk-down); }
+  .lcard.picked .pos-act .ph-bell { margin: 0 0 8px; padding: 7px 11px; border-radius: 10px; background: var(--sk-well); font-size: 12.5px; color: var(--sk-ink); }
+  .lcard.picked .pos-resume { width: 100%; margin: 0 0 8px; }
+  .lcard.picked .lbtns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0; }
+  .lcard.picked .btn { font-family: var(--sk-font); font-weight: 680; font-size: 14px; min-height: 46px; padding: 0 12px; border: 0; border-radius: 10px; background: var(--sk-soft); color: var(--sk-ink); box-shadow: none; }
+  .lcard.picked .btn:hover:not(:disabled) { background: var(--sk-soft); border: 0; color: var(--sk-ink); box-shadow: none; }
+  .lcard.picked .btn.danger,
+  .lcard.picked button[data-act="swap"],
+  .lcard.picked button[data-act="close"] { background: var(--sk-downbg); border: 0; color: var(--sk-down); box-shadow: none; }
+  .lcard.picked .btn.danger:hover:not(:disabled),
+  .lcard.picked button[data-act="swap"]:hover:not(:disabled),
+  .lcard.picked button[data-act="close"]:hover:not(:disabled) { background: var(--sk-downbg); border: 0; color: var(--sk-down); box-shadow: none; }
+  .lcard.picked button[data-act="claim"],
+  .lcard.picked button[data-act="auto"],
+  .lcard.picked button[data-act="reenter"],
+  .lcard.picked button[data-act="depth"],
+  .lcard.picked button[data-act="flip"] { background: var(--sk-soft); border: 0; color: var(--sk-ink); box-shadow: none; }
+  .lcard.picked button[data-act="depth"].on { background: var(--sk-ink); color: var(--sk-black); }
+  .lcard.picked .btn:disabled { opacity: .4; background: var(--sk-soft); color: var(--sk-mut); border: 0; }
+  .lcard.picked .pos-sub { margin-top: 10px; padding-top: 6px; border-top: 1px solid var(--sk-line); }
+  .lcard.picked .pos-sub > summary { cursor: pointer; list-style: none; display: flex; align-items: center; justify-content: space-between; min-height: 44px; font-size: 13.5px; font-weight: 650; color: var(--sk-mut); user-select: none; }
+  .lcard.picked .pos-sub > summary::-webkit-details-marker { display: none; }
+  .lcard.picked .pos-sub > summary::after { content: ""; width: 8px; height: 8px; border: solid var(--sk-mut); border-width: 0 2px 2px 0; transform: rotate(45deg); margin: -3px 4px 0 0; flex: none; }
+  .lcard.picked .pos-sub[open] > summary { color: var(--sk-ink); }
+  .lcard.picked .pos-sub[open] > summary::after { transform: rotate(-135deg); margin-top: 4px; }
+  .lcard.picked .pos-sub-btns { margin-top: 8px; }
+  .lcard.picked .pos-info { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 10px; padding: 9px 11px; border-radius: 10px; background: var(--sk-well); font-size: 12.5px; color: var(--sk-mut); }
+  .lcard.picked .pos-info b { color: var(--sk-ink); }
+  .lcard.picked .pos-info a { color: var(--sk-ink); text-decoration: underline; text-underline-offset: 3px; font-weight: 650; }
+  .lcard.picked .pos-auto-wrap { margin-top: 8px; }
+  .lcard.picked .pos-auto-wrap select { background: var(--sk-well); border: 1px solid var(--sk-line); border-radius: 10px; color: var(--sk-ink); font-family: var(--sk-font); }
+  .lcard.picked .pos-auto-wrap .linkbtn { background: var(--sk-soft); border: 0; border-radius: 10px; color: var(--sk-ink); padding: 0 12px; font-size: 13px; font-weight: 650; }
+  .lcard.picked .depthbox { margin: 10px 0 0; }
+  .lcard.picked .dwrap { background: var(--sk-well); border-color: var(--sk-line); }
+}

@@ -79,6 +79,24 @@ window.Phone = (function () {
         <button class="btn" data-click="keyBtn">Trading wallet</button><button class="btn" data-do="unit">Ganti $ / koin</button></div></section>`;
     window.NetJournal.show(el("notesMain"));
   }
+  function setMore(open) {
+    const on = !!open;
+    document.body.classList.toggle("pos-more", on);
+    const b = el("pfMoreBtn");
+    if (b) b.setAttribute("aria-expanded", String(on));
+  }
+  function setFocus(on) {
+    const one = !!on && narrow();
+    document.body.classList.toggle("pos-one", one);
+    if (!one) setMore(false);
+    el("pfMoreBtn")?.classList.toggle("hidden", !one);
+    const ch = el("posChain");
+    if (ch) {
+      ch.classList.toggle("hidden", !one);
+      const lbl = ch.querySelector("b");
+      if (lbl) lbl.textContent = NAME[chainId()] || chainId();
+    }
+  }
   // The card of one position, on its own chain. Another chain needs a reload; what was tapped waits for that, a minute at most.
   function go(c, id, act) {
     if (c !== chainId()) {
@@ -86,13 +104,21 @@ window.Phone = (function () {
       return window.__lpSwitchChain(c);
     }
     desk.filter = "all";
+    api.picked = id;
+    setFocus(true);
     setView("portfolio");
     const run = () => {
       api.picked = id;
+      setFocus(true);
       renderPortfolio();
-      const at = [...document.querySelectorAll("#pfCards [data-act=close]")].find(b => b.dataset.id === id)?.closest(".lcard"), p = rowOf(id);
-      if (!p) return toast("Posisi ini nggak kebaca lagi, mungkin sudah ketutup.");
-      at?.scrollIntoView({ block: "start" });
+      const p = rowOf(id);
+      if (!p) {
+        api.picked = null;
+        setFocus(false);
+        renderPortfolio();
+        return toast("Posisi ini nggak kebaca lagi, mungkin sudah ketutup.");
+      }
+      scrollTo(0, 0);
       if (act === "swap") swapPos(p);
       if (act === "auto") openAuto(p);
     };
@@ -106,6 +132,12 @@ window.Phone = (function () {
   function show(v) {
     view = v;
     clearInterval(timer);
+    if (v !== "portfolio") {
+      api.picked = null;
+      setFocus(false);
+    } else {
+      setFocus(!!api.picked);
+    }
     if (v !== "home" && v !== "notes") return;
     paint();
     if (v === "home") { load(); earnings(); timer = setInterval(load, 30000); }
@@ -123,9 +155,23 @@ window.Phone = (function () {
     if (what === "unit") return setUnit(state.unit === "usd" ? "eth" : "usd");
     if (what === "auto-settings") return state.pf ? openAutoSettings() : toast("Portfolio belum kebaca, coba lagi sebentar.");
   });
-  el("backHome").onclick = () => { setView("home"); scrollTo(0, 0); };
+  el("backHome").onclick = () => { api.picked = null; setFocus(false); setView("home"); scrollTo(0, 0); };
+  if (el("pfMoreBtn")) el("pfMoreBtn").onclick = () => setMore(!document.body.classList.contains("pos-more"));
+  el("rangeFilter")?.addEventListener("click", e => {
+    if (!e.target.closest("button") || !document.body.classList.contains("pos-one")) return;
+    api.picked = null;
+    setFocus(false);
+    renderPortfolio();
+  });
   el("filtBtn").onclick = () => el("filtBtn").setAttribute("aria-expanded", String(document.body.classList.toggle("filt")));
-  matchMedia("(max-width: 760px)").addEventListener("change", e => { if (!e.matches && view === "home") setView("portfolio"); });
-  const api = { show, resume, paint, picked: null };
+  matchMedia("(max-width: 760px)").addEventListener("change", e => {
+    if (!e.matches) {
+      setFocus(false);
+      if (view === "home") setView("portfolio");
+    } else if (view === "portfolio" && api.picked) {
+      setFocus(true);
+    }
+  });
+  const api = { show, resume, paint, syncFocus: () => setFocus(!!api.picked), picked: null };
   return api;
 })();

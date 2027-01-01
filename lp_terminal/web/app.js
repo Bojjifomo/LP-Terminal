@@ -1440,7 +1440,7 @@ function matchesPosition(p,rules) {
   }
 }
 // Bins: under the price the position holds the quote coin, above it the token.
-function rangeStrip(p) {
+function rangeStrip(p, big = false) {
   const d=rangeData(p);
   if (!d) return '<div class="rangeViz muted">Harga atau batas belum tersedia</div>';
   const x=Math.min(232,Math.max(8,24+d.ratio*192));
@@ -1448,23 +1448,41 @@ function rangeStrip(p) {
     (d.inside?"% ke OOR":"% ke batas");
   const fmt=v=>Number(v.toPrecision(5)).toString();
   const color=d.inside?(d.distance<=5?"warn":"pos"):"neg";
+  if (big) {
+    const loPct=(d.lo-d.px)/d.px*100, hiPct=(d.hi-d.px)/d.px*100;
+    const dp=v=>`${v>0?"+":v<0?"-":""}${Math.abs(v)<.05 && v!==0?"<0.1":Math.abs(v).toFixed(1)}%`;
+    return `<div class="rangeViz pos-rviz ${color}"><div class="pos-rviz-top"><b>${fmt(d.px)} ${esc(d.unit)}</b><span>${esc(label)}</span></div>
+      <svg role="img" aria-label="${esc(label)}" viewBox="0 0 240 40">
+        ${Array.from({ length: 28 }, (_, k) => { const at = 8 + k * 8, held = at >= 24 && at < 216; return `<rect x="${at}" y="${held ? 5 : 28}" width="6.2" height="${held ? 28 : 5}" rx="1.2" class="${!held ? "rb-out" : at + 3 < x ? "rb-q" : "rb-t"}"/>`; }).join("")}
+        <path d="M${x} 2V38" class="rb-at"/>
+      </svg><div class="pos-lims"><span><small>Bawah</small><b>${fmt(d.lo)}</b> <em>${dp(loPct)}</em></span><span class="r"><small>Atas</small><b>${fmt(d.hi)}</b> <em>${dp(hiPct)}</em></span></div></div>`;
+  }
   return `<div class="rangeViz ${color}"><div><b>${fmt(d.px)} ${esc(d.unit)}</b><span>${esc(label)}</span></div>
     <svg role="img" aria-label="${esc(label)}" viewBox="0 0 240 22">
       ${Array.from({ length: 28 }, (_, k) => { const at = 8 + k * 8, held = at >= 24 && at < 216; return `<rect x="${at}" y="${held ? 4 : 17}" width="6.4" height="${held ? 16 : 3}" rx="1" class="${!held ? "rb-out" : at + 3 < x ? "rb-q" : "rb-t"}"/>`; }).join("")}
       <path d="M${x} 1V21" class="rb-at"/>
     </svg><div class="muted"><span>${fmt(d.lo)}</span><span>${fmt(d.hi)}</span></div></div>`;
 }
-function breakdown(p) {
+function breakdown(p, wide = false) {
   // Signed LP minus hold, excluding fees. Never infer IL from absolute PnL.
   const il=Number.isFinite(toNum(p.ilUsd))?Number(p.ilUsd):
     Number.isFinite(toNum(p.holdUsd)) && p.holdUsd>0 ? p.valueUsd-p.holdUsd : null;
   const known=il!==null && Number.isFinite(toNum(p._fees));
   const margin=known?Number(p._fees)+p.claimedUsd+il:null;
   const money=v=>Number.isFinite(toNum(v))?fmtUsd(Number(v)):"—";
+  const signedMoney=v=>Number.isFinite(toNum(v))?(Number(v)>0?"+":"")+fmtUsd(Number(v)):"—";
+  const cover=`<span class="cover ${known?(margin>=0?"pos":"warn"):"muted"}" title="Fee claimed + unclaimed dibanding IL">
+    ${known?(margin>=0?"Fee menutup IL":"Kurang "+money(-margin)):"IL · basis hold belum tersedia"}</span>`;
+  if (wide) {
+    const feeTot=Number.isFinite(toNum(p._fees))?Number(p._fees)+(Number(p.claimedUsd)||0):null;
+    return `<div class="breakdown pos-fee-body"><div class="pos-fee-head"><span>Fee vs IL</span>${cover}</div>
+      <div class="sk-stats"><div><small>Fee${p.claimedUsd?" total":""}</small><b class="${feeTot>0?"pos":""}">${signedMoney(feeTot)}</b></div>
+        <div><small>IL</small><b class="${il<0?"neg":il>0?"pos":""}">${signedMoney(il)}</b></div>
+        <div><small>Selisih</small><b class="${known?(margin>=0?"pos":"neg"):"muted"}">${signedMoney(margin)}</b></div></div></div>`;
+  }
   return `<div class="breakdown"><div>Unclaimed <b>${money(p._fees)}</b> · IL <b>${money(il)}</b></div>
     <div>Net PnL <b>${money(p._net)}</b></div>
-    <span class="cover ${known?(margin>=0?"pos":"warn"):"muted"}" title="Fee claimed + unclaimed dibanding IL">
-    ${known?(margin>=0?"Fee menutup IL":"Kurang "+money(-margin)):"IL · basis hold belum tersedia"}</span></div>`;
+    ${cover}</div>`;
 }
 function paintRPC() {
   const p=state.pf, el=$("#rpcHealth");
@@ -1764,6 +1782,10 @@ function renderPortfolio() {
   const fmtPosId = id => { const s = String(id || ""); return s.length > 14 ? short(s) : "#" + s; };
   const rulesMap = (pf.auto && pf.auto.rules) || {};
   const filtered=(pf.rows || []).filter(p=>matchesPosition(p,rulesMap));
+  if (window.Phone?.picked && desk.filter === "all" && !filtered.some(p => p.id === window.Phone.picked)) {
+    window.Phone.picked = null;
+    window.Phone.syncFocus?.();
+  }
   $("#matched").textContent=filtered.length+" / "+(pf.rows||[]).length;
   if (!filtered.length && pf.rows?.length) {
     $("#pfEmpty").classList.remove("hidden");
@@ -1813,10 +1835,47 @@ function renderPortfolio() {
     const res = busy ? `<div class="res rowres muted">⏳ ${esc(busy)}</div>` : note ? `<div class="res rowres ${note.ok ? "" : "neg"}">${note.html}</div>` : "";
     const rRule = rulesMap[p.id];
     const mobAutoLbl = rRule && rRule.status === "armed" ? "⚙ Auto rules · nyala ▾" : "⚙ Auto rules (off) ▾";
-    cards.push(`<div class="lcard${window.Phone?.picked === p.id ? " picked" : ""}"><div class="lc1"><div><b class="psym">${head}</b><div class="sub">${sub}</div>${apyLine}${realLine}</div>
-      <div class="r"><div class="pnlbig ${cls(p.pnlUsd)}">${p.pnlUsd > 0 ? "+" : ""}${mU(p.pnlUsd)}</div><div class="sub"><span class="${cls(p.pnlPct)}">${fmtPct(p.pnlPct, 2, true)}</span></div></div></div>
-      <div class="lc2"><span><small>nilai</small>${mU(p.valueUsd)}</span><span><small>fee</small>${mU(p.feesUsd)}</span><span><small>deposit</small>${dep}</span><span><small>mcap</small>${mcapFmt(p.mcapUsd)}</span></div>
-      ${rangeStrip(p)}${breakdown(p)}${depthBox(p)}<div class="lc3">${status}</div>${stopWatch(p, rRule || {}, g)}<div class="lbtns">${btns}</div>${res}<details class="mob-auto"><summary>${mobAutoLbl}</summary>${autoCell(p)}</details></div>`);
+    const isPicked = window.Phone?.picked === p.id;
+    if (isPicked) {
+      const slabTone = p.pnlUsd > 0 ? "up" : p.pnlUsd < 0 ? "down" : "";
+      const slabTags = [p.kind === "tight" && "tight", p.kind === "ask" && "ask", p.staked && "di-stake", pg && `PING #${pg.rank}`].filter(Boolean);
+      const watchLine = stopWatch(p, rRule || {}, g) || `<div class="stopline off"><b>Tanpa stop loss.</b> Pasang lewat Atur.</div>`;
+      const bellLine = alertWatch(rRule || {}, g);
+      const resumeBtn = (rRule && (rRule.status === "failed" || rRule.status === "attention"))
+        ? `<button class="btn pos-resume" data-act="resume" data-id="${p.id}">${rRule.status === "failed" ? "Coba lagi auto" : "Sudah dicek, lanjutkan auto"}</button>` : "";
+      const pnlPctTxt = isFinite(toNum(p.pnlPct)) ? fmtPct(p.pnlPct, 2, true) : "";
+      const subActs = `<button class="btn" data-act="reenter" data-id="${p.id}" ${dis} title="Close + jual token ke ${esc(p.quoteSymbol)} + buka lagi range yang sama (${esc(p.quoteSymbol)} saja) di harga sekarang">Re-entry</button>
+        <button class="btn ${state.depthOpen[p.id] ? "on" : ""}" data-act="depth" data-id="${p.id}" title="Liquidity depth pool di sekitar posisi ini">Depth</button>${flipBtn(p, dis)}`;
+      cards.push(`<div class="lcard picked">
+        <header class="sk-hero pos-slab ${slabTone}">
+          <div class="sk-head"><h1>${esc(p.symbol)} <i>/ ${esc(p.quoteSymbol)}${p.ofPool > 1 ? ` #${p.nth}` : ""}</i></h1>${slabTags.length ? `<span class="sk-chip">${esc(slabTags.join(" · "))}</span>` : ""}</div>
+          <div class="pos-slab-sub">${esc(sub)}</div>
+          <div class="sk-lab">PnL posisi${pnlPctTxt ? ` · ${pnlPctTxt}` : ""}</div>
+          <div class="sk-num">${p.pnlUsd > 0 ? "+" : ""}${mU(p.pnlUsd)}</div>
+          <div class="sk-stats"><div><small>Nilai</small><b>${mU(p.valueUsd)}</b></div><div><small>Deposit</small><b>${dep}</b></div><div><small>Fee</small><b>${mU(p.feesUsd)}</b></div></div>
+        </header>
+        <section class="sk-card pos-sec pos-range"><div class="pos-sec-head"><span>Range posisi</span><div class="lc3">${status}</div></div>${rangeStrip(p, true)}</section>
+        <section class="sk-card pos-sec pos-fee">${breakdown(p, true)}${realLine ? `<div class="pos-meta">${realLine}</div>` : ""}</section>
+        <section class="sk-card pos-sec pos-act">${watchLine}${bellLine ? `<div class="ph-bell">${bellLine}</div>` : ""}${resumeBtn}
+          <div class="lbtns">
+            <button class="btn danger" data-act="swap" data-id="${p.id}" ${dis} title="Close + jual token ke ${inkLike() ? swapTo(p) : esc(p.quoteSymbol)}">Tutup + jual</button>
+            <button class="btn danger" data-act="close" data-id="${p.id}" ${dis}>${exit ? "Exit → tutup" : "Tutup"}</button>
+            <button class="btn" data-act="claim" data-id="${p.id}" ${p.feesUsd > 0 && !busy ? "" : "disabled"}>Claim</button>
+            <button class="btn" data-act="auto" data-id="${p.id}">Atur</button>
+          </div>${res}${state.depthOpen[p.id] ? depthBox(p) : ""}
+          <details class="pos-sub"${state.depthOpen[p.id] ? " open" : ""}><summary>Aksi lain &amp; info pool</summary>
+            <div class="lbtns pos-sub-btns">${subActs}</div>
+            <div class="pos-info"><span>Mcap <b>${mcapFmt(p.mcapUsd)}</b></span>${apyLine ? `<span>${apyLine}</span>` : ""}<a href="${poolUrl(p.pool)}" target="_blank" rel="noopener">Lihat pool ↗</a></div>
+            <div class="pos-auto-wrap">${autoCell(p)}</div>
+          </details>
+        </section>
+      </div>`);
+    } else {
+      cards.push(`<div class="lcard"><div class="lc1"><div><b class="psym">${head}</b><div class="sub">${sub}</div>${apyLine}${realLine}</div>
+        <div class="r"><div class="pnlbig ${cls(p.pnlUsd)}">${p.pnlUsd > 0 ? "+" : ""}${mU(p.pnlUsd)}</div><div class="sub"><span class="${cls(p.pnlPct)}">${fmtPct(p.pnlPct, 2, true)}</span></div></div></div>
+        <div class="lc2"><span><small>nilai</small>${mU(p.valueUsd)}</span><span><small>fee</small>${mU(p.feesUsd)}</span><span><small>deposit</small>${dep}</span><span><small>mcap</small>${mcapFmt(p.mcapUsd)}</span></div>
+        ${rangeStrip(p)}${breakdown(p)}${depthBox(p)}<div class="lc3">${status}</div>${stopWatch(p, rRule || {}, g)}<div class="lbtns">${btns}</div>${res}<details class="mob-auto"><summary>${mobAutoLbl}</summary>${autoCell(p)}</details></div>`);
+    }
     return `<tr class="${busy ? "busy" : ""}"><td><span class="sym">${head}</span><span class="sub">${sub}</span>${apyLine}</td><td class="r">${pnl}${breakdown(p)}</td><td>${rangeStrip(p)}</td><td>${status}</td>
       <td>${btns}${res}${autoCell(p)}<a href="${poolUrl(p.pool)}" target="_blank" rel="noopener">dex ↗</a></td></tr>
       ${state.depthOpen[p.id] ? `<tr class="depthrow"><td colspan="5">${depthBox(p)}</td></tr>` : ""}`;
