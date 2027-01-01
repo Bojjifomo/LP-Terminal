@@ -501,7 +501,7 @@ const trade = {
   },
   async call(url, body, summary="") {
     if (this.info && this.info.pin && !this.info.local && !this.pin) {
-      const p = prompt("PIN trading (ELYSIUM_WEB_PIN):");
+      const p = prompt("PIN trading (LP_WEB_PIN):");
       if (!p) throw new Error("dibatalin");
       this.pin = p;
     }
@@ -519,7 +519,7 @@ const trade = {
       }
       const payload = Object.assign({}, body, { pin: this.pin }, isLongTrade ?
         { async:true, expectedPractice:this.info.practice } : {});
-      const init = await getJson(url, { method: "POST", headers: { "Content-Type": "application/json", "X-ELY-Trade": "1" },
+      const init = await getJson(url, { method: "POST", headers: { "Content-Type": "application/json", "X-LP-Trade": "1" },
         body: JSON.stringify(payload) }, isLongTrade ? 30000 : 900000);
       if (!init || !init.pending || !init.jobId) return init;
       const deadline = Date.now() + 900000;
@@ -1735,7 +1735,7 @@ function renderPortfolio() {
   const lefts = pf.leftovers || [];
   $("#pfLeft").classList.toggle("hidden", !lefts.length);
   $("#pfLeft").innerHTML = lefts.length ? `<span class="muted">💩 token sisa dari close:</span> ` + lefts.map(l =>
-    `<span class="${l.status === "failed" ? "neg" : l.status === "done" ? "muted" : "warn"}">${esc(tokLbl(l))}: ${esc(l.msg || l.status)}</span>`).join(" · ")
+    `<span class="${l.status === "failed" ? "neg" : ["done", "gone"].includes(l.status) ? "muted" : "warn"}">${esc(tokLbl(l))}: ${esc(l.msg || l.status)}</span>`).join(" · ")
     + (lefts.some(l => l.status === "failed") ? ` · <span class="muted">pakai Cleanup</span>` : "") : "";
   const ap = $("#autoPause");
   if (ap) ap.onclick = () => setAutoGlobal({ paused: !g.paused });

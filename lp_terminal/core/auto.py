@@ -758,6 +758,8 @@ def _run_once(store: Store, rows: list[dict], partial: bool, now: float, execute
                 patch = {"status": "failed", "msg": "Revert di chain. Auto berhenti agar gas tidak terpakai lagi."}
             elif res.get("sent") or res.get("retryable") is not True or res.get("sent") is not False:
                 patch = {"status": "attention", "msg": f"berhenti di tengah: {err}. Token mungkin ada di wallet. Tidak diulang otomatis."}
+                if res.get("saleQueued"):                 # only the sale is tried again, never the close
+                    patch["msg"] = str(res.get("error"))[:240]
             elif stop:                                    # nothing was sent: a stop never gives up
                 patch = {"status": "armed", "msg": f"belum nutup, sudah {fails}× nyoba: {err}"}
             elif fails >= MAX_FAILS:

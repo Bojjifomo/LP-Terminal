@@ -197,7 +197,7 @@ def _pf_view(pf: dict) -> dict:
     tw = node.trade_wallet() if node.key_configured() else {}
     if tw.get("ok") and tw.get("address", "").lower() == pf.get("wallet") and not pf.get("partial"):
         store.adopt_legacy(pf["rows"], time.time())
-    left = [v for v in leftovers().values() if v.get("status") != "done" or time.time() - (v.get("checkedAt") or v.get("at") or 0) < 6 * 3600]
+    left = [v for v in leftovers().values() if v.get("status") not in ("done", "gone") or time.time() - (v.get("checkedAt") or v.get("at") or 0) < 6 * 3600]
     return {**pf, "auto": store.view(), "autoCheckSec": _auto_check_sec(), "practice": practice_mode(), "leftovers": left,
             "tpChoices": list(TP_CHOICES)}
 
@@ -394,7 +394,7 @@ def leftovers() -> dict:
 
 
 def queue_leftover(res: dict, row: dict) -> bool:
-    if res.get("requiresAttention"):
+    if res.get("requiresAttention") and not res.get("retrySale"):    # the sale may still land: never a second one
         return False
     left = res.get("leftover")
     if res.get("dryRun") or not left or not left.get("amount") or int(left["amount"]) <= 0:
@@ -403,11 +403,61 @@ def queue_leftover(res: dict, row: dict) -> bool:
     with _left_lock:
         d = leftovers()
         d[k] = {"pool": left["pool"], "token": left["token"], "symbol": row.get("symbol"), "amount": str(left["amount"]),
-                "tries": 0, "status": "selling", "at": time.time(),
+                "tries": 0, "status": "selling", "at": time.time(), "id": row.get("id"),
                 "msg": f"closed, token belum kejual ({(res.get('saleError') or 'sebagian sisa')[:100]}): dicoba jual lagi tiap cek"}
         _jsave("leftovers.json", d)
     notify(f"⚠ {row.get('symbol')}: posisi ketutup tapi token belum kejual. Dicoba lagi tiap cek, maks {SELL_TRIES}x.")
     return True
+
+
+def _say_queued(res: dict) -> None:
+    """The result stays "needs a look" (the position is closed, the token is not sold) and says what happens next."""
+    res.update(saleQueued=True, error=f"Posisi sudah ketutup, token belum kejual. Dijual ulang otomatis tiap cek, maks {SELL_TRIES}x.")
+
+
+def retry_queued(sell, max_age: float = 86400) -> list[dict]:
+    """Sell what a close left behind, through LP Terminal's own guarded trade. sell(entry) -> result. Returns what was sold.
+
+    One sale per call, the one that waited longest: the auto rules must not wait for a row of them. Stops for good as soon as an outcome is not certain, so nothing is ever sold twice."""
+    with _left_lock:
+        d, now = leftovers(), time.time()
+        old = [v for v in d.values() if v.get("status") == "selling" and now - float(v.get("at") or 0) >= max_age]
+        for v in old:
+            v.update(status="failed", checkedAt=now, msg="belum kejual dalam 24 jam, nggak dicoba lagi. Pakai Cleanup.")
+        if old:
+            _jsave("leftovers.json", d)
+        todo = sorted(((k, v) for k, v in d.items() if v.get("status") == "selling"), key=lambda x: x[1].get("checkedAt") or x[1]["at"])[:1]
+    sold = []
+    for k, v in todo:
+        res = sell(v)
+        if res.get("dryRun") or res.get("sent") is False and (res.get("locked") or res.get("notReady")):
+            continue                                     # busy wallet or a bad connection: not a try
+        tries = int(v.get("tries") or 0) + 1
+        left = res.get("left")
+        rest = int(left) if left is not None and str(left).isdigit() else 0
+        if res.get("ok") and not rest:
+            new = {"status": "done", "msg": f"token dijual (percobaan {tries})"}
+        elif rest and res.get("status") == "partial" and res.get("hash") and tries < SELL_TRIES:
+            new = {"amount": str(rest), "msg": f"sebagian kejual, sisa dicoba lagi ({tries}/{SELL_TRIES})"}
+        elif res.get("sent") is False and not res.get("requiresAttention") and tries < SELL_TRIES:
+            new = {"msg": f"belum kejual (coba {tries}/{SELL_TRIES}): {(res.get('error') or '')[:100]}"}
+        elif res.get("sent") is False and not res.get("requiresAttention") and "nggak ada saldo" in str(res.get("error")):
+            new = {"status": "gone", "msg": "token sudah nggak ada di wallet"}
+        elif res.get("sent") is False and not res.get("requiresAttention"):
+            new = {"status": "failed", "msg": f"gagal dijual {tries}x: {(res.get('error') or '')[:120]}. Pakai Cleanup."}
+        else:
+            new = {"status": "failed", "msg": "hasil jual belum pasti. Cek wallet dulu, lalu pakai Cleanup kalau token masih ada."}
+        with _left_lock:
+            d = leftovers()
+            if k not in d or d[k].get("at") != v.get("at"):
+                continue
+            d[k].update(new, tries=tries, checkedAt=time.time())
+            _jsave("leftovers.json", d)
+        if new.get("status") in ("done", "failed"):
+            notify(f"{'✅' if new['status'] == 'done' else '❌'} {v.get('symbol')}: {new['msg']}")
+        if new.get("status") == "done":
+            sold.append(v)
+    return sold
 
 
 def retry_sells(cfg: dict, wallet: str) -> None:
@@ -491,7 +541,9 @@ def do_exit(row: dict, wallet: str, cfg: dict, auto_: bool = False) -> dict:
     res = run_trade("reenter.mjs", args, wallet, 900, pool=row["pool"], kind="closeswap", auto_=auto_,
                     symbol=row.get("symbol"), title=f"Close + swap {row.get('symbol')}")
     if not res.get("ok") and queue_leftover(res, row):
-        if auto_:
+        if res.get("requiresAttention"):
+            _say_queued(res)
+        elif auto_:
             res.update(ok=True, note=f"closed; token belum kejual, dicoba lagi tiap cek (maks {SELL_TRIES}x)")
         else:
             res["note"] = f"closed; swap gagal ({res.get('saleError') or 'coba Swap manual'}) — masuk antrean auto-retry"
@@ -507,7 +559,8 @@ def do_reentry(row: dict, wallet: str, cfg: dict, auto_: bool = False) -> dict:
     args = ["--pool", row["pool"], "--ids", _ids(row), "--maxloss", str(cfg["trade"]["maxLossPct"]), "--reopen", "--same"]
     res = run_trade("reenter.mjs", args, wallet, 900, pool=row["pool"], kind="reentry", auto_=auto_,
                     symbol=row.get("symbol"), title=f"Re-entry {row.get('symbol')}")
-    queue_leftover(res, row)
+    if queue_leftover(res, row) and res.get("requiresAttention"):
+        _say_queued(res)
     if res.get("ok") and not res.get("dryRun") and not res.get("noop"):
         carry = _carry(row)
         carry["depositQuote"] = carry["depositQuote"] or res.get("reopenedQuote")

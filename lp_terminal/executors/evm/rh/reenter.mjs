@@ -1,5 +1,5 @@
 // Close + swap, re-entry, or mirrored Bid-Ask flip for the slices of one ladder on Robinhood Chain.
-//   node reenter.mjs --ids 1,2,3 [--maxloss 5] [--reopen --slices 5 --top 0 --bottom 60 | --flip ask|bid] [--dry-run --owner 0x..]
+//   node reenter.mjs --ids 1,2,3 [--maxloss 5] [--reopen --same | --reopen --slices 5 --top 0 --bottom 60 | --flip ask|bid] [--dry-run --owner 0x..]
 import { checkTick } from "../safety.mjs";
 import { args, done, fail, pickTradeProvider, loadSigner, quoteSide, slot0, planLadder, planSame, openCalldata, approvalTxs, sendTx,
   deadline, mintedIds, positionInfo, positionAmounts, waitForBalance, POSITION_MANAGER, ZERO } from "./lib.mjs";
@@ -46,8 +46,9 @@ try {
     } else {
       out.steps.push({ step: "swap", skipped: tAmt === 0n ? "nggak ada token (ladder belum pernah kena harga)" : "jual token yang keluar" });
       if (a.reopen) {
-        const plan = planLadder(key, s0.tick, qAmt, q === 0, shape(ids.length));
-        out.steps.push({ step: "reopen", planned: plan.slices.length, note: `ladder baru ${plan.slices.length} slice, harga → −${plan.realEnd.toFixed(1)}%` });
+        const plan = a.same ? planSame(key, s0.tick, 10n ** 30n, q === 0, ps) : planLadder(key, s0.tick, qAmt, q === 0, shape(ids.length));
+        out.steps.push({ step: "reopen", planned: plan.slices.length, note: a.same ? `ladder baru ${plan.slices.length} slice, bentuk sama`
+          : `ladder baru ${plan.slices.length} slice, harga → −${plan.realEnd.toFixed(1)}%` });
       }
     }
     delete out.step;
@@ -129,7 +130,7 @@ try {
       dep = bal - reserve;
     }
     const s0 = await slot0(pr, poolId);
-    const plan = flipTo === "bid"
+    const plan = flipTo === "bid" || a.same        // --same: the widths and the split that were closed
       ? planSame(key, s0.tick, dep, q === 0, c.positions, !!flipTo)
       : planLadder(key, s0.tick, dep, q === 0, shape(ids.length));
     const total = plan.slices.reduce((s, x) => s + x.amount, 0n);

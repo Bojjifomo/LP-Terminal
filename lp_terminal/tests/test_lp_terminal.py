@@ -350,7 +350,8 @@ class TestWebServer(unittest.TestCase):
         from unittest.mock import patch
         from lp_terminal import engines
         with tempfile.TemporaryDirectory() as td:
-            with patch.object(engines, "DATA", Path(td)):
+            # the chain says that these NFTs were minted with only the token in them
+            with patch.object(engines, "DATA", Path(td)), patch.object(engines, "_rh_minted_as_ask", return_value=True):
                 # Simulate freshly flipped MRV Ask position where single_sided_quote gave $1772.56 instead of $943.96
                 raw_pf = {
                     "rows": [{
