@@ -8,7 +8,7 @@ its liquidity, the pool's price, and unclaimed fees (StateView fee growth).
 Deposit is recovered from liquidity the way RH Portfolio does it: a ladder slice is minted
 single-sided on the quote side, and the quote amount that liquidity needed over its range
 does not depend on the price at mint. It is in today's quote price (ETH ladders: ETH now).
-Claimed fees are not tracked: PnL = value + unclaimed fees - deposit.
+PnL here = value + unclaimed fees - deposit. engines.normalize_rh_portfolio adds the fees claimed from the terminal.
 
 The range strip of a ladder is its own pool's range against that pool's price (one pool per
 row, so the RH Portfolio v119 bug of mixing pools cannot happen here).
@@ -266,7 +266,7 @@ def portfolio(wallet: str, cfg: dict, data: Path, book) -> dict:
         })
         mt = times.get(mint_blocks.get(p["tokenId"]) or 0)
         g["positions"].append({"tokenId": p["tokenId"], "tickLower": p["tickLower"], "tickUpper": p["tickUpper"],
-                               "liquidity": str(p["liquidity"]), "inRange": in_range, "mintedAt": mt,
+                               "liquidity": str(p["liquidity"]), "inRange": in_range, "mintedAt": mt, "mintBlock": mint_blocks.get(p["tokenId"]),
                                "valueUsd": to_usd(aq, at), "feesUsd": to_usd(fq, ft), "depositUsd": dep})
         for f, v in (("valueUsd", to_usd(aq, at)), ("feesUsd", to_usd(fq, ft)), ("depositUsd", dep)):
             if v is not None and g[f] is not None:

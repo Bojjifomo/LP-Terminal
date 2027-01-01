@@ -226,6 +226,7 @@
 | `lp_terminal/executors/evm/rh/tests/test_live_sim.mjs` | 172 | Live simulation of every executor action on Robinhood Chain, sending nothing. |
 | `lp_terminal/executors/evm/rh/wallet.mjs` | 7 | Prints the trading wallet's address (never the key): {"ok":true,"address":"0x..."} |
 | `lp_terminal/executors/evm/safety.mjs` | 131 | lp_terminal module (131 lines) · exports: `limit`, `floorAmount`, `minimum`, `withdrawal`, `checkTick`, `checkQuote`, `attributable`, `broadcast` |
+| `lp_terminal/executors/evm/sale.mjs` | 43 | Sale and read rules for the BNB, Elysium and Robinhood executors: slippage inside the limits, proof that a sale was never sent, one more read after node trouble · exports: `saleSlippage`, `slippageAbove`, `signedSales`, `provenUnsent`, `nodeTrouble`, `readTwice` |
 | `lp_terminal/executors/evm/swap.mjs` | 372 | Sell the non-quote token of a pool back to USDC / HYPE / WHYPE. · exports: `swapInPool`, `sellViaPools`, `KYBER_API`, `kyberQuote`, `sellToken`, `HOP_POOLS`, `V4_QUOTER`, `quoteV4` |
 | `lp_terminal/executors/evm/tests/test_execution_adversarial.mjs` | 118 | lp_terminal module (118 lines) |
 | `lp_terminal/executors/evm/tests/test_live_sim.mjs` | 127 | Live read-only simulation on Elysium. Sends nothing. |

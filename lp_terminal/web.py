@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import gzip
+import hmac
 import ipaddress
 import json
 import os
@@ -1258,6 +1259,24 @@ def _auto_cycle(chain_id: str, store, pf: dict, snapshot: dict, say=None, read_a
     return done
 
 
+def _sell_leftovers(wallet: str) -> None:
+    """Elysium: a close went through and its token did not sell. Try the sale again, as an ordinary guarded swap."""
+    if practice_mode() or engines._offline():
+        return
+    eng = engines.ensure_elysium()
+    if eng is None:
+        return
+    eng.use(load_chain_config("elysium"))
+    sold = eng.retry_queued(lambda v: run_trade_action("elysium", "swap", {
+        "token": v["token"], "pool": v["pool"], "symbol": v.get("symbol"), "wallet": wallet, "_raw": str(v["amount"]), "_auto": True,
+        "operationId": f"leftover-{v['at']}-{v.get('tries') or 0}"}))
+    for v in sold:
+        rule = STORES["elysium"].view()["rules"].get(str(v.get("id"))) or {}
+        if rule.get("status") == "attention":
+            STORES["elysium"].patch(str(v["id"]), {"status": "done", "msg": "closed, token kejual di percobaan ulang", "fails": 0,
+                                                   "trouble": None, "hit": None})
+
+
 def _chain_auto_loop(chain_id: str) -> None:
     store = STORES[chain_id]
     store.recover(time.time())
@@ -1300,6 +1319,8 @@ def _chain_auto_loop(chain_id: str) -> None:
                             say=lambda txt: notify.send(f"[{ad.meta['short']}] {txt}"))
             finally:
                 feed.task_end(tkey)
+            if chain_id == "elysium":                    # after the rules: a stop never waits for an old sale
+                _sell_leftovers(w)
         except Exception as exc:
             backlog.error("auto exit", chain_id, exc)
             problems.record("auto rules", exc, chain=chain_id)
@@ -1324,6 +1345,21 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"ok": False, "error": "forbidden"}, 403)
             return True
         return False
+
+    def _foreign_origin(self) -> bool:
+        origin = self.headers.get("Origin")
+        return bool(origin) and urllib.parse.urlsplit(origin).netloc != self.headers.get("Host")
+
+    def _refuse_control(self, body: dict) -> str:
+        """Why this request may not trade or change a rule, or "" when it may."""
+        if self.headers.get("X-LP-Trade") != "1" or self._foreign_origin():
+            return "Ditolak: bukan dari halaman terminal. Refresh halaman."
+        if self._is_local():
+            return ""
+        pin = os.environ.get("LP_WEB_PIN", "")
+        if not pin:
+            return "Dari HP butuh PIN. Isi LP_WEB_PIN di .env Mac, lalu restart."
+        return "" if hmac.compare_digest(pin.encode(), str(body.get("pin") or "").encode()) else "PIN salah"
 
     def _send(self, code: int, body: bytes, ctype: str) -> None:
         use_gz = len(body) > 2048 and "gzip" in (self.headers.get("Accept-Encoding") or "")
@@ -1611,15 +1647,16 @@ class Handler(BaseHTTPRequestHandler):
         ch = _resolve_chain(q, self.headers, body)
         try:
             init_runtime()
+            # Everything that can move money, or change a rule that does. The header makes a browser ask first
+            # before another website can send this, and the server never says yes to that question.
+            if u.path.startswith(("/api/trade/", "/api/auto/", "/api/execution/", "/api/settings", "/api/limits", "/api/pool-alerts")):
+                refused = self._refuse_control(body)
+                if refused:
+                    return self._json({"ok": False, "sent": False, "error": refused}, 403)
+                body = {k: v for k, v in body.items() if k != "pin"}
+            elif self._foreign_origin():
+                return self._json({"ok": False, "error": "forbidden"}, 403)
             if u.path in ("/api/auto/pause-all", "/api/execution/reconcile", "/api/execution/preview"):
-                import hmac
-                pin = os.environ.get("LP_WEB_PIN", "")
-                origin = self.headers.get("Origin")
-                if (self.headers.get("X-LP-Trade") != "1" or
-                        (origin and urllib.parse.urlsplit(origin).netloc != self.headers.get("Host")) or
-                        (not self._is_local() and (not pin or not hmac.compare_digest(
-                            pin.encode(), str(body.get("pin","")).encode())))):
-                    return self._json({"ok":False,"error":"Local access or PIN required"},403)
                 if u.path == "/api/auto/pause-all":
                     return self._json(set_auto_pause(body.get("paused")))
                 if u.path == "/api/execution/preview":

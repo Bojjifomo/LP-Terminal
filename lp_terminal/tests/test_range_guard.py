@@ -52,7 +52,7 @@ class Server(Base):
         try:
             with patch.object(web, "practice_mode", return_value=practice), patch.object(web, "start_trade_job", return_value={"ok": True, "pending": True}) as job, \
                     patch.object(web, "run_trade_action", return_value={"ok": True}) as run:
-                req = urllib.request.Request(f"http://127.0.0.1:{srv.server_port}/api/trade/{action}?chain=solana", json.dumps(body).encode(), {"Content-Type": "application/json"})
+                req = urllib.request.Request(f"http://127.0.0.1:{srv.server_port}/api/trade/{action}?chain=solana", json.dumps(body).encode(), {"Content-Type": "application/json", "X-LP-Trade": "1"})
                 with urllib.request.urlopen(req, timeout=10) as r:
                     return json.load(r), job.called or run.called
         finally:

@@ -13,6 +13,7 @@ import { args, done, fail, progress, tradeProvider, loadSigner, quoteSide, slot0
 import { describePool, positionInfo } from "./lib.mjs";
 import { closePositions } from "./close.mjs";
 import { sellToken } from "./swap.mjs";
+import { provenUnsent, signedSales } from "./sale.mjs";
 
 const a = args();
 const out = { ok: false, steps: [] };
@@ -103,6 +104,7 @@ try {
     progress(toUsdc ? "jual token langsung ke USDC (KyberSwap / rute terbaik)" : "jual token yang keluar ke quote");
     // A sale that fails (pool too thin, price moved) does not stop the re-open, as in RH / DLMM:
     // the token stays in the wallet as a leftover the server retries and Cleanup can sell.
+    const before = signedSales();
     try {
       const s = await sellToken({ signer, owner, pool: String(a.pool), targetOut: toUsdc ? USDC : null, amount: tokOut, maxLossPct: Number(a.maxloss || 5), slippagePct: Number(a.slippage || 1), via: String(a.via || "auto"), maxBelowPct: Number(a.maxbelow || 15),
         routes: String(a.routes || "").split(",").filter(Boolean) });
@@ -112,6 +114,7 @@ try {
         done({...out,ok:false,sent:true,status:"partial",requiresAttention:true,stage:"swap",leftover:s.intermediate,error:"Verify intermediate proceeds"});
         process.exit(1);
       }
+      if (s.left > 0n) out.retrySale = true;         // the part that was sold is confirmed, the rest was never sent
       if (s.left > 0n) out.leftover = { token, pool: String(a.pool).toLowerCase(), amount: s.left };
     } catch (e) {
       const msg = String(e.shortMessage || e.message).slice(0, 200);
@@ -119,6 +122,7 @@ try {
       progress(`jual gagal: ${msg.slice(0, 120)} · token ditinggal, dicoba lagi nanti`);
       out.leftover = { token, pool: String(a.pool).toLowerCase(), amount: tokOut };
       out.saleError = msg;
+      out.retrySale = provenUnsent(e, before);       // only then may the server sell it again by itself
     }
   } else {
     out.steps.push({ step: "swap", skipped: "nggak ada token keluar (posisi belum pernah kena harga)" });

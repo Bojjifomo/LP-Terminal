@@ -9,9 +9,10 @@
 // --routes: other v4 pools of the same token. Each is quoted (V4 Quoter, eth_call) and the sale goes
 // where it returns the most, through HYPE / USDC and back to the position's quote if that pays more.
 import { checkQuote, limit } from "./safety.mjs";
+import { saleSlippage } from "./sale.mjs";
 import { pathToFileURL } from "node:url";
 import { ethers, args, done, fail, progress, tradeProvider, loadSigner, describePool, slot0, quoteSide, quoteSymbol, balanceOf, approvalTxs, erc20Approval,
-  receivedFromLogs, nativeDelta,
+  receivedFromLogs, nativeDelta, decimalsOf,
   swapCalldataV4, swapCalldataV3Router, swapCalldataV3Universal, sendTx, deadline, minOutFor, v3LpFee,
   UNIVERSAL_ROUTER, ZERO, USDC, WHYPE } from "./lib.mjs";
 
@@ -195,6 +196,7 @@ const human = (raw, tok) => (Number(raw) / 10 ** (tok === USDC ? 6 : 18)).toPrec
 export async function sellToken({ signer, owner, pool = null, token: tokenArg = null, targetOut = null, amount, maxLossPct = 5, dry = false, routes = [],
   slippagePct = 1, via = "auto", maxBelowPct = 15 }) {
   const pr = signer ? signer.provider : tradeProvider();
+  slippagePct = saleSlippage(slippagePct);           // a wider setting must not stop a sale after the close
   let desc = null, poolQuote = null, token = tokenArg ? String(tokenArg).toLowerCase() : null;
   if (pool) {
     desc = await describePool(pr, pool);
@@ -244,6 +246,7 @@ export async function sellToken({ signer, owner, pool = null, token: tokenArg = 
   } else if (poolOut) {
     market = Number(poolOut);
   }
+  if (!(market > 0)) market = await referencePrice(pr, { desc, token, poolQuote, quote, amount }).catch(() => 0);
   limit(slippagePct);
   maxBelowPct=Math.min(maxBelowPct,maxLossPct);
   if (!(market>0) && !dry) throw Error("No independent market reference");
@@ -259,6 +262,34 @@ export async function sellToken({ signer, owner, pool = null, token: tokenArg = 
   }
   const r = await kyberSell({ signer, owner, token, quote, amount, k, slippagePct, dry });
   return { ...r, quote, route: `KyberSwap (${k.dexes.join(", ") || "aggregator"})` };
+}
+
+// What `amount` is worth in `quote`, from something other than KyberSwap: the price of the position's own pool (v3 too),
+// carried over a HYPE / USDC pool when the quote differs. A token without a pool: DexScreener's deepest pair. 0 = not known.
+export async function referencePrice(pr, { desc, token, poolQuote, quote, amount }, get = fetch) {
+  const at = (s, zeroForOne, amt) => minOutFor(amt, zeroForOne, s.sqrtPriceX96, 0, 0).expected;
+  const hype = a => a === ZERO || a === WHYPE, same = (x, y) => x === y || (hype(x) && hype(y));
+  if (desc) {
+    const s0 = await slot0(pr, desc.dex === "v4" ? desc.pool : desc.key.pool, desc.dex);
+    const inQuote = at(s0, token === desc.key.currency0.toLowerCase(), amount);
+    if (same(poolQuote, quote)) return inQuote;
+    for (const id of HOP_POOLS) {
+      const d = await describePool(pr, id).catch(() => null);
+      if (!d) continue;
+      const c0 = d.key.currency0.toLowerCase(), c1 = d.key.currency1.toLowerCase();
+      const forward = same(c0, poolQuote) && same(c1, quote);
+      if (!forward && !(same(c1, poolQuote) && same(c0, quote))) continue;
+      const out = at(await slot0(pr, d.pool, d.dex), forward, BigInt(Math.floor(inQuote)));
+      if (out > 0) return out;
+    }
+    return 0;
+  }
+  if (quote !== USDC) return 0;
+  const r = await get(`https://api.dexscreener.com/tokens/v1/elysium/${token}`, { signal: AbortSignal.timeout(10000) });
+  const pairs = (await r.json()).filter(p => p?.baseToken?.address?.toLowerCase() === token && Number(p.priceUsd) > 0 && Number(p.liquidity?.usd) >= 1000);
+  if (!pairs.length) return 0;
+  const best = pairs.reduce((a, b) => Number(b.liquidity.usd) > Number(a.liquidity.usd) ? b : a);
+  return Number(amount) / 10 ** Number(await decimalsOf(pr, token)) * Number(best.priceUsd) * 1e6;
 }
 
 // Liquid HYPE / USDC pools (v4) for the second hop. Checked on chain Dec 2026 (TVL ≈ $886k, $155k, $120k).

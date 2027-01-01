@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import threading
 import time
 from pathlib import Path
@@ -89,15 +90,90 @@ def record_rh_flip(positions: list[str], kind: str, deposit_usd: float | None) -
     if not positions:
         return
     flips = _load_rh_flips()
-    entry = {"kind": kind, "depositUsd": round(float(deposit_usd), 2) if deposit_usd else None, "t": time.time()}
+    entry = {"kind": kind, "depositUsd": round(float(deposit_usd), 2) if deposit_usd else None, "t": time.time(), "proven": True}
     for pid in positions:
         flips[str(pid)] = entry
     _save_rh_flips(flips)
 
 
+_RH_MINT_SIDE: dict[tuple, bool | None] = {}
+
+
+def _rh_minted_as_ask(row: dict) -> bool | None:
+    """Were these positions minted with only the token in them? Read from the pool's price at the mint. None = not known."""
+    pos, side = row.get("positions") or [], row.get("quoteSide")
+    key = tuple(sorted(str(p.get("tokenId")) for p in pos))
+    if key in _RH_MINT_SIDE:
+        return _RH_MINT_SIDE[key]
+    if not pos or side not in (0, 1) or _offline() or not all(p.get("mintBlock") for p in pos):
+        return None
+    try:
+        from .adapters.rh import chain
+        ticks = {}
+        for block in {int(p["mintBlock"]) for p in pos}:
+            # right before and right after the mint: a price that crossed the range in that very block proves nothing
+            got = [chain.decode_slot0(chain.eth_call(chain.STATE_VIEW, chain.SEL["getSlot0"] + row["pool"][2:], hex(b)))
+                   for b in (block - 1, block)]
+            ticks[block] = [s["tick"] for s in got if s]
+        token_only = [t < p["tickLower"] if side == 1 else t >= p["tickUpper"] for p in pos for t in ticks[int(p["mintBlock"])]]
+        known = all(len(t) == 2 for t in ticks.values())
+        said = True if known and all(token_only) else False if known and not any(token_only) else None
+    except Exception:
+        said = None                              # asked again at the next read
+        _RH_MINT_FAILS[key] = _RH_MINT_FAILS.get(key, 0) + 1
+        if _RH_MINT_FAILS[key] < 3:
+            return None
+    _RH_MINT_SIDE[key] = said
+    return said
+
+
+_RH_MINT_FAILS: dict[tuple, int] = {}
+
+
+def _rh_claims_path() -> Path:
+    return DATA / "rh" / "claims.json"
+
+
+def _load_rh_claims() -> dict:
+    try:
+        d = json.loads(_rh_claims_path().read_text())
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _rh_claim_usd(row: dict | None, received: dict | None, eth_usd: float | None) -> float | None:
+    """Dollars in one claim: what the receipt says arrived, at the prices of the row."""
+    if not row or not received:
+        return None
+    from .adapters.rh import chain
+    low = {str(k).lower(): int(v) for k, v in received.items()}
+    quote, token = str(row.get("quote") or "").lower(), str(row.get("token") or "").lower()
+    q_usd = 1.0 if quote == chain.USDG else eth_usd
+    q_raw, t_raw = low.get(quote, 0), low.get(token, 0)
+    if q_raw and not q_usd or t_raw and not row.get("tokenUsd"):
+        return None
+    usd = q_raw / 10 ** chain.DECIMALS.get(quote, 18) * (q_usd or 0) + t_raw / 10 ** int(row.get("decimals") or 18) * float(row.get("tokenUsd") or 0)
+    return round(usd, 4) if usd > 0 else None
+
+
+def record_rh_claim(ids: list[str], usd: float | None) -> None:
+    if not ids or not usd or usd <= 0:
+        return
+    d = _load_rh_claims()
+    for pid in ids:
+        d[str(pid)] = round(float(d.get(str(pid)) or 0) + usd / len(ids), 4)
+    p = _rh_claims_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(d))
+    tmp.replace(p)
+
+
 def normalize_rh_portfolio(pf: dict) -> dict:
     """Ensure RH portfolio rows match Elysium's full app.js shape and fix post-flip Ask deposit/PnL."""
     flips = _load_rh_flips()
+    claims = _load_rh_claims()
     flips_dirty = False
     rows = []
     for r in pf.get("rows") or []:
@@ -115,23 +191,38 @@ def normalize_rh_portfolio(pf: dict) -> dict:
         pos_ids = [str(p.get("tokenId")) for p in row["positions"] if p.get("tokenId")]
         meta = next((flips[pid] for pid in pos_ids if pid in flips), None)
         # Auto-detect freshly flipped Ask position (token-only minted below range) if not yet recorded
+        # by hand or on the phone. A ladder that fell through its range looks the same, so the chain has to
+        # prove it: a guess here would hide a real loss from the stop loss.
+        if meta is not None and meta.get("kind") == "ask" and not meta.get("proven") and _rh_minted_as_ask(row) is False:
+            for pid in pos_ids:                  # an old guess that was wrong
+                flips.pop(pid, None)
+            meta, flips_dirty = None, True
         val = float(row.get("valueUsd") or 0)
         dep = float(row.get("depositUsd") or 0)
         held_h = row.get("heldHours")
         if (meta is None and pos_ids and row.get("state") == "below"
                 and float(row.get("amountQuote") or 0) == 0 and float(row.get("amountToken") or 0) > 0
-                and held_h is not None and float(held_h) < 1.0 and val > 0 and dep > val * 1.25):
-            meta = {"kind": "ask", "depositUsd": round(val, 2), "t": time.time()}
+                and held_h is not None and float(held_h) < 1.0 and val > 0 and dep > val * 1.25
+                and _rh_minted_as_ask(row) is True):
+            meta = {"kind": "ask", "depositUsd": round(val, 2), "t": time.time(), "proven": True}
             for pid in pos_ids:
                 flips[pid] = meta
             flips_dirty = True
+
+        # Claimed fees left the position but were earned by it: without them every claim reads as a loss.
+        claimed = round(sum(float(claims.get(pid) or 0) for pid in pos_ids), 2)
+        if claimed:
+            row["claimedUsd"] = claimed
+            if row.get("pnlUsd") is not None:
+                row["pnlUsd"] = row["pnlUsd"] + claimed
+                row["pnlPct"] = row["pnlUsd"] / dep * 100 if dep else None
 
         if meta:
             row["kind"] = meta.get("kind") or row.get("kind")
             if meta.get("depositUsd"):
                 new_dep = float(meta["depositUsd"])
                 fees = float(row.get("feesUsd") or 0)
-                pnl = round(val + fees - new_dep, 2)
+                pnl = round(val + fees + claimed - new_dep, 2)
                 row["depositUsd"] = round(new_dep, 2)
                 row["pnlUsd"] = pnl
                 row["pnlPct"] = round(pnl / new_dep * 100, 2) if new_dep else 0.0
@@ -197,7 +288,9 @@ def ladder_plan(chain_id: str, body: dict, cfg: dict) -> dict:
         if sol is None:
             return {"ok": False, "error": "engine solana offline"}
         from .adapters.solana import node as d_node
-        sol_usd = _last_sol_usd() or 150.0
+        sol_usd = None if body.get("sol") else _sol_usd_now()
+        if not body.get("sol") and not sol_usd:
+            return _unsent(NO_SOL_PRICE)
         sol_amt = float(body.get("sol") or (usd / sol_usd))
         args = d_node.ladder_args(pool, sol_amt, slices, abs(bottom), top, str(body.get("strategy") or "spot"))
         return d_node.run("open_ladder.mjs", args + ["--plan"], timeout=90)
@@ -205,11 +298,16 @@ def ladder_plan(chain_id: str, body: dict, cfg: dict) -> dict:
         if _offline():
             return {"ok": False, "error": "engine bnb offline"}
         return _run_bnb_node(["--action", "plan", "--pool", pool, "--usd", str(usd),
-                              "--slices", str(slices), "--top", str(top), "--bottom", str(abs(bottom))], timeout=60)
+                              "--slices", str(slices), "--top", str(_bnb_top(top)), "--bottom", str(abs(bottom))], timeout=60)
     if chain_id in ("ink", "xlayer"):
         from importlib import import_module
         return import_module(chain_id + "_terminal.engine").plan({"pool": pool, "usd": usd, "slices": slices, "top": top, "bottom": bottom}, cfg)
     return {"ok": False, "error": f"ladder plan belum tersedia di {chain_id}"}
+
+
+def _bnb_top(top) -> float:
+    """Form and settings say "start this far below the price"; the BNB executor reads a signed percent from the price."""
+    return -abs(float(top or 0)) or 0.0
 
 
 def _unsent(message):
@@ -322,6 +420,8 @@ def execute_elysium(action: str, body: dict, wallet: str, cfg: dict, store, on_s
         slip = max(0.05, min(50.0, float(body.get("slippage") or cfg["trade"].get("slippagePct", 1))))
         args = ["--token", t["token"], "--to", "usdc", "--amount", body.get("_raw") or ("all" if pct >= 100 else f"{pct:g}%"),
                 "--slippage", f"{slip:g}", "--maxloss", str(cfg["trade"]["maxLossPct"])]
+        if body.get("_raw"):
+            args += ["--cap-balance"]            # sold by hand in the meantime: never more than what is left
         if t.get("pool"):
             args += ["--pool", t["pool"]]
         if body.get("via") in ("auto", "kyber", "pool"):
@@ -404,10 +504,22 @@ def execute_rh(action: str, body: dict, wallet: str, cfg: dict, on_step=None) ->
         if not ids:
             return _unsent("posisi RH tidak ketemu (refresh portfolio dulu)")
         args = ["--ids", ",".join(ids)] + (["--claim"] if action == "claim" else [])
+        if action == "claim" and not prac:
+            try:                                         # prices for the record below, never a reason not to claim
+                row = row or next((r for r in eng.portfolio_of(w).get("rows") or []
+                                   if set(ids) & {str(p.get("tokenId")) for p in r.get("positions") or []}), None)
+            except Exception:
+                row = None
         if on_step:
             on_step(f"Menjalankan close.mjs ({len(ids)} NFT)…")
         res = r_node.run("close.mjs", args + extra, timeout=300, on_step=on_step)
         res["practice"] = prac
+        if action == "claim" and res.get("ok") and not res.get("dryRun"):
+            try:
+                usd = _rh_claim_usd(row, res.get("received"), eng.STATE["ix"].eth_usd())
+                record_rh_claim(ids, usd if usd is not None else float((row or {}).get("feesUsd") or body.get("feesUsd") or 0))
+            except Exception as exc:                     # the claim is done: a failed note must not report it as unknown
+                print(f"[rh] claim not recorded: {type(exc).__name__}", file=sys.stderr, flush=True)
         return res
 
     if action in ("closeswap", "reenter"):
@@ -420,9 +532,12 @@ def execute_rh(action: str, body: dict, wallet: str, cfg: dict, on_step=None) ->
         if body.get("pool"):
             args += ["--pool", str(body["pool"])]
         if action == "reenter":
-            args += ["--reopen", "--slices", str(int(body.get("slices") or len(ids))),
-                     "--top", str(float(body.get("top") if body.get("top") is not None else pos["rangeTopPct"])),
-                     "--bottom", str(float(body.get("bottom") or pos["rangeBottomPct"]))]
+            if any(body.get(k) is not None for k in ("slices", "top", "bottom")):
+                args += ["--reopen", "--slices", str(int(body.get("slices") or len(ids))),
+                         "--top", str(float(body.get("top") if body.get("top") is not None else pos["rangeTopPct"])),
+                         "--bottom", str(float(body.get("bottom") or pos["rangeBottomPct"]))]
+            else:
+                args += ["--reopen", "--same"]           # no range asked for: the one that was closed
         if on_step:
             on_step(f"Menjalankan reenter.mjs ({action}, {len(ids)} NFT)…")
         res = r_node.run("reenter.mjs", args + extra, timeout=900, on_step=on_step)
@@ -498,6 +613,27 @@ _SOL_USD_CACHE: dict[str, float] = {}
 
 def _last_sol_usd() -> float | None:
     return _SOL_USD_CACHE.get("v")
+
+
+NO_SOL_PRICE = "Harga SOL belum kebaca, jadi jumlah SOL-nya nggak bisa dihitung."
+
+
+def _sol_usd_now() -> float | None:
+    """The price the pool list already read. Asked for only when nothing was read since the start, at most twice a minute."""
+    got = _last_sol_usd()
+    if got or _offline() or time.time() - _SOL_USD_CACHE.get("asked", 0) < 30:
+        return got
+    _SOL_USD_CACHE["asked"] = time.time()
+    try:
+        from .adapters.base import http_json
+        mint = "So11111111111111111111111111111111111111112"
+        pairs = http_json(f"https://api.dexscreener.com/tokens/v1/solana/{mint}", timeout=8)
+        best = max((p for p in pairs if (p.get("baseToken") or {}).get("address") == mint and float(p.get("priceUsd") or 0) > 0),
+                   key=lambda p: float((p.get("liquidity") or {}).get("usd") or 0))
+        _SOL_USD_CACHE["v"] = float(best["priceUsd"])
+    except Exception:
+        return None
+    return _last_sol_usd()
 
 
 def _sync_solana_env() -> None:
@@ -652,7 +788,7 @@ def solana_portfolio(wallet: str, cfg: dict, balances_fn=None) -> dict | None:
     if sol is None or not wallet:
         return None
     pf = sol.portfolio(wallet, dlmm_cfg)
-    sol_usd = _last_sol_usd() or 150.0
+    sol_usd = _sol_usd_now() or 150.0
     bal_extra = balances_fn(wallet) if callable(balances_fn) else {}
     wallet_sol = pf.get("walletSol") if pf.get("walletSol") is not None else bal_extra.get("native")
     wallet_usdc = bal_extra.get("quote")
@@ -864,12 +1000,15 @@ def execute_solana(action: str, body: dict, wallet: str, cfg: dict, on_step=None
 
     if action == "open":
         pos = cfg["position"]
-        sol_usd = _last_sol_usd() or 150.0
+        sol_usd = None if body.get("sol") else _sol_usd_now()
+        if not body.get("sol") and not sol_usd:
+            return _unsent(NO_SOL_PRICE)
         sol_amt = float(body.get("sol") or (float(body["usd"]) / sol_usd))
         slices = int(body.get("slices") or pos["ladderSlices"])
         args = d_node.ladder_args(
             str(body["pool"]), sol_amt, slices,
-            abs(float(body.get("bottom") or pos["rangeBottomPct"])), float(body.get("top") or 0),
+            abs(float(body.get("bottom") or pos["rangeBottomPct"])),
+            float(body["top"] if body.get("top") not in (None, "") else pos["rangeTopPct"]),
             str(body.get("strategy") or "spot"),
         )
         if on_step:
@@ -1213,6 +1352,13 @@ def _record_bnb_claim(ids: list[str], claimed_usd: float | None) -> None:
     _save_bnb_meta(meta)
 
 
+_BNB_FEES: dict[str, float] = {}                 # unclaimed fee per NFT at the last read
+
+
+def _last_bnb_fees(ids: list[str]) -> float | None:
+    return sum(_BNB_FEES[i] for i in ids) if ids and all(i in _BNB_FEES for i in ids) else None
+
+
 def _enrich_bnb_portfolio(res: dict) -> dict:
     rows = res.get("rows") or []
     if not rows:
@@ -1234,6 +1380,7 @@ def _enrich_bnb_portfolio(res: dict) -> dict:
             tid = str(p.get("tokenId") or "")
             if not tid:
                 continue
+            _BNB_FEES[tid] = float(p.get("feesUsd") or 0.0)
             m = meta.get(tid)
             if m is None:
                 m = {"openedAt": now, "depositUsd": float(p.get("valueUsd") or 0.0), "kind": r.get("kind")}
@@ -1282,9 +1429,10 @@ def bnb_portfolio(wallet: str, cfg: dict) -> dict | None:
         args += ["--v4-ids", ",".join(known)]
     res = _run_bnb_node(args, timeout=90)
     if not res.get("ok"):
-        return None
+        # Not "no positions": an empty answer here would switch every stop loss off.
+        raise RuntimeError(f"Posisi BNB gagal dibaca. {res.get('error') or ''}".strip())
     if isinstance(res.get("v4TokenIds"), list):
-        _save_bnb_v4_ids(wallet, res["v4TokenIds"], replace=True)
+        _save_bnb_v4_ids(wallet, res["v4TokenIds"], replace=not res.get("partial"))
     _enrich_bnb_portfolio(res)
     bnb_px = float(res.get("bnbUsd") or 0)
     if bnb_px > 0:
@@ -1562,7 +1710,10 @@ def execute_bnb(action: str, body: dict, wallet: str, cfg: dict, on_step=None) -
         pool = str(body.get("pool") or "")
         ids = [str(x) for x in (body.get("ids") or []) if x]
         if (not pool or not ids) and (body.get("id") or pool) and owner:
-            pf = bnb_portfolio(owner, cfg) or {}
+            try:
+                pf = bnb_portfolio(owner, cfg) or {}
+            except RuntimeError:                         # nothing is sent yet, so the caller can say exactly that
+                pf = {}
             gid = str(body.get("id") or "")
             for r in pf.get("rows") or []:
                 if (r.get("id") == gid if gid else pool and str(r.get("pool") or "").lower() == pool.lower()):
@@ -1588,7 +1739,7 @@ def execute_bnb(action: str, body: dict, wallet: str, cfg: dict, on_step=None) -
         usd_val = float(body["usd"])
         args = ["--action", "open", "--pool", str(body["pool"]), "--usd", str(usd_val),
                 "--slices", str(int(body.get("slices") or pos["ladderSlices"])),
-                "--top", str(float(body.get("top") if body.get("top") is not None else pos["rangeTopPct"])),
+                "--top", str(_bnb_top(body.get("top") if body.get("top") is not None else pos["rangeTopPct"])),
                 "--bottom", str(abs(float(body.get("bottom") or pos["rangeBottomPct"])))]
         return _track_v4(_run_bnb_node(args + extra, timeout=600, on_step=on_step), dep_usd=usd_val, kind="ladder")
 
@@ -1606,11 +1757,12 @@ def execute_bnb(action: str, body: dict, wallet: str, cfg: dict, on_step=None) -
         args = ["--action", action, "--pool", pool, "--ids", ",".join(ids),
                 "--slippage", str(float(body.get("slippage") or cfg["trade"].get("slippagePct", 1)))]
         args += ["--maxloss", str(cfg["trade"]["maxLossPct"])]
+        fee_seen = _last_bnb_fees(ids) if action == "claim" else None
         res = _run_bnb_node(args + extra, timeout=600, on_step=on_step)
         if action == "reenter":
             return _track_v4(res, kind="ladder")
         if action == "claim" and res.get("ok") and not res.get("dryRun"):
-            c_usd = res.get("claimedUsd") if res.get("claimedUsd") is not None else body.get("feesUsd")
+            c_usd = res.get("claimedUsd") if res.get("claimedUsd") is not None else body.get("feesUsd") or fee_seen
             if c_usd:
                 _record_bnb_claim(ids, float(c_usd))
         return res
@@ -1621,7 +1773,17 @@ def execute_bnb(action: str, body: dict, wallet: str, cfg: dict, on_step=None) -
             return _unsent("posisi BNB tidak ketemu (refresh portfolio dulu)")
         to = str(body.get("to") or "ask")
         args = ["--action", "flip", "--pool", pool, "--ids", ",".join(ids), "--to", to]
-        return _track_v4(_run_bnb_node(args + extra, timeout=600, on_step=on_step), kind="ask" if to == "ask" else "ladder")
+        # The new position keeps the deposit of the old one, as on Elysium and Solana. Without it the value of the
+        # moment counts as the deposit and the stop loss never sees a loss.
+        meta = _load_bnb_meta()
+        known = [meta.get(i) or {} for i in ids]
+        dep = sum(float(m.get("depositUsd") or 0) for m in known) if all(m.get("depositUsd") for m in known) else None
+        claimed = sum(float(m.get("claimedUsd") or 0) for m in known)
+        res = _track_v4(_run_bnb_node(args + extra, timeout=600, on_step=on_step), dep_usd=dep or float(body.get("depositUsd") or 0) or None,
+                        kind="ask" if to == "ask" else "ladder")
+        if res.get("ok") and not res.get("dryRun") and claimed:
+            _record_bnb_claim([str(x) for x in res.get("positions") or []], claimed)
+        return res
 
     if action == "swap":
         tok = str(body.get("token") or "").strip()
