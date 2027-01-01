@@ -99,7 +99,7 @@ def main(shots: Path | None) -> int:
 
         page.goto(url)
         page.wait_for_function("() => document.querySelectorAll('.ph-card').length === 4")
-        names = [t.split(" / ")[0] for t in page.locator(".ph-card .ph-row b:first-child").all_inner_texts()]
+        names = [t.split(" / ")[0] for t in page.locator(".ph-card .ph-name b").all_inner_texts()]
         ok(names == ["MACET", "KELUAR", "BESAR", "POLOS"], f"what needs the owner comes first {names}")
         text = page.inner_text("#viewHome")
         ok("$4.223" in text and "Lagi nggak jaga" in text and "Tanpa stop loss" in text and "BNB belum kebaca penuh" in text, "summary and warnings " + text[:200])

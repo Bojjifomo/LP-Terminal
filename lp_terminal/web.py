@@ -30,7 +30,7 @@ from dlmm_pro import api as dlmm_pro
 from ink_terminal import alerts as ink_alerts, engine as ink, preflight as ink_preflight
 from xlayer_terminal import alerts as xlayer_alerts, engine as xlayer, preflight as xlayer_preflight
 from .core import cashbook, closed_history, execution, cockpit, limits, pending_open, preflight, problems, rpc_switch, solana_recovery
-from .core import pool_alerts, wallet_copy, wire_signal
+from .core import pnl_calendar, pool_alerts, wallet_copy, wire_signal
 from .adapters.evm.adapter import EvmAdapter
 from .adapters.solana.adapter import SolanaAdapter
 from .cli import DATA, REPO_ROOT, load_chain_config, load_env, practice_mode
@@ -1547,6 +1547,10 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/net":
                 rules = limits.load(DATA)
                 return self._json({**cashbook.view(DATA, max(0.0, paper_arena.num(q.get("days"), 30.0) or 0.0)), "limits": rules, "today": cashbook.today(DATA)})
+            if u.path == "/api/pnl-days":
+                rows, sources = _closed_positions("all", refresh=True)
+                return self._json({**pnl_calendar.view(DATA, rows, max(0.0, paper_arena.num(q.get("days"), 30.0) or 0.0)),
+                                   "reading": [s["chain"] for s in sources if s.get("syncing") and s["kind"] != "chain"]})
             if u.path == "/api/ta-range":
                 usd = paper_arena.num(q.get("usd"), 500.0)
                 return self._json(ta_view(ch, q.get("pool") or "", q, min(1e7, max(1.0, usd))))
@@ -1785,8 +1789,10 @@ class Handler(BaseHTTPRequestHandler):
                 name = str(body.get("preset") or "").strip().lower()
                 if name not in AUTO_PRESETS:
                     return self._json({"ok": False, "error": f"preset tidak dikenal: {name}"}, 400)
-                _live_rule(STORES[ch], gid)
+                cur = _live_rule(STORES[ch], gid)
                 preset_rule = {k: v for k, v in AUTO_PRESETS[name].items() if k != "label"}
+                if name != "clear":                      # a preset sets what trades; an alert only tells, so it stays
+                    preset_rule.update({k: cur[k] for k in ("alertUp", "alertDown") if cur.get(k)})
                 STORES[ch].set_rule(gid, preset_rule, {"pool": body.get("pool"), "symbol": body.get("symbol")}, time.time())
                 return self._json({"ok": True, "preset": name, "auto": STORES[ch].view()})
             if u.path == "/api/auto/rule":
@@ -1794,7 +1800,7 @@ class Handler(BaseHTTPRequestHandler):
                 store = STORES[ch]
                 cur = _live_rule(store, gid)
                 if body.get("merge"):
-                    keys = ("tp", "sl", "trailStart", "trailDrop", "beAt", "above", "below", "flip",
+                    keys = ("tp", "sl", "trailStart", "trailDrop", "beAt", "alertUp", "alertDown", "above", "below", "flip",
                             "claimMode", "claimMinUsd", "claimMaxTokenUsd", "claimEveryHours", "claimOnAbove")
                     keep = {k: cur.get(k) for k in keys if cur.get(k) is not None}
                     if cur.get("sl") is not None:
