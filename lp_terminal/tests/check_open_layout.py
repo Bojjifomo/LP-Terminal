@@ -65,7 +65,7 @@ def main(shots: Path | None) -> int:
             ok("masih versi lama" in page.inner_text("#updateNote"), "update note text")
             look("update-note", "#updateNote")
             if w < 761:                                    # the phone starts on its positions
-                page.wait_for_selector("#viewHome .ph-top")
+                page.wait_for_selector("#viewHome .sk-hero")
                 page.click("#bottomnav [data-view=pools]")
             page.wait_for_selector(".pcard" if w < 761 else "#pools tr[data-pool]")
             page.wait_for_function("() => trade.info")     # a late /api/config would undo the settings below

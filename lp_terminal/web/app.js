@@ -1439,6 +1439,7 @@ function matchesPosition(p,rules) {
     default:return true;
   }
 }
+// Bins: under the price the position holds the quote coin, above it the token.
 function rangeStrip(p) {
   const d=rangeData(p);
   if (!d) return '<div class="rangeViz muted">Harga atau batas belum tersedia</div>';
@@ -1449,11 +1450,8 @@ function rangeStrip(p) {
   const color=d.inside?(d.distance<=5?"warn":"pos"):"neg";
   return `<div class="rangeViz ${color}"><div><b>${fmt(d.px)} ${esc(d.unit)}</b><span>${esc(label)}</span></div>
     <svg role="img" aria-label="${esc(label)}" viewBox="0 0 240 22">
-      <path d="M8 11H232" stroke="#43516a" stroke-width="2"/>
-      <rect x="24" y="8" width="192" height="6" rx="3" fill="currentColor" opacity=".6"/>
-      <path d="M24 4V18M216 4V18" stroke="currentColor" stroke-width="2"/>
-      <path d="M${x} 1V21" stroke="#fff" stroke-width="2"/>
-      <circle cx="${x}" cy="11" r="4" fill="#101825" stroke="#fff" stroke-width="2"/>
+      ${Array.from({ length: 28 }, (_, k) => { const at = 8 + k * 8, held = at >= 24 && at < 216; return `<rect x="${at}" y="${held ? 4 : 17}" width="6.4" height="${held ? 16 : 3}" rx="1" class="${!held ? "rb-out" : at + 3 < x ? "rb-q" : "rb-t"}"/>`; }).join("")}
+      <path d="M${x} 1V21" class="rb-at"/>
     </svg><div class="muted"><span>${fmt(d.lo)}</span><span>${fmt(d.hi)}</span></div></div>`;
 }
 function breakdown(p) {

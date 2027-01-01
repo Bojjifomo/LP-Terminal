@@ -19,6 +19,7 @@
    - Run `LP_OFFLINE=1 LP_PRACTICE_MODE=true python3 -m unittest discover -s lp_terminal/tests -v` and `node --check lp_terminal/web/app.js` before committing.
    - Never assume 1 chain's schema matches another — validate contracts across **all 6 chains** (`elysium`, `rh`, `solana`, `bnb`, `ink`, `xlayer`).
    - Bump `app.js?v=` in `lp_terminal/web/index.html` whenever `app.js` changes.
+   - Before any change in `lp_terminal/web/`, read `DESIGN.md`. Open work that is ready to hand over is in `TASKS.md`.
 
 ---
 

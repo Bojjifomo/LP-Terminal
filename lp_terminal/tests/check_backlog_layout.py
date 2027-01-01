@@ -75,7 +75,7 @@ def main(shots: Path | None):
                 page.route("**/*", route)
                 page.goto(url)
                 if w < 761:                                    # the phone starts on its positions
-                    page.wait_for_selector("#viewHome .ph-top")
+                    page.wait_for_selector("#viewHome .sk-hero")
                     page.click("#bottomnav [data-view=pools]")
                 page.wait_for_selector(".pcard" if w < 761 else "#pools tr[data-pool]")
                 look("ops", "#ops")

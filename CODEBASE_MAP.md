@@ -263,15 +263,15 @@
 | `lp_terminal/import_env.py` | 186 | Import existing .env files from elysium_terminal, rh_terminal, and dlmm_terminal into LP-Terminal. · exports: `parse_env`, `find_sources`, `build_merged`, `import_all`, `main` |
 | `lp_terminal/tests/__init__.py` | 1 | lp_terminal module (1 lines) |
 | `lp_terminal/tests/check_alerts_layout.py` | 102 | Alert pool at 390x844 and 1280x800, offline: list, settings, badge, and a tap that ends at the pool on its own · exports: `row`, `main` |
-| `lp_terminal/tests/check_arena_layout.py` | 230 | Arena, Edge Lab and payoff simulator in a real browser, against the real server code, offline. · exports: `seed`, `main` |
-| `lp_terminal/tests/check_backlog_layout.py` | 148 | Backlog dialog in a real browser, against the real server code, offline. · exports: `seed`, `main` |
-| `lp_terminal/tests/check_ink_layout.py` | 130 | Ink and X Layer (one engine) in a real browser at 390x844 and 1280x800, against the real server code, offline. · exports: `balances`, `pool`, `seed`, `main` |
+| `lp_terminal/tests/check_arena_layout.py` | 229 | Arena, Edge Lab and payoff simulator in a real browser, against the real server code, offline. · exports: `seed`, `main` |
+| `lp_terminal/tests/check_backlog_layout.py` | 147 | Backlog dialog in a real browser, against the real server code, offline. · exports: `seed`, `main` |
+| `lp_terminal/tests/check_ink_layout.py` | 129 | Ink and X Layer (one engine) in a real browser at 390x844 and 1280x800, against the real server code, offline. · exports: `balances`, `pool`, `seed`, `main` |
 | `lp_terminal/tests/check_layout.py` | 153 | Offline, browser-rendered smoke tests. Run python3 lp_terminal/tests/check_layout.py. · exports: `fixture`, `run_playwright` |
-| `lp_terminal/tests/check_open_layout.py` | 204 | Opening a ladder always shows its range: on the button, after a pick replaces a typed number, and in the last · exports: `main` |
+| `lp_terminal/tests/check_open_layout.py` | 203 | Opening a ladder always shows its range: on the button, after a pick replaces a typed number, and in the last · exports: `main` |
 | `lp_terminal/tests/check_phone_layout.py` | 172 | The phone: it opens on the positions of every chain, has four tabs, and a tap on a card ends at that position. · exports: `pos`, `pf`, `seed_book`, `main` |
 | `lp_terminal/tests/check_pnl_layout.py` | 166 | Catatan: the profit curve, the calendar and the PnL alert, phone and desktop, offline. · exports: `sample`, `main` |
 | `lp_terminal/tests/check_pro_layout.py` | 241 | DLMM Pro section in a real browser at 390x844 and 1280x800, against the real server code, offline. · exports: `pools`, `canned`, `canned_wallets`, `main` |
-| `lp_terminal/tests/check_range_layout.py` | 111 | The open-LP form with measured ranges in a real browser at 390x844 and 1280x800, offline. · exports: `main` |
+| `lp_terminal/tests/check_range_layout.py` | 110 | The open-LP form with measured ranges in a real browser at 390x844 and 1280x800, offline. · exports: `main` |
 | `lp_terminal/tests/check_review_layout.py` | 88 | 📊 Review says where its trades come from, fills in when the background read is done, and fits. 390x844 and · exports: `rows`, `answer`, `main` |
 | `lp_terminal/tests/check_stop_layout.py` | 90 | The stop loss line on a position card: on guard, blind, fired without closing, paused, not checked for long. · exports: `main` |
 | `lp_terminal/tests/check_swap_layout.py` | 90 | The swap dialog on every chain names what the executor buys, and sends the chosen share. 390x844 and 1280x800, · exports: `main` |

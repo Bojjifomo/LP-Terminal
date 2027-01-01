@@ -194,3 +194,31 @@ button.pd-day small { color: var(--sk-ink); }
 .ag input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--sk-lime); }
 .autosheet .acts { position: sticky; bottom: -16px; margin: 12px -4px 0; padding: 12px 4px; background: var(--sk-bg); display: flex; flex-wrap: nowrap; gap: 8px; }
 .autosheet .acts .btn { flex: 1; min-height: 48px; margin: 0; white-space: nowrap; } .autosheet .acts #aOff { flex: 1.25; } .autosheet .acts .spacer { display: none; }
+
+/* ---- every other screen: the same black, the same type, and what is chosen is a solid block ---- */
+.brand { font: 850 15px/1 var(--sk-font); font-stretch: 118%; letter-spacing: 0; gap: 7px; }
+.brand .sk-mark { color: var(--sk-lime); }
+.brand b { color: inherit; }
+.bar .title, .modal h3, dialog h2 { font-family: var(--sk-font); font-weight: 820; font-stretch: 115%; letter-spacing: 0; }
+.top .tab.on, .seg button.on, .subnav button.on, #rangeFilter button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--sk-black); font-weight: 750; box-shadow: none; text-shadow: none; }
+.top .tab.on .pill { background: var(--sk-black); color: #fff; }
+.cdot { box-shadow: none; border-radius: 2px; }
+.seg.chains button.on, .seg.chains button.on:hover { background: var(--accent); border-color: var(--accent); color: var(--sk-black); font-weight: 800; box-shadow: none; transition: none; }
+.seg.chains button.on .cdot { background: var(--sk-black); box-shadow: none; }
+/* in a row of actions nothing that moves money shouts */
+:is(#positions, .lcard) button.btn.go:not(:disabled) { background: var(--sk-soft); border-color: #6c8a22; color: var(--sk-lime); }
+.rb-out { fill: #3c4437; } .rb-q { fill: var(--sk-lime); } .rb-t { fill: #7d8774; } .rb-at { stroke: var(--sk-ink); stroke-width: 3; stroke-linecap: round; }
+.rangeViz svg + div { padding: 0 8%; }
+@media (min-width: 761px) { .btn.phoneonly { display: none; } }
+@media (max-width: 760px) {
+  #chainSwitch { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 2px; padding: 3px; }
+  #chainSwitch button { flex-direction: column; justify-content: center; gap: 5px; padding: 0; font: 650 12px/1 var(--sk-font); font-stretch: 86%; white-space: nowrap; }
+}
+button.btn.go, a.btn.go { background: var(--sk-lime); border-color: var(--sk-lime); color: var(--sk-black); font-weight: 750; text-shadow: none; box-shadow: none; }
+button.btn.go:hover:not(:disabled), a.btn.go:hover { background: #d9ff7a; border-color: #d9ff7a; color: var(--sk-black); box-shadow: none; }
+button.btn.go:disabled { background: var(--sk-soft); border-color: var(--sk-soft); color: var(--sk-mut); }
+/* a colour that fades in is unreadable half way: what is chosen changes at once */
+.tab, .seg button, .subnav button, #rangeFilter button { transition: none; }
+#signOff { background: var(--sk-coral); color: var(--sk-black); font: 800 15px var(--sk-font); border: 0; }
+.btn, .tab, .seg, .chip, .subnav button, #ops button, #rangeFilter button, dialog button { border-radius: 8px; }
+.lcard, .pcard, .tcard, .tbox, .dsec { border-radius: 14px; }

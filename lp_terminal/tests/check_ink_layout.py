@@ -88,7 +88,7 @@ def main(shots: Path | None):
                 page.wait_for_selector(f"html[data-chain={cid}]")
                 row = ".pcard" if w < 761 else "#pools tr[data-pool]"
                 if w < 761:                                    # the phone starts on its positions
-                    page.wait_for_selector("#viewHome .ph-top")
+                    page.wait_for_selector("#viewHome .sk-hero")
                     page.click("#bottomnav [data-view=pools]")
                 page.wait_for_selector(row)
                 ok(page.locator("#chainSwitch button").count() == 6, "six chains")
