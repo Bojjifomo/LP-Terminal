@@ -442,10 +442,10 @@ function renderDetail(r, keepChart) {
     <div class="note">Zap = ladder ${esc(r.quoteSymbol)}-only (slice sama lebar, isi 1:2:…:n, paling dalam paling gede). v4 lewat PositionManager, v3 lewat NFT multicall. Key cuma di executor.
       Disimulasikan dulu sebelum dikirim. Ubah bentuk default di ⚙. Gate & flag ini nilai awal, bukan hasil backtest: atur sesuai pengalaman lu.</div>
     <div class="chart" id="miniChart"><div class="empty">Chart dari index…</div></div>
-    <div class="dsec"><div class="dsech"><b>🔎 Narasi</b><span class="spacer"></span>
-      <button class="btn mini" id="narrBtn">🔎 Riset narasi</button><button class="btn mini" id="narrForce" title="Cari ulang (abaikan cache 6 jam)">↻</button></div>
+    <div class="dsec"><div class="dsech"><b>🔎 Narasi &amp; Cek Rug</b><span class="spacer"></span>
+      <button class="btn mini" id="narrBtn">🔎 Riset &amp; cek rug</button><button class="btn mini" id="narrForce" title="Cari ulang (abaikan cache 6 jam)">↻</button></div>
       <div id="narrBox"><span class="muted">…</span></div>
-      <div class="muted">Dari DexScreener dan Google News, tanpa AI. Konteks, bukan sinyal. Siapa yang ngomongin: cek lewat link X.</div></div>
+      <div class="muted">Dari DexScreener, GeckoTerminal, GoPlus/RugCheck &amp; Google News, tanpa AI. Konteks risiko, bukan jaminan aman.</div></div>
     <div class="dsec"><div class="dsech"><b>LP tape</b> <span class="muted">siapa nambah / narik likuiditas</span><span class="spacer"></span>
       <button class="btn mini" id="tapeWalletsBtn" title="Smart Wallet Finder untuk chain ini">🏆 Smart LPs</button>
       <button class="btn mini" id="tapeBtn">${store.get("tapeAuto", false) ? "↻" : "▸ tampilkan"}</button></div><div id="tapeBox"></div></div>`;
@@ -2187,15 +2187,49 @@ async function openRiskRoadmap() {
   calc();
 }
 
-// ---------- 🔎 narrative + LP tape (pool detail) ----------
+// ---------- 🔎 narrative + rug safety + LP tape (pool detail) ----------
 function narrBox(res) {
-  if (!res) return `<span class="muted">Belum dicek.</span>`;
-  const src = (res.sources || []).filter(x => /^https?:\/\//.test(x.url))
-    .map(x => `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title)}</a>`).join(" · ");
-  const links = src ? `<div class="muted">Buka: ${src}</div>` : "";
-  if (!res.ok) return `<span class="neg">✗ ${esc(res.error || "gagal")}</span>${links}`;
-  const txt = esc(res.text || "").replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/\n/g, "<br>");
-  return `<div class="ntext">${txt}</div>${links}<div class="muted">Dicek ${new Date(res.t * 1000).toLocaleString()}</div>`;
+  if (!res) return `<span class="muted">Belum dicek. Klik <b>Riset &amp; cek rug</b> buat cek kontrak, holder, ticker kembar &amp; berita.</span>`;
+  const validSrc = (res.sources || []).filter(x => /^https?:\/\//.test(x.url || ""));
+  const linkList = arr => arr.map(x => `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title)}</a>`).join(" · ");
+  const renderLinks = () => {
+    if (!validSrc.length) return "";
+    const grouped = validSrc.some(x => x.group);
+    if (!grouped) return `<div class="narr-links muted">Buka: ${linkList(validSrc)}</div>`;
+    const rows = [
+      ["Resmi", validSrc.filter(x => x.group === "official")],
+      ["Audit", validSrc.filter(x => x.group === "audit")],
+      ["Cek X & Berita", validSrc.filter(x => x.group === "social" || x.group === "news" || !x.group)],
+    ].filter(([, arr]) => arr.length);
+    return `<div class="narr-links">${rows.map(([lab, arr]) => `<div class="muted"><b>${lab}:</b> ${linkList(arr)}</div>`).join("")}</div>`;
+  };
+  if (!res.ok) return `<span class="neg">✗ ${esc(res.error || "gagal")}</span>${renderLinks()}`;
+
+  const risk = res.risk;
+  let riskHtml = "";
+  let bodyLines = String(res.text || "").split("\n");
+  if (risk && risk.level) {
+    const lvl = ["BAHAYA", "WASPADA", "RENDAH"].includes(risk.level) ? risk.level : "WASPADA";
+    const flags = Array.isArray(risk.flags) ? risk.flags : [];
+    const alerts = flags.filter(f => f.sev === "danger" || f.sev === "warn" || f.sev === "info");
+    const passed = flags.filter(f => f.sev === "ok");
+    const icon = sev => sev === "danger" ? "⛔" : sev === "warn" ? "⚠" : "ℹ";
+    const alertHtml = alerts.length
+      ? `<ul class="narr-flags">${alerts.map(f => `<li class="nf-${esc(f.sev)}"><span class="nf-ic">${icon(f.sev)}</span><span><b>${esc(f.title)}</b>${f.detail ? `<small>${esc(f.detail)}</small>` : ""}</span></li>`).join("")}</ul>`
+      : "";
+    const passHtml = passed.length
+      ? `<details class="narr-pass"><summary>✓ ${passed.length} cek lolos</summary><ul>${passed.map(f => `<li>✓ <b>${esc(f.title)}</b>${f.detail ? ` <span class="muted">— ${esc(f.detail)}</span>` : ""}</li>`).join("")}</ul></details>`
+      : "";
+    riskHtml = `<div class="narr-risk ${lvl}"><span class="narr-badge">${lvl}</span><span class="narr-lbl">${esc(risk.label || "")}</span><span class="narr-aud">${risk.audited ? "Teraudit" : "Cek manual"}</span></div>${alertHtml}${passHtml}`;
+    // Strip the plain-text risk header lines already shown in structured cards above
+    bodyLines = bodyLines.filter(l => !l.startsWith("**Risiko rug:**") && !l.startsWith("⛔ ") && !l.startsWith("⚠ "));
+  }
+
+  const txt = esc(bodyLines.join("\n")).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/\n/g, "<br>");
+  const failedSrc = Object.entries(res.sourcesStatus || {}).filter(([, st]) => st === "failed").map(([k]) => k);
+  const failNote = failedSrc.length ? ` · <span class="warn">gagal: ${esc(failedSrc.join(", "))}</span>` : "";
+  const cacheNote = res.cached ? " · cache (↻ buat refresh)" : "";
+  return `${riskHtml}<div class="ntext">${txt}</div>${renderLinks()}<div class="muted">Dicek ${new Date(res.t * 1000).toLocaleString()}${cacheNote}${failNote}</div>`;
 }
 async function loadNarrative(r) {
   try {
@@ -2209,13 +2243,13 @@ async function loadNarrative(r) {
 async function runNarrative(r, force) {
   if (!trade.ready()) return alert(trade.why());
   const btn = $("#narrBtn");
-  if (btn) { btn.disabled = true; btn.textContent = "🔎 mencari…"; }
+  if (btn) { btn.disabled = true; btn.textContent = "🔎 mengecek…"; }
   activity.kick();
   try {
     const res = await trade.call("/api/narrative", { mint: r.token, symbol: r.symbol, pool: r.pool, force: !!force });
     if ($("#narrBox") && state.sel === r.pool) $("#narrBox").innerHTML = narrBox(res);
   } catch (e) { if ($("#narrBox")) $("#narrBox").innerHTML = `<span class="neg">✗ ${esc(e.message)}</span>`; }
-  finally { if ($("#narrBtn")) { $("#narrBtn").disabled = false; $("#narrBtn").textContent = "🔎 Riset narasi"; } }
+  finally { if ($("#narrBtn")) { $("#narrBtn").disabled = false; $("#narrBtn").textContent = "🔎 Riset & cek rug"; } }
 }
 function addrUrl(addr) {
   const seg = window.__lpChain === "solana" ? "account" : "address";
