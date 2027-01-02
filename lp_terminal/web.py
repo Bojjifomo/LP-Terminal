@@ -1734,7 +1734,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True})
             if u.path == "/api/narrative":
                 tok = str(body.get("mint") or body.get("token") or "")
-                return self._json(narrative.research(DATA, ch, tok, str(body.get("symbol") or "")))
+                return self._json(narrative.research(DATA, ch, tok, str(body.get("symbol") or ""), force=bool(body.get("force"))))
             if u.path == "/api/ladder/plan":
                 return self._json(engines.ladder_plan(ch, body, load_chain_config(ch)))
             if u.path == "/api/tight/plan":

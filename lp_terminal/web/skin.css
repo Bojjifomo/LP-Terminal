@@ -340,3 +340,27 @@ button.btn.go:disabled { background: var(--sk-soft); border-color: var(--sk-soft
   .lcard.picked .depthbox { margin: 10px 0 0; }
   .lcard.picked .dwrap { background: var(--sk-well); border-color: var(--sk-line); }
 }
+
+/* ---- Narasi & Cek Rug ---- */
+.narr-risk { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 6px 0 8px; padding: 8px 10px; border-radius: 10px; background: var(--sk-well); border: 1px solid var(--sk-line); color: var(--sk-ink); font-size: 12.5px; }
+.narr-risk.BAHAYA { background: var(--sk-downbg); border-color: var(--sk-coral); }
+.narr-risk.WASPADA { border-left: 3px solid var(--sk-warn); }
+.narr-risk.RENDAH { background: var(--sk-u1); border-color: var(--sk-u2); }
+.narr-badge { display: inline-block; padding: 2px 7px; border-radius: 6px; font: 800 11.5px/1.3 var(--sk-font); letter-spacing: .03em; background: var(--sk-warn); color: var(--sk-black); }
+.narr-risk.BAHAYA .narr-badge { background: var(--sk-coral); color: var(--sk-black); }
+.narr-risk.RENDAH .narr-badge { background: var(--sk-lime); color: var(--sk-black); }
+.narr-lbl { flex: 1 1 140px; min-width: 0; font-weight: 650; overflow-wrap: anywhere; }
+.narr-aud { font-size: 11.5px; font-weight: 650; color: var(--sk-mut); white-space: nowrap; }
+.narr-flags { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 5px; }
+.narr-flags li { display: flex; align-items: flex-start; gap: 7px; padding: 6px 9px; border-radius: 8px; background: var(--sk-well); border: 1px solid var(--sk-line); color: var(--sk-ink); font-size: 12.5px; line-height: 1.4; overflow-wrap: anywhere; }
+.narr-flags li.nf-danger { background: var(--sk-downbg); border-color: var(--sk-d2); }
+.narr-flags li.nf-danger b { color: var(--sk-down); }
+.narr-flags li.nf-warn { border-left: 3px solid var(--sk-warn); }
+.narr-flags li.nf-warn b { color: var(--sk-warn); }
+.narr-flags li small { display: block; margin-top: 1px; font-size: 11.5px; color: var(--sk-mut); }
+.narr-flags .nf-ic { flex: none; line-height: 1.3; }
+.narr-pass { margin: 0 0 8px; padding: 4px 9px; border-radius: 8px; background: var(--sk-well); border: 1px solid var(--sk-line); font-size: 12px; }
+.narr-pass summary { cursor: pointer; padding: 4px 0; font-weight: 650; color: var(--sk-up); user-select: none; }
+.narr-pass ul { list-style: none; margin: 4px 0 4px; padding: 0; display: flex; flex-direction: column; gap: 3px; color: var(--sk-ink); }
+.narr-links { margin: 6px 0 4px; display: flex; flex-direction: column; gap: 3px; line-height: 1.45; overflow-wrap: anywhere; }
+.narr-links b { color: var(--sk-ink); font-weight: 650; }
